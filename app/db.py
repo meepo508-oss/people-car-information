@@ -64,6 +64,10 @@ create table if not exists sync_lock (
   until timestamptz not null
 );
 insert into sync_lock (id, until) values (1, now() - interval '1 minute') on conflict do nothing;
+create table if not exists app_meta (
+  k text primary key,
+  v text not null default ''
+);
 """
 
 _local = threading.local()

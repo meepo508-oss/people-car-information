@@ -407,3 +407,24 @@ def test_delete_assign_vehicle_admin_only(client):
     login(client, "สาขา1", "pw2")
     j = call(client, "deleteAssignVehicle", "R01", ["R01|1", "R01|2"]).get_json()
     assert not j["ok"] and "ผู้ดูแล" in j["error"]
+
+
+def test_housekeep(fake, monkeypatch):
+    from app import maintenance
+    for d in ("2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"):
+        service.save_attendance("admin", d, [{"key": "E001", "status": "W"}, {"key": "E002", "status": "W"}])
+        service.save_vehicle_log("admin", d, [{"key": "R01", "status": "ใช้งาน", "tstatus": "ใช้งาน"}])
+    db.execute("update sync_queue set done_at = now() - interval '40 days'")
+    monkeypatch.setattr(maintenance, "LOG_ROW_CAP", 10)        # 12 แถว > 10 -> ลบให้เหลือ <= 9
+    o = maintenance.housekeep()
+    assert o["queue"] > 0 and o["cutoff"] == "2026-01-01" and o["logs"] == 3
+    assert db.one("select min(date) as d from attendance")["d"] == "2026-01-02"
+    assert maintenance.housekeep() is None                     # วันละครั้ง
+    st = maintenance.storage_status()
+    assert st["logs"] == 9 and st["first"] == "2026-01-02" and st["size_mb"] > 0
+
+
+def test_admin_storage_card(client):
+    login(client)
+    html = client.get("/admin").get_data(as_text=True)
+    assert "พื้นที่ฐานข้อมูล" in html
