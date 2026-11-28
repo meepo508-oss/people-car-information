@@ -112,6 +112,11 @@ def test_attendance_roundtrip(fake):
     assert service.sync_status() == {"enabled": False, "pending": 0, "failed": 0, "error": ""}
 
 
+def test_new_leave_types(fake):
+    r = service.save_attendance("admin", "2026-11-28", [{"key": "E001", "status": "LWP"}, {"key": "E002", "status": "CCL"}])
+    assert r["saved"] == 2
+
+
 def test_invalid_status(fake):
     with pytest.raises(service.AppError):
         service.save_attendance("admin", "2026-11-28", [{"key": "E001", "status": "XX"}])

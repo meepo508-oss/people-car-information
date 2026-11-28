@@ -38,7 +38,7 @@ RATIO_HEADERS = ["ประเภทรถ", "Driver ratio เป้า", "แ�
 AUDIT_SHEET = "ประวัติแก้ไขข้อมูล"
 AUDIT_HEADERS = ["เวลา", "ผู้แก้ไข", "ชีต", "แถว", "คอลัมน์", "หัวคอลัมน์", "ค่าเดิม", "ค่าใหม่"]
 
-ATTENDANCE_STATUSES = ["W", "OFF", "SL", "PL", "AL", "WH"]
+ATTENDANCE_STATUSES = ["W", "OFF", "SL", "PL", "AL", "WH", "LWP", "CCL"]
 VEHICLE_STATUSES = ["ใช้งาน", "จอด", "ซ่อม"]
 
 TZ = "Asia/Bangkok"

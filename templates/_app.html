@@ -1,8 +1,8 @@
 <script>
 /* ============================== ค่าคงที่ ============================== */
-const ST_LABEL = { W: 'ทำงาน', OFF: 'หยุด', SL: 'ลาป่วย', PL: 'ลากิจ', AL: 'ลาพักร้อน', WH: 'ทำงานวันหยุด' };
-const ST_BTN = ['W', 'OFF', 'SL', 'PL', 'AL', 'WH'];          // ลำดับปุ่มตามชีต
-const ST_STACK = ['W', 'PL', 'WH', 'AL', 'SL', 'OFF'];        // ลำดับในกราฟ (ผ่านการตรวจสีตาบอดสี)
+const ST_LABEL = { W: 'ทำงาน', OFF: 'หยุด', SL: 'ลาป่วย', PL: 'ลากิจ', AL: 'ลาพักร้อน', WH: 'ทำงานวันหยุด', LWP: 'ลาไม่รับเงินเดือน', CCL: 'ลาดูแลบุตร' };
+const ST_BTN = ['W', 'OFF', 'SL', 'PL', 'AL', 'WH', 'LWP', 'CCL'];          // ลำดับปุ่มตามชีต
+const ST_STACK = ['W', 'PL', 'WH', 'AL', 'SL', 'LWP', 'CCL', 'OFF'];        // ลำดับในกราฟ (ผ่านการตรวจสีตาบอดสี)
 const DARK_INK = { SL: true };                                 // ตัวอักษรสีเข้มบนพื้นเหลือง
 const VST = ['ใช้งาน', 'จอด', 'ซ่อม'];
 const VST_VAR = { 'ใช้งาน': '--ok', 'จอด': '--idle', 'ซ่อม': '--bad' };
@@ -528,7 +528,7 @@ function bindC1() {
 }
 
 /* ============================== ปฏิทินรวม ============================== */
-S.cm = { kind: 'p', ym: '', cache: {}, show: { p: new Set(['OFF', 'SL', 'PL', 'AL', 'WH']), v: new Set(['ซ่อม', 'จอด']) } };
+S.cm = { kind: 'p', ym: '', cache: {}, show: { p: new Set(['OFF', 'SL', 'PL', 'AL', 'WH', 'LWP', 'CCL']), v: new Set(['ซ่อม', 'จอด']) } };
 
 async function loadCm(force) {
   if (!S.boot) return;
@@ -712,7 +712,7 @@ function renderDashPeople() {
           return `<tr><td class="sticky">${esc(p.name)}</td><td>${esc(p.vno || '')}</td>
             ${ST_BTN.map((s) => `<td class="num">${cnt[s] || ''}</td>`).join('')}
             ${days.map((d) => { const s = g[d]; return `<td class="c">${s ? `<span class="${DARK_INK[s] ? 'dark-ink' : ''}" style="background:${stColor(s)}" title="${esc(thDate(d) + ' ' + ST_LABEL[s])}">${s}</span>` : ''}</td>`; }).join('')}</tr>`;
-        }).join('') || `<tr><td colspan="${8 + days.length}" class="muted">ไม่มีข้อมูล</td></tr>`}</tbody>
+        }).join('') || `<tr><td colspan="${2 + ST_BTN.length + days.length}" class="muted">ไม่มีข้อมูล</td></tr>`}</tbody>
       </table></div></div>`;
   $('dash-p').innerHTML = html;
   drawChart('chP', days.map(shortDay), ST_STACK.map((s) => ({ label: `${s} ${ST_LABEL[s]}`, data: perDay[s], backgroundColor: stColor(s) })));
