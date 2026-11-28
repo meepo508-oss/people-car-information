@@ -218,7 +218,8 @@ def get_attendance(date):
 
 def get_vehicle_log(date):
     validate_date(date)
-    return {r["key"]: {"status": r["status"], "note": r["note"], "tstatus": r["tstatus"], "tnote": r["tnote"],
+    vst = config.vst
+    return {r["key"]: {"status": vst(r["status"]), "note": r["note"], "tstatus": vst(r["tstatus"]), "tnote": r["tnote"],
                        "by": r["by"], "at": r["at"]}
             for r in db.query("select * from vehicle_log where date=%s", (date,))}
 
@@ -269,6 +270,9 @@ def save_vehicle_log(user, date, entries):
 def save_vehicle_log_multi(user, entries):
     for e in entries:
         validate_date(e.get("date"))
+        for f in ("status", "tstatus"):
+            if e.get(f):
+                e[f] = config.vst(e[f])   # หน้าเว็บเก่าที่ยังเปิดค้างอาจส่ง "ซ่อม" มา
         for s in (e.get("status"), e.get("tstatus")):
             if s and s not in config.VEHICLE_STATUSES:
                 raise AppError("สถานะไม่ถูกต้อง: " + str(s))
@@ -312,7 +316,9 @@ def get_log_range(kind, frm, to, key=""):
         if att:
             out.append({k: r[k] for k in ("date", "key", "name", "vno", "status", "note", "by", "at")})
         else:
-            out.append({k: r[k] for k in ("date", "key", "status", "note", "tstatus", "tnote", "by", "at")})
+            o = {k: r[k] for k in ("date", "key", "status", "note", "tstatus", "tnote", "by", "at")}
+            o["status"], o["tstatus"] = config.vst(o["status"]), config.vst(o["tstatus"])
+            out.append(o)
     return out
 
 
@@ -326,7 +332,8 @@ def get_dashboard(frm, to):
                    "order by date", (frm, to))
     return {
         "attendance": [[r["date"], r["key"], r["name"], r["vno"], r["status"]] for r in att],
-        "vehicles": [[r["date"], r["key"], r["status"], r["note"], r["tstatus"], r["tnote"]] for r in veh],
+        "vehicles": [[r["date"], r["key"], config.vst(r["status"]), r["note"], config.vst(r["tstatus"]), r["tnote"]]
+                     for r in veh],
     }
 
 

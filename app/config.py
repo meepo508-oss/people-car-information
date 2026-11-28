@@ -44,8 +44,16 @@ RATIO_HEADERS = ["ประเภทรถ", "Driver ratio เป้า", "แ�
 AUDIT_SHEET = "ประวัติแก้ไขข้อมูล"
 AUDIT_HEADERS = ["เวลา", "ผู้แก้ไข", "ชีต", "แถว", "คอลัมน์", "หัวคอลัมน์", "ค่าเดิม", "ค่าใหม่"]
 
-ATTENDANCE_STATUSES = ["W", "OFF", "SL", "PL", "AL", "WH", "LWP", "CCL"]
-VEHICLE_STATUSES = ["ใช้งาน", "จอด", "ซ่อม"]
+ATTENDANCE_STATUSES = ["W", "OFF", "SL", "PL", "AL", "WH", "LWP", "CCL", "อบรม"]
+VEHICLE_STATUSES = ["ใช้งาน", "จอด", "CM", "คลังยืม", "ช่วยคลัง", "PM", "ซ่อมอุบัติเหตุ", "BreakDown",
+                    "ซ่อม+เช็ค GPS", "เช็คสภาพรถ"]
+# ชื่อสถานะเดิมที่เปลี่ยนแล้ว: ข้อมูลเก่าในชีต/ฐานข้อมูลยังเป็นคำเดิม แต่เว็บแสดงและบันทึกเป็นชื่อใหม่
+VEHICLE_STATUS_ALIASES = {"ซ่อม": "CM"}
+
+
+def vst(s):
+    """แปลงสถานะรถชื่อเดิมเป็นชื่อใหม่ (เช่น ซ่อม -> CM)"""
+    return VEHICLE_STATUS_ALIASES.get(s, s)
 
 TZ = "Asia/Bangkok"
 

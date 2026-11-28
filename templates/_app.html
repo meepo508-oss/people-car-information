@@ -1,11 +1,21 @@
 <script>
 /* ============================== ค่าคงที่ ============================== */
-const ST_LABEL = { W: 'ทำงาน', OFF: 'หยุด', SL: 'ลาป่วย', PL: 'ลากิจ', AL: 'ลาพักร้อน', WH: 'ทำงานวันหยุด', LWP: 'ลาไม่รับเงินเดือน', CCL: 'ลาดูแลบุตร' };
-const ST_BTN = ['W', 'OFF', 'SL', 'PL', 'AL', 'WH', 'LWP', 'CCL'];          // ลำดับปุ่มตามชีต
-const ST_STACK = ['W', 'PL', 'WH', 'AL', 'SL', 'LWP', 'CCL', 'OFF'];        // ลำดับในกราฟ (ผ่านการตรวจสีตาบอดสี)
+const ST_LABEL = { W: 'ทำงาน', OFF: 'หยุด', SL: 'ลาป่วย', PL: 'ลากิจ', AL: 'ลาพักร้อน', WH: 'ทำงานวันหยุด', LWP: 'ลาไม่รับเงินเดือน', CCL: 'ลาดูแลบุตร', 'อบรม': 'อบรม' };
+const ST_BTN = ['W', 'OFF', 'SL', 'PL', 'AL', 'WH', 'LWP', 'CCL', 'อบรม'];          // ลำดับปุ่มตามชีต
+const ST_STACK = ['W', 'อบรม', 'WH', 'AL', 'LWP', 'PL', 'CCL', 'SL', 'OFF'];        // ลำดับในกราฟ (ผ่านการตรวจสีตาบอดสี)
 const DARK_INK = { SL: true };                                 // ตัวอักษรสีเข้มบนพื้นเหลือง
-const VST = ['ใช้งาน', 'จอด', 'ซ่อม'];
-const VST_VAR = { 'ใช้งาน': '--ok', 'จอด': '--idle', 'ซ่อม': '--bad' };
+/** ชื่อสถานะคน เช่น "SL ลาป่วย" (ถ้ารหัสเป็นคำไทยอยู่แล้ว เช่น อบรม แสดงครั้งเดียว) */
+const stName = (s, sep = ' ') => (ST_LABEL[s] && ST_LABEL[s] !== s ? s + sep + ST_LABEL[s] : s);
+// สถานะรถ (ลำดับปุ่ม) - สีตามกลุ่ม เพื่อให้กราฟอ่านง่าย (ข้อความบนปุ่มบอกสถานะจริง)
+const VST = ['ใช้งาน', 'จอด', 'CM', 'คลังยืม', 'ช่วยคลัง', 'PM', 'ซ่อมอุบัติเหตุ', 'BreakDown', 'ซ่อม+เช็ค GPS', 'เช็คสภาพรถ'];
+const VGRP = [   // ลำดับในกราฟ (ผ่านการตรวจสีตาบอดสี)
+  { label: 'ใช้งาน', v: '--ok', s: ['ใช้งาน'] },
+  { label: 'งานคลัง', v: '--vs-wh', s: ['คลังยืม', 'ช่วยคลัง'] },
+  { label: 'ซ่อม/ตรวจเช็ค', v: '--bad', s: ['CM', 'PM', 'ซ่อมอุบัติเหตุ', 'BreakDown', 'ซ่อม+เช็ค GPS', 'เช็คสภาพรถ'] },
+  { label: 'จอด', v: '--idle', s: ['จอด'] },
+];
+const VST_VAR = {}; VGRP.forEach((g) => g.s.forEach((x) => { VST_VAR[x] = g.v; }));
+const VST_FIX = VGRP[2].s;                                     // สถานะที่นับเป็น "ซ่อม/ตรวจเช็ค"
 const NEAR_DAYS = 30;
 
 const S = {
@@ -20,6 +30,9 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const stColor = (s) => cssVar('--st-' + s);
+const vColor = (s) => cssVar(VST_VAR[s] || '--idle');
+/** สถานะรถที่มีจำนวน (ใช้งาน แสดงเสมอ) */
+const vstUsed = (...cs) => VST.filter((s) => s === 'ใช้งาน' || cs.some((c) => c[s]));
 
 /** เรียก API ฝั่ง Python (แทน google.script.run เดิม) */
 async function call(fn, ...args) {
@@ -192,10 +205,11 @@ function filtered(kind) {
 /** ปุ่มเลือกสถานะ 1 ชุด  field = 'status' | 'tstatus' */
 function segHtml(kind, cur, field) {
   const statuses = kind === 'att' ? ST_BTN : VST;
-  return `<div class="seg" data-field="${field}">` + statuses.map((s) => {
+  return `<div class="seg${kind === 'att' ? '' : ' v'}" data-field="${field}">` + statuses.map((s) => {
     const on = cur === s;
-    const col = kind === 'att' ? stColor(s) : cssVar(VST_VAR[s]);
-    return `<button data-s="${esc(s)}" class="${on ? 'on' : ''}${on && kind === 'att' && DARK_INK[s] ? ' dark-ink' : ''}" style="${on ? 'background:' + col : ''}" title="${esc(kind === 'att' ? ST_LABEL[s] : s)}">${esc(s)}</button>`;
+    const col = kind === 'att' ? stColor(s) : vColor(s);
+    const st = (kind === 'att' ? '' : `--c:var(${VST_VAR[s]});`) + (on ? 'background:' + col : '');
+    return `<button data-s="${esc(s)}" class="${on ? 'on' : ''}${on && kind === 'att' && DARK_INK[s] ? ' dark-ink' : ''}" style="${st}" title="${esc(kind === 'att' ? ST_LABEL[s] : s)}">${esc(s)}</button>`;
   }).join('') + '</div>';
 }
 
@@ -208,7 +222,7 @@ function renderDay(kind) {
     const counts = {}; let none = 0;
     list.forEach((x) => { const s = eff(kind, x.key).status; if (s) counts[s] = (counts[s] || 0) + 1; else none++; });
     $('attChips').innerHTML = head +
-      ST_BTN.map((s) => `<span class="chip"><span class="dot" style="background:${stColor(s)}"></span>${s} ${ST_LABEL[s]}: <b>${counts[s] || 0}</b></span>`).join('') +
+      ST_BTN.map((s) => `<span class="chip"><span class="dot" style="background:${stColor(s)}"></span>${stName(s)}: <b>${counts[s] || 0}</b></span>`).join('') +
       `<span class="chip">ยังไม่บันทึก: <b>${none}</b></span>`;
   } else {
     const ch = {}, ct = {}; let none = 0;
@@ -218,7 +232,7 @@ function renderDay(kind) {
       if (hasTail(x) && e.tstatus) ct[e.tstatus] = (ct[e.tstatus] || 0) + 1;
       if (vehMissing(x)) none++;
     });
-    const grp = (label, c) => `<span class="chip"><b>${label}</b>${VST.map((s) => `<span class="dot" style="background:${cssVar(VST_VAR[s])};margin-left:6px"></span>${s} <b>${c[s] || 0}</b>`).join('')}</span>`;
+    const grp = (label, c) => `<span class="chip"><b>${label}</b>${vstUsed(c).map((s) => `<span class="dot" style="background:${vColor(s)};margin-left:6px"></span>${s} <b>${c[s] || 0}</b>`).join('')}</span>`;
     $('vehChips').innerHTML = head + grp('หัว', ch) + grp('หาง', ct) + `<span class="chip">ยังไม่บันทึกครบ: <b>${none}</b> คัน</span>`;
   }
 
@@ -379,7 +393,7 @@ function ymCells(ym) {
 }
 const dowHead = () => TH_DOW.map((d) => `<div class="dow">${d}</div>`).join('');
 const stChip = (s) => `<span class="st${DARK_INK[s] ? ' dark-ink' : ''}" style="background:${stColor(s)}">${s}</span>`;
-const kChip = (s, veh) => `<span class="k${!veh && DARK_INK[s] ? ' dark-ink' : ''}" style="background:${veh ? cssVar(VST_VAR[s]) : stColor(s)}">${esc(s)}</span>`;
+const kChip = (s, veh) => `<span class="k${!veh && DARK_INK[s] ? ' dark-ink' : ''}" style="background:${veh ? vColor(s) : stColor(s)}">${esc(s)}</span>`;
 
 /* ============================== ปฏิทินรายคน / รายคัน (กรอกได้) ============================== */
 S.c1 = null;
@@ -426,11 +440,11 @@ function renderC1(gridOnly) {
   const { from, to } = ymRange(c.ym), days = daysBetween(from, to);
   if (att) {
     const cnt = {}; days.forEach((d) => { const s = c1Eff(d).status; if (s) cnt[s] = (cnt[s] || 0) + 1; });
-    $('calSum').innerHTML = ST_BTN.map((s) => `<span class="chip"><span class="dot" style="background:${stColor(s)}"></span>${s} ${ST_LABEL[s]}: <b>${cnt[s] || 0}</b></span>`).join('');
+    $('calSum').innerHTML = ST_BTN.map((s) => `<span class="chip"><span class="dot" style="background:${stColor(s)}"></span>${stName(s)}: <b>${cnt[s] || 0}</b></span>`).join('');
   } else {
     const ch = {}, ct = {};
     days.forEach((d) => { const e = c1Eff(d); if (e.status) ch[e.status] = (ch[e.status] || 0) + 1; if (e.tstatus) ct[e.tstatus] = (ct[e.tstatus] || 0) + 1; });
-    const grp = (l, o) => `<span class="chip"><b>${l}</b>${VST.map((s) => `<span class="dot" style="background:${cssVar(VST_VAR[s])};margin-left:6px"></span>${s} <b>${o[s] || 0}</b>`).join('')}</span>`;
+    const grp = (l, o) => `<span class="chip"><b>${l}</b>${vstUsed(o).map((s) => `<span class="dot" style="background:${vColor(s)};margin-left:6px"></span>${s} <b>${o[s] || 0}</b>`).join('')}</span>`;
     $('calSum').innerHTML = grp('หัว', ch) + (hasTail(who.v) ? grp('หาง', ct) : '');
   }
   const today = S.boot.today;
@@ -442,7 +456,7 @@ function renderC1(gridOnly) {
       if (e.status) body += stChip(e.status);
       if (e.note) body += `<span class="nt" title="${esc(e.note)}">${esc(e.note)}</span>`;
     } else {
-      const vp = (l, s, n) => s ? `<div class="vp" title="${esc(l + ' ' + s + (n ? ' – ' + n : ''))}"><span class="dot" style="background:${cssVar(VST_VAR[s])}"></span><span class="t">${l} ${esc(s)}</span></div>` : '';
+      const vp = (l, s, n) => s ? `<div class="vp" title="${esc(l + ' ' + s + (n ? ' – ' + n : ''))}"><span class="dot" style="background:${vColor(s)}"></span><span class="t">${l} ${esc(s)}</span></div>` : '';
       body += vp('หัว', e.status, e.note) + vp('หาง', e.tstatus, e.tnote);
       const n = [e.note, e.tnote].filter(Boolean).join(' / ');
       if (n) body += `<span class="nt" title="${esc(n)}">${esc(n)}</span>`;
@@ -538,7 +552,7 @@ function bindC1() {
 }
 
 /* ============================== ปฏิทินรวม ============================== */
-S.cm = { kind: 'p', ym: '', cache: {}, show: { p: new Set(['OFF', 'SL', 'PL', 'AL', 'WH', 'LWP', 'CCL']), v: new Set(['ซ่อม', 'จอด']) } };
+S.cm = { kind: 'p', ym: '', cache: {}, show: { p: new Set(ST_BTN.filter((s) => s !== 'W')), v: new Set(VST.filter((s) => s !== 'ใช้งาน')) } };
 
 async function loadCm(force) {
   if (!S.boot) return;
@@ -561,11 +575,11 @@ function renderCm() {
   document.querySelectorAll('#cmSub button').forEach((b) => b.classList.toggle('on', b.dataset.cs === S.cm.kind));
   const show = S.cm.show[S.cm.kind], opts = p ? ST_BTN : VST;
   $('cmFilter').innerHTML = '<span class="muted" style="font-size:14px">แสดง:</span>' + opts.map((s) =>
-    `<button class="chip tog${show.has(s) ? ' on' : ''}" data-cf="${esc(s)}"><span class="dot" style="background:${p ? stColor(s) : cssVar(VST_VAR[s])}"></span>${esc(s)}${p ? ' ' + ST_LABEL[s] : ''}</button>`).join('');
+    `<button class="chip tog${show.has(s) ? ' on' : ''}" data-cf="${esc(s)}"><span class="dot" style="background:${p ? stColor(s) : vColor(s)}"></span>${esc(p ? stName(s) : s)}</button>`).join('');
 
   const sup = $('cmSup').value, q = $('cmSearch').value.trim().toLowerCase();
   const pByKey = {}; S.people.forEach((x) => { pByKey[x.key] = x; });
-  const rank = {}; (p ? ST_BTN : ['ซ่อม', 'จอด', 'ใช้งาน']).forEach((s, i) => { rank[s] = i; });
+  const rank = {}; (p ? ST_BTN : [...VST_FIX, 'จอด', 'คลังยืม', 'ช่วยคลัง', 'ใช้งาน']).forEach((s, i) => { rank[s] = i; });
   const byDay = {};
   rows.forEach((r) => {
     let name = '', vno = '', supv = '';
@@ -705,13 +719,13 @@ function renderDashPeople() {
   const html = `
     <div class="tiles">
       ${tile('วันทำงานรวม (W+WH)', total.W + total.WH, null, 'คน-วัน')}
-      ${ST_BTN.map((s) => tile(`${s} · ${ST_LABEL[s]}`, total[s], stColor(s))).join('')}
+      ${ST_BTN.map((s) => tile(stName(s, ' · '), total[s], stColor(s))).join('')}
       ${tile('ยังไม่บันทึก', missing, null, `${people.length} คน × ${pastDays} วัน`)}
     </div>
     <div class="card"><h3>สถานะรายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนคนในแต่ละสถานะ</div>
       <div class="chartbox"><canvas id="chP"></canvas></div></div>
     <div class="card"><h3>ตารางวันทำงานรายคน</h3><div class="sub">สรุปจำนวนวันในช่วงที่เลือก</div>
-      <div class="legend">${ST_BTN.map((s) => `<span><span class="dot" style="background:${stColor(s)}"></span>${s} = ${ST_LABEL[s]}</span>`).join('')}</div>
+      <div class="legend">${ST_BTN.map((s) => `<span><span class="dot" style="background:${stColor(s)}"></span>${stName(s, ' = ')}</span>`).join('')}</div>
       <div class="tscroll" style="max-height:70vh"><table class="t mx">
         <thead><tr><th class="sticky">ชื่อ</th><th>รถ</th>
           ${ST_BTN.map((s) => `<th class="num">${s}</th>`).join('')}
@@ -725,7 +739,7 @@ function renderDashPeople() {
         }).join('') || `<tr><td colspan="${2 + ST_BTN.length + days.length}" class="muted">ไม่มีข้อมูล</td></tr>`}</tbody>
       </table></div></div>`;
   $('dash-p').innerHTML = html;
-  drawChart('chP', days.map(shortDay), ST_STACK.map((s) => ({ label: `${s} ${ST_LABEL[s]}`, data: perDay[s], backgroundColor: stColor(s) })));
+  drawChart('chP', days.map(shortDay), ST_STACK.map((s) => ({ label: stName(s), data: perDay[s], backgroundColor: stColor(s) })));
 }
 
 function renderDashVehicles() {
@@ -760,29 +774,30 @@ function renderDashVehicles() {
   const repairNow = [];
   if (lastDay) rows.filter((r) => r[0] === lastDay).forEach((r) => {
     const v = S.vByNo[r[1]] || {};
-    if (r[2] === 'ซ่อม') repairNow.push({ vno: r[1], part: 'หัว', plate: v.head, note: r[3] });
-    if (r[4] === 'ซ่อม') repairNow.push({ vno: r[1], part: 'หาง', plate: v.tail, note: r[5] });
+    if (VST_FIX.includes(r[2])) repairNow.push({ vno: r[1], part: 'หัว', plate: v.head, s: r[2], note: r[3] });
+    if (VST_FIX.includes(r[4])) repairNow.push({ vno: r[1], part: 'หาง', plate: v.tail, s: r[4], note: r[5] });
   });
   const pct = (c) => { const n = VST.reduce((a, s) => a + (c[s] || 0), 0); return n ? Math.round((c['ใช้งาน'] || 0) * 100 / n) + '%' : '-'; };
-  const lastCell = (l) => l ? `<span class="dot" style="background:${cssVar(VST_VAR[l.s])}"></span> ${esc(l.s)} <span class="muted">${shortDay(l.d)}</span>${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}` : '<span class="muted">-</span>';
+  const grpNote = `ซ่อม/ตรวจเช็ค = ${VST_FIX.join(', ')} · งานคลัง = คลังยืม, ช่วยคลัง`;
+  const lastCell = (l) => l ? `<span class="dot" style="background:${vColor(l.s)}"></span> ${esc(l.s)} <span class="muted">${shortDay(l.d)}</span>${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}` : '<span class="muted">-</span>';
 
   $('dash-v').innerHTML = `
     <div class="tiles">
       ${tile('อัตราใช้งาน หัว', util(H), null, 'ใช้งาน ÷ วันที่มีบันทึก')}
       ${tile('อัตราใช้งาน หาง', util(T), null, 'ใช้งาน ÷ วันที่มีบันทึก')}
-      ${tile('หัว ซ่อม (ล่าสุด)', repairNow.filter((x) => x.part === 'หัว').length, cssVar('--bad'), lastDay ? thDate(lastDay) : 'ไม่มีบันทึก')}
-      ${tile('หาง ซ่อม (ล่าสุด)', repairNow.filter((x) => x.part === 'หาง').length, cssVar('--bad'), lastDay ? thDate(lastDay) : 'ไม่มีบันทึก')}
+      ${tile('หัว ซ่อม/ตรวจเช็ค (ล่าสุด)', repairNow.filter((x) => x.part === 'หัว').length, cssVar('--bad'), lastDay ? thDate(lastDay) : 'ไม่มีบันทึก')}
+      ${tile('หาง ซ่อม/ตรวจเช็ค (ล่าสุด)', repairNow.filter((x) => x.part === 'หาง').length, cssVar('--bad'), lastDay ? thDate(lastDay) : 'ไม่มีบันทึก')}
     </div>
     <div class="grid2">
-      <div class="card"><h3>สถานะ หัว รายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนหัว</div>
+      <div class="card"><h3>สถานะ หัว รายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนหัว · ${grpNote}</div>
         <div class="chartbox"><canvas id="chVH"></canvas></div></div>
-      <div class="card"><h3>สถานะ หาง รายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนหาง</div>
+      <div class="card"><h3>สถานะ หาง รายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนหาง · ${grpNote}</div>
         <div class="chartbox"><canvas id="chVT"></canvas></div></div>
     </div>
     <div class="grid2">${['หัว', 'หาง'].map((part) => { const rs = repairNow.filter((x) => x.part === part); return `
-      <div class="card"><h3>${part}ที่ซ่อม ณ ${lastDay ? thDate(lastDay) : '-'} <span class="muted">(${rs.length})</span></h3><div class="sub">จากบันทึกวันล่าสุดในช่วงที่เลือก</div>
-      <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>หมายเหตุ</th></tr></thead><tbody>
-      ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="3" class="muted">ไม่มี${part}ที่ซ่อม</td></tr>`}
+      <div class="card"><h3>${part}ที่ซ่อม/ตรวจเช็ค ณ ${lastDay ? thDate(lastDay) : '-'} <span class="muted">(${rs.length})</span></h3><div class="sub">จากบันทึกวันล่าสุดในช่วงที่เลือก</div>
+      <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
+      ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ซ่อม/ตรวจเช็ค</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
     <div class="card"><h3>สรุปรายคัน</h3><div class="sub">จำนวนวันในแต่ละสถานะ แยกหัว / หาง</div>
       <div class="toolbar vsf">
@@ -793,7 +808,7 @@ function renderDashVehicles() {
         <span class="muted cnt-r" id="vsCount"></span>
       </div>
       <div class="tscroll" style="max-height:70vh"><table class="t" id="vsTable"></table></div></div>`;
-  S.vsCtx = { vehicles, per, pct, lastCell };
+  S.vsCtx = { vehicles, per, pct, lastCell, cols: vstUsed(H.total, T.total) };
   const F = S.vsF || (S.vsF = { part: '', state: '', type: '', q: '' });
   $('vsPart').value = F.part; $('vsState').value = F.state; $('vsType').value = F.type; $('vsQ').value = F.q;
   $('vsPart').onchange = (e) => { F.part = e.target.value; renderVSummary(); };
@@ -801,13 +816,15 @@ function renderDashVehicles() {
   $('vsType').onchange = (e) => { F.type = e.target.value; renderVSummary(); };
   $('vsQ').oninput = (e) => { F.q = e.target.value; renderVSummary(); };
   renderVSummary();
-  drawChart('chVH', days.map(shortDay), VST.map((s) => ({ label: s, data: H.perDay[s], backgroundColor: cssVar(VST_VAR[s]) })));
-  drawChart('chVT', days.map(shortDay), VST.map((s) => ({ label: s, data: T.perDay[s], backgroundColor: cssVar(VST_VAR[s]) })));
+  // กราฟรวมเป็นกลุ่ม (สถานะมีหลายแบบ ถ้าแยกทุกสีจะอ่านยาก) - ตัวเลขรายสถานะดูในตารางสรุปรายคัน
+  const gsets = (o) => VGRP.map((g) => ({ label: g.label, data: days.map((_, i) => g.s.reduce((a, x) => a + o.perDay[x][i], 0)), backgroundColor: cssVar(g.v) }));
+  drawChart('chVH', days.map(shortDay), gsets(H));
+  drawChart('chVT', days.map(shortDay), gsets(T));
 }
 
 /** ตารางสรุปรายคัน (กรองได้: หัว/หาง, สถานะล่าสุด, ประเภท, ค้นหา) */
 function renderVSummary() {
-  const { vehicles, per, pct, lastCell } = S.vsCtx, F = S.vsF;
+  const { vehicles, per, pct, lastCell, cols } = S.vsCtx, F = S.vsF;
   const q = F.q.trim().toLowerCase();
   const showH = F.part !== 't', showT = F.part !== 'h';
   const list = vehicles.filter((v) => {
@@ -823,11 +840,11 @@ function renderVSummary() {
     }
     return true;
   });
-  const n = VST.length + 3;
+  const n = cols.length + 3;
   const side = (plate, c, l, show) => show
-    ? `<td>${esc(plate)}</td>${VST.map((s) => `<td class="num">${c[s] || ''}</td>`).join('')}<td class="num">${pct(c)}</td><td>${lastCell(l)}</td>`
+    ? `<td>${esc(plate)}</td>${cols.map((s) => `<td class="num">${c[s] || ''}</td>`).join('')}<td class="num">${pct(c)}</td><td>${lastCell(l)}</td>`
     : `<td colspan="${n}" class="muted">ไม่มีหาง</td>`;
-  const sub = () => `<th>ทะเบียน</th>${VST.map((s) => `<th class="num">${s}</th>`).join('')}<th class="num">% ใช้งาน</th><th>ล่าสุด</th>`;
+  const sub = () => `<th>ทะเบียน</th>${cols.map((s) => `<th class="num">${s}</th>`).join('')}<th class="num">% ใช้งาน</th><th>ล่าสุด</th>`;
   $('vsTable').innerHTML = `<thead class="two">
       <tr><th rowspan="2" class="sl">รถ</th><th rowspan="2">ประเภท</th><th rowspan="2">หัวหน้างาน</th>
         ${showH ? `<th colspan="${n}" class="grp-h">หัว</th>` : ''}${showT ? `<th colspan="${n}" class="grp-t">หาง</th>` : ''}</tr>

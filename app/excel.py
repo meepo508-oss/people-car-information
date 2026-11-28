@@ -39,6 +39,8 @@ def build_xlsx(frm, to):
     _sheet(wb, config.ATTENDANCE_SHEET, config.ATTENDANCE_HEADERS, [list(r.values()) for r in att])
     veh = db.query("select date, key, head, status, note, tail, tstatus, tnote, by, at from vehicle_log "
                    "where date between %s and %s order by date, key", (frm, to))
+    for r in veh:
+        r["status"], r["tstatus"] = config.vst(r["status"]), config.vst(r["tstatus"])
     _sheet(wb, config.VEHICLE_LOG_SHEET, config.VEHICLE_LOG_HEADERS, [list(r.values()) for r in veh])
     ratio = db.query("select type, target, by, at from ratio_targets order by ord, type")
     _sheet(wb, config.RATIO_SHEET, config.RATIO_HEADERS,
