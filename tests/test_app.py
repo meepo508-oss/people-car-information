@@ -47,12 +47,22 @@ def vehicle_sheet():
     return FakeSheet(1959790490, "ข้อมูลรถ", rows)
 
 
+def assign_sheet():
+    hdr = ["=ARRAYFORMULA(x)", "=ARRAYFORMULA(y)", "=ARRAYFORMULA(z)", "เบอร์รถ", "พขร.", "ชื่อ"]
+    rows = [["W=ทำงาน"], [""], hdr,
+            ["", "", "", "R01", 1, "สมชาย ใจดี"],
+            ["", "", "", "R01", 2, "สมศักดิ์ รักงาน"],
+            ["", "", "", "R02", 1, "มานี มีนา"],
+            ["", "", "", "R02", 2, ""]]
+    return FakeSheet(2036449808, "พขร.ประจำรถ", rows)
+
+
 @pytest.fixture()
 def fake():
     with db.conn().cursor() as cur:
         cur.execute("drop schema public cascade; create schema public;")
     db._schema_ready = False
-    sh = FakeSheets([people_sheet(), vehicle_sheet()])
+    sh = FakeSheets([people_sheet(), vehicle_sheet(), assign_sheet()])
     sync.import_all(sh=sh)
     return sh
 
@@ -331,3 +341,32 @@ def test_delete_admin_only(client):
     login(client)
     j = call(client, "deleteMasterRow", "people", 5, "E002").get_json()
     assert j["ok"] and len(j["result"]["master"]["rows"]) == 2
+
+
+def test_assign_import_and_move(fake):
+    a = service.read_master("assign")
+    assert [(x["row"], x["key"], x["cells"][5]) for x in a["rows"]] == [
+        (4, "R01|1", "สมชาย ใจดี"), (5, "R01|2", "สมศักดิ์ รักงาน"), (6, "R02|1", "มานี มีนา"), (7, "R02|2", "")]
+    # ย้าย สมศักดิ์ จาก R01 ช่อง 2 ไป R02 ช่อง 2
+    r = service.assign_driver("admin", 7, "R02|2", "สมศักดิ์ รักงาน")
+    assert r["moved"] and [x["cells"][5] for x in r["assign"]["rows"]] == ["สมชาย ใจดี", "", "มานี มีนา", "สมศักดิ์ รักงาน"]
+    p = {x["cells"][5]: x["cells"] for x in r["people"]["rows"]}
+    assert (p["สมศักดิ์ รักงาน"][3], p["สมศักดิ์ รักงาน"][4]) == ("R02", "2")   # เบอร์รถของคนเปลี่ยนทันที
+    with pytest.raises(service.AppError):
+        service.assign_driver("admin", 5, "R01|2", "ไม่มีคนนี้")
+    with pytest.raises(service.AppError):
+        service.assign_driver("admin", 5, "R02|9", "")                        # ช่องไม่ตรง
+    flush(fake)
+    assert [r[0] if r else "" for r in fake.get("พขร.ประจำรถ", "F4:F7")] == ["สมชาย ใจดี", "", "มานี มีนา", "สมศักดิ์ รักงาน"]
+    # เอาคนออก
+    service.assign_driver("admin", 4, "R01|1", "")
+    flush(fake)
+    assert fake.get("พขร.ประจำรถ", "F4")[0:1] in ([], [[]])
+    assert len(fake.get("ประวัติแก้ไขข้อมูล", "A2:H")) == 3
+
+
+def test_assign_conflict(fake):
+    service.assign_driver("admin", 7, "R02|2", "สมชาย ใจดี")
+    fake.update_values([("'พขร.ประจำรถ'!D7", [["R09"]])])
+    r = sync.flush(sh=fake)
+    assert not r["ok"] and "R02|2" in r["error"]

@@ -89,6 +89,8 @@ def master_cfg(kind):
 
 
 def row_key(kind, cfg, cells):
+    if kind == "assign":
+        return str_(cells[cfg["COL"]["VNO"] - 1]) + "|" + str_(cells[cfg["COL"]["SEQ"] - 1])
     if kind == "people":
         return person_key(cells[cfg["COL"]["CODE"] - 1], cells[cfg["COL"]["NAME"] - 1])
     return str_(cells[cfg["COL"]["VNO"] - 1])
@@ -114,7 +116,7 @@ def read_master(kind):
         rows.append({"row": r["row_no"], "key": r["key"], "cells": cells, "formulaCols": r["formula_cols"]})
         fcols.update(r["formula_cols"])
     return {
-        "sheetName": meta["sheet_name"] if meta else ("ข้อมูลคน" if kind == "people" else "ข้อมูลรถ"),
+        "sheetName": meta["sheet_name"] if meta else {"people": "ข้อมูลคน", "vehicles": "ข้อมูลรถ"}.get(kind, "พขร.ประจำรถ"),
         "headers": headers,
         "rows": rows,
         "formulaCols": sorted(fcols),
@@ -142,6 +144,16 @@ def get_bootstrap(user, att_date="", veh_date=""):
     validate_date(veh_date)
     people = read_master("people"); mark("people")
     vehicles = read_master("vehicles"); mark("vehicles")
+    assign = read_master("assign")
+    if not assign["loaded"] and people["loaded"] and config.sheets_enabled():
+        try:   # ครั้งแรกหลังเพิ่มหน้านี้: ดึงชีต พขร.ประจำรถ เข้าระบบให้เอง
+            from .sync import import_master
+            from .sheets import Sheets
+            import_master(Sheets(), "assign")
+            assign = read_master("assign")
+        except Exception:  # noqa: BLE001
+            pass
+    mark("assign")
     ratio = get_ratio_targets(); mark("ratio")
     att = get_attendance(att_date); mark("attLog")
     veh = get_vehicle_log(veh_date); mark("vehLog")
@@ -150,6 +162,7 @@ def get_bootstrap(user, att_date="", veh_date=""):
         "today": today,
         "people": people,
         "vehicles": vehicles,
+        "assign": assign,
         "attendanceStatuses": config.ATTENDANCE_STATUSES,
         "vehicleStatuses": config.VEHICLE_STATUSES,
         "ratio": ratio,
@@ -467,6 +480,64 @@ def delete_master_row(user, kind, row, expected_key):
         enqueue("master_delete", {"kind": kind, "row": row, "key": expected_key, "label": cells[kc],
                                   "by": user, "at": at})
     return {"row": row, "master": read_master(kind)}
+
+
+# ===================== พขร. ประจำรถ (ย้ายคนไปประจำรถ) =====================
+def assign_driver(user, row, expected_key, name):
+    """ใส่ชื่อ พขร. ลงช่อง (เบอร์รถ + ลำดับ) ในชีต พขร.ประจำรถ
+    ถ้าคนนี้อยู่รถคันอื่นอยู่แล้ว จะเอาออกจากช่องเดิมให้ (ย้ายรถ)  name = "" คือเอาคนออกจากช่องนี้"""
+    cfg, meta = master_cfg("assign")
+    pcfg, _ = master_cfg("people")
+    name = str_(name)
+    try:
+        row = int(row)
+    except (TypeError, ValueError):
+        row = 0
+    nc, vc, sc = cfg["COL"]["NAME"] - 1, cfg["COL"]["VNO"] - 1, cfg["COL"]["SEQ"] - 1
+    pn, pv, ps = pcfg["COL"]["NAME"] - 1, pcfg["COL"]["VNO"] - 1, pcfg["COL"]["SEQ"] - 1
+    n = cfg["LAST_COL"]
+    sheet_name = meta["sheet_name"] if meta else "พขร.ประจำรถ"
+    header = str_(((meta["headers"] if meta else []) + [""] * n)[nc]) or "ชื่อ"
+    with db.transaction():
+        db.execute("select pg_advisory_xact_lock(hashtext('master_assign'))")
+        r = db.one("select * from master_rows where kind='assign' and row_no=%s for update", (row,))
+        if not r:
+            raise AppError('ไม่พบช่องนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        cells = (list(r["cells"]) + [""] * n)[:n]
+        if row_key("assign", cfg, cells) != expected_key:
+            raise AppError('ข้อมูลช่องนี้ถูกเปลี่ยนระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        if name == cells[nc]:
+            return {"changed": 0, "assign": read_master("assign"), "people": read_master("people")}
+        if name and not db.one("select 1 from master_rows where kind='people' and cells->>%s = %s limit 1", (pn, name)):
+            raise AppError(f'ไม่พบ "{name}" ในข้อมูลคน (เลือกชื่อจากรายการ หรือเพิ่มพนักงานก่อน)')
+        at, ops = now_(), []
+        # 1) ถ้าคนนี้อยู่ช่องอื่น -> เอาออกจากช่องเดิมก่อน
+        if name:
+            for o in db.query("select * from master_rows where kind='assign' and row_no<>%s and cells->>%s = %s "
+                              "order by row_no", (row, nc, name)):
+                oc = (list(o["cells"]) + [""] * n)[:n]
+                ops.append((o["row_no"], o["key"], oc, ""))
+        ops.append((row, expected_key, cells, name))
+        audit = []
+        for rno, key, oc, new in ops:
+            old = oc[nc]
+            oc[nc] = new
+            db.execute("update master_rows set cells=%s where kind='assign' and row_no=%s", (Jsonb(oc), rno))
+            audit.append((at, user, sheet_name, rno, column_letter(nc + 1), header, old, new))
+            enqueue("master_update", {"kind": "assign", "row": rno, "key": key, "changes": {str(nc): new},
+                                      "by": user, "at": at})
+            # ข้อมูลคนในชีตใช้สูตรดึงเบอร์รถ/ลำดับจากหน้านี้ -> ปรับในระบบให้ตรงทันที (หลังส่งชีตจะดึงค่าจริงกลับมา)
+            if old and old != new:
+                db.execute("""update master_rows set cells = jsonb_set(jsonb_set(cells, %s, '""'), %s, '""')
+                              where kind='people' and cells->>%s = %s""",
+                           ([str(pv)], [str(ps)], pn, old))
+            if new:
+                db.execute("""update master_rows set cells = jsonb_set(jsonb_set(cells, %s, to_jsonb(%s::text)), %s,
+                                                                 to_jsonb(%s::text))
+                              where kind='people' and cells->>%s = %s""",
+                           ([str(pv)], oc[vc], [str(ps)], oc[sc], pn, new))
+        _audit(audit)
+    return {"changed": len(ops), "moved": len(ops) > 1, "assign": read_master("assign"), "people": read_master("people")}
 
 
 # ===================== สถานะการส่งข้อมูลไป Google Sheet =====================

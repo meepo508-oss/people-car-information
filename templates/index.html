@@ -27,6 +27,7 @@
       <button data-tab="dash"><span class="ic" aria-hidden="true">📊</span>แดชบอร์ด</button>
       <button data-tab="people"><span class="ic" aria-hidden="true">👤</span>ข้อมูลคน</button>
       <button data-tab="vehicles"><span class="ic" aria-hidden="true">🚛</span>ข้อมูลรถ</button>
+      <button data-tab="assign"><span class="ic" aria-hidden="true">🔄</span>พขร.ประจำรถ</button>
     </nav>
   </header>
 
@@ -137,6 +138,22 @@
       </div>
       <p class="muted" style="margin:-4px 0 10px;font-size:12px">แตะที่แถวเพื่อแก้ไข — ค่าที่แก้จะบันทึกทันที แล้วส่งไปแก้ในชีต "ข้อมูลรถ" ให้อัตโนมัติ และเก็บประวัติไว้ที่ "ประวัติแก้ไขข้อมูล"</p>
       <div class="tscroll fill"><table class="t" id="vTable"></table></div>
+    </section>
+
+    <!-- ============ พขร. ประจำรถ ============ -->
+    <section id="tab-assign" class="hidden">
+      <div class="toolbar">
+        <div class="q4"><input type="search" id="aSearch" placeholder="ค้นหา เบอร์รถ / ทะเบียน / ชื่อ"></div>
+        <select id="aFilter" aria-label="แสดง">
+          <option value="">ทุกคัน</option>
+          <option value="empty">เฉพาะคันที่มีช่องว่าง</option>
+          <option value="full">เฉพาะคันที่มีคนครบ</option>
+        </select>
+      </div>
+      <div class="chips" id="aChips"></div>
+      <p class="muted" style="margin:0 0 10px;font-size:13px">พิมพ์หรือเลือกชื่อในช่อง แล้วกด Enter — ถ้าคนนั้นประจำรถคันอื่นอยู่ จะย้ายมาคันนี้ให้ (ช่องเดิมว่าง) ระบบจะส่งไปแก้ในชีต "พขร.ประจำรถ" และเบอร์รถในชีต "ข้อมูลคน" จะเปลี่ยนตาม</p>
+      <div class="list" id="aList"></div>
+      <datalist id="aNames"></datalist>
     </section>
   </main>
 

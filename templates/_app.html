@@ -143,6 +143,7 @@ async function reloadAll() {
     if (!$('dFrom').value) setRange('month');
     S.masterDirty = true;
     if (S.tab === 'people' || S.tab === 'vehicles') renderMasterTables();
+    if (S.tab === 'assign') renderAssign();
     reportPerf(boot.perf, tNet, performance.now() - t0);
     if (S.tab === 'dash') await loadDash();
   } catch (e) {
@@ -1265,11 +1266,85 @@ async function saveEditor() {
   } finally { $('edSave').disabled = false; }
 }
 
+/* ============================== พขร. ประจำรถ ============================== */
+function assignSlots() {
+  const a = S.boot && S.boot.assign; if (!a) return [];
+  const c = a.col;
+  return a.rows.map((r) => ({ row: r.row, key: r.key, vno: r.cells[c.VNO], seq: r.cells[c.SEQ], name: r.cells[c.NAME],
+    plate: r.cells[c.PLATE], vtype: r.cells[c.VTYPE] }));
+}
+function renderAssign() {
+  const a = S.boot && S.boot.assign;
+  if (!a || !a.loaded) {
+    $('aChips').innerHTML = '';
+    $('aList').innerHTML = `<div class="empty">ยังไม่ได้ดึงชีต "พขร.ประจำรถ" เข้าระบบ${window.APP_ADMIN ? ' — ไปที่หน้า ⚙ ผู้ดูแล แล้วกด "ส่งไปชีตตอนนี้" หรือ "ดึงข้อมูลทั้งหมดจาก Google Sheet"' : ''}</div>`;
+    return;
+  }
+  const slots = assignSlots();
+  const names = S.people.map((p) => p.name).filter(Boolean);
+  const placed = new Set(slots.map((x) => x.name).filter(Boolean));
+  const free = names.filter((n) => !placed.has(n));
+  $('aNames').innerHTML = [...free, ...names.filter((n) => placed.has(n))].map((n) => `<option value="${esc(n)}">${placed.has(n) ? 'มีรถแล้ว' : 'ยังไม่มีรถ'}</option>`).join('');
+  const groups = new Map();
+  slots.forEach((x) => { if (!groups.has(x.vno)) groups.set(x.vno, []); groups.get(x.vno).push(x); });
+  const q = $('aSearch').value.trim().toLowerCase(), fl = $('aFilter').value;
+  const filled = slots.filter((x) => x.name).length;
+  $('aChips').innerHTML = `<span class="chip">รถ <b>${groups.size}</b> คัน</span><span class="chip">ช่อง พขร. <b>${slots.length}</b></span>` +
+    `<span class="chip"><span class="dot" style="background:var(--st-W)"></span>มีคนแล้ว <b>${filled}</b></span>` +
+    `<span class="chip"><span class="dot" style="background:var(--st-OFF)"></span>ช่องว่าง <b>${slots.length - filled}</b></span>` +
+    `<span class="chip" title="${esc(free.join(', '))}"><span class="dot" style="background:var(--st-SL)"></span>คนที่ยังไม่มีรถ <b>${free.length}</b></span>`;
+  const html = [...groups.entries()].filter(([vno, ss]) => {
+    const n = ss.filter((x) => x.name).length;
+    if (fl === 'empty' && n === ss.length) return false;
+    if (fl === 'full' && n < ss.length) return false;
+    if (!q) return true;
+    return [vno, ss[0].plate, ...ss.map((x) => x.name)].some((v) => String(v || '').toLowerCase().includes(q));
+  }).map(([vno, ss]) => {
+    const f = ss[0], n = ss.filter((x) => x.name).length;
+    const rows = ss.map((x) => `<div class="item asg${x.name ? '' : ' empty-slot'}" data-row="${x.row}">
+        <div class="who"><b>พขร.${esc(x.seq)}</b></div>
+        <input type="text" list="aNames" data-asg="${x.row}" value="${esc(x.name)}" data-orig="${esc(x.name)}" placeholder="— ว่าง — พิมพ์/เลือกชื่อ" autocomplete="off">
+        ${x.name ? `<button class="btn sm" data-clear="${x.row}" title="เอาคนออกจากช่องนี้">✕ เอาออก</button>` : '<span></span>'}
+      </div>`).join('');
+    return `<div class="group"><div class="ghead"><b>รถ ${esc(vno)}</b><span class="muted">${[f.plate, f.vtype].filter(Boolean).map(esc).join(' · ')}</span><span class="gcount">${n}/${ss.length} คน</span></div>${rows}</div>`;
+  }).join('');
+  $('aList').innerHTML = html || '<div class="empty">ไม่พบรายการ</div>';
+}
+async function assignSet(row, name) {
+  const slot = assignSlots().find((x) => x.row === row); if (!slot) return;
+  name = (name || '').trim();
+  if (name === slot.name) return;
+  if (name && !S.people.some((p) => p.name === name)) { toast(`ไม่พบ "${name}" ในข้อมูลคน — เลือกชื่อจากรายการ`, true); renderAssign(); return; }
+  const other = name && assignSlots().find((x) => x.name === name && x.row !== row);
+  const msg = !name ? `เอา "${slot.name}" ออกจากรถ ${slot.vno} พขร.${slot.seq}?`
+    : other ? `ย้าย "${name}" จากรถ ${other.vno} พขร.${other.seq} มารถ ${slot.vno} พขร.${slot.seq}?${slot.name ? `\n("${slot.name}" จะไม่มีรถประจำ)` : ''}`
+    : slot.name ? `เปลี่ยนรถ ${slot.vno} พขร.${slot.seq} จาก "${slot.name}" เป็น "${name}"?` : '';
+  if (msg && !confirm(msg)) { renderAssign(); return; }
+  loading(true, 'กำลังบันทึก…');
+  try {
+    const r = await call('assignDriver', row, slot.key, name);
+    S.boot.assign = r.assign; S.boot.people = r.people;
+    buildMaster(S.boot); S.masterDirty = true;
+    renderAssign(); renderDay('att');
+    toast(!name ? 'เอาออกแล้ว (กำลังส่งไปชีต)' : other ? `ย้าย ${name} มารถ ${slot.vno} แล้ว (กำลังส่งไปชีต)` : `ใส่ ${name} ที่รถ ${slot.vno} แล้ว (กำลังส่งไปชีต)`);
+  } catch (e) {
+    toast('บันทึกไม่สำเร็จ: ' + errMsg(e), true); renderAssign();
+  } finally { loading(false); }
+}
+function bindAssign() {
+  $('aSearch').addEventListener('input', renderAssign);
+  $('aFilter').addEventListener('change', renderAssign);
+  $('aList').addEventListener('change', (e) => { const i = e.target.closest('input[data-asg]'); if (i) assignSet(+i.dataset.asg, i.value); });
+  $('aList').addEventListener('keydown', (e) => { const i = e.target.closest('input[data-asg]'); if (i && e.key === 'Enter') i.blur(); });
+  $('aList').addEventListener('click', (e) => { const b = e.target.closest('[data-clear]'); if (b) assignSet(+b.dataset.clear, ''); });
+}
+
 /* ============================== tabs & events ============================== */
 function showTab(t) {
   S.tab = t;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-  ['att', 'veh', 'cal', 'dash', 'people', 'vehicles'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== t));
+  ['att', 'veh', 'cal', 'dash', 'people', 'vehicles', 'assign'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== t));
+  if (t === 'assign') renderAssign();
   window.scrollTo(0, 0);
   if ((t === 'people' || t === 'vehicles') && S.masterDirty) renderMasterTables(); // วาดตารางใหญ่เมื่อเปิดแท็บเท่านั้น
   fitLayout(); stickShadow();
@@ -1280,7 +1355,7 @@ function showTab(t) {
 
 document.addEventListener('DOMContentLoaded', () => {
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
-  bindDayList('att'); bindDayList('veh');
+  bindDayList('att'); bindDayList('veh'); bindAssign();
   bindC1(); bindCm();
   document.querySelectorAll('[data-shift]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.for; changeDate(k, addDays(S[k].date, +b.dataset.shift));

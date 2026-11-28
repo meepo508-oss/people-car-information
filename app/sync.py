@@ -144,7 +144,8 @@ def import_all(force=False, sh=None):
         raise AppError(f"ยังมี {pending} รายการที่ยังไม่ได้ส่งไปชีต - กด \"ส่งไปชีตตอนนี้\" ก่อน "
                        "(หรือเลือกดึงทับโดยทิ้งรายการค้าง)")
     sh = sh or Sheets()
-    counts = {"people": import_master(sh, "people"), "vehicles": import_master(sh, "vehicles")}
+    counts = {"people": import_master(sh, "people"), "vehicles": import_master(sh, "vehicles"),
+              "assign": import_master(sh, "assign")}
     counts.update(import_logs(sh))
     if pending:
         db.execute("update sync_queue set done_at=now(), last_error='ข้ามเพราะดึงข้อมูลจากชีตทับ' where done_at is null")
@@ -448,6 +449,7 @@ def flush(time_budget=40, sh=None):
                 try:
                     import_master(sh, "people")
                     import_master(sh, "vehicles")
+                    import_master(sh, "assign")
                 except Exception as e:  # noqa: BLE001
                     err = "ส่งไปชีตแล้ว แต่ดึงข้อมูลคน/รถกลับไม่สำเร็จ: " + str(e)
     finally:
