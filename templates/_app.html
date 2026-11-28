@@ -951,12 +951,17 @@ async function saveRatio() {
 
 function renderCards() {
   const sup = $('dSup').value;
+  const F = S.cardF || (S.cardF = { card: '', state: '', q: '' });
+  const allCards = [...new Set(['people', 'vehicles'].flatMap((k) => { const m = S.boot[k]; const o = []; for (let c = m.cardFrom; c <= m.cardTo; c++) o.push(m.headers[c]); return o; }).filter(Boolean))];
+  const q = F.q.trim().toLowerCase();
   function collect(kind, list, nameOf) {
     const m = S.boot[kind]; const out = [];
     list.filter((x) => !sup || x.sup === sup).forEach((x) => {
+      if (q && ![x.name, x.vno, x.head, x.code].some((v) => String(v || '').toLowerCase().includes(q))) return;
       for (let c = m.cardFrom; c <= m.cardTo; c++) {
+        if (F.card && m.headers[c] !== F.card) continue;
         const ci = cardInfo(x.cells[c]);
-        if (ci && (ci.state === 'bad' || ci.state === 'warn')) out.push({ who: nameOf(x), card: m.headers[c], ...ci, raw: x.cells[c] });
+        if (ci && (ci.state === 'bad' || ci.state === 'warn') && (!F.state || ci.state === F.state)) out.push({ who: nameOf(x), card: m.headers[c], ...ci, raw: x.cells[c] });
       }
     });
     return out.sort((a, b) => a.left - b.left);
@@ -968,7 +973,14 @@ function renderCards() {
     <div class="tscroll" style="max-height:60vh"><table class="t"><thead><tr><th>ชื่อ / รถ</th><th>บัตร</th><th>วันหมดอายุ</th><th class="num">เหลือ (วัน)</th></tr></thead><tbody>
     ${rows.map((r) => `<tr><td>${r.who}</td><td><b>${esc(r.card)}</b></td><td>${cardBadge(r.raw)}</td><td class="num">${r.left}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">ไม่มี</td></tr>'}
     </tbody></table></div></div>`;
+  const sel = (id, opts, cur) => `<select id="${id}">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
   $('dash-c').innerHTML = `
+    <div class="toolbar cardf">
+      <label class="muted">บัตร</label>${sel('cfCard', [['', 'ทุกบัตร'], ...allCards.map((c) => [c, c])], F.card)}
+      <label class="muted">สถานะ</label>${sel('cfState', [['', 'หมดอายุ + ใกล้หมด'], ['bad', 'หมดอายุแล้ว'], ['warn', `ใกล้หมด (≤${NEAR_DAYS} วัน)`]], F.state)}
+      <div class="q4"><input type="search" id="cfQ" placeholder="ค้นหา ชื่อ / เบอร์รถ / ทะเบียน" value="${esc(F.q)}"></div>
+      ${F.card || F.state || F.q ? '<button class="btn sm" id="cfClear">✕ ล้างตัวกรอง</button>' : ''}
+    </div>
     <div class="tiles">
       ${tile('บัตรคน หมดอายุ', cnt(pc, 'bad'), cssVar('--bad'))}
       ${tile('บัตรคน ใกล้หมด', cnt(pc, 'warn'), cssVar('--warn'))}
@@ -976,6 +988,10 @@ function renderCards() {
       ${tile('บัตรรถ ใกล้หมด', cnt(vc, 'warn'), cssVar('--warn'))}
     </div>
     <div class="grid2">${table(pc, 'บัตร พขร.')}${table(vc, 'บัตรรถ')}</div>`;
+  $('cfCard').onchange = (e) => { F.card = e.target.value; renderCards(); };
+  $('cfState').onchange = (e) => { F.state = e.target.value; renderCards(); };
+  $('cfQ').oninput = (e) => { F.q = e.target.value; clearTimeout(S.cfT); S.cfT = setTimeout(() => { renderCards(); const i = $('cfQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
+  if ($('cfClear')) $('cfClear').onclick = () => { S.cardF = { card: '', state: '', q: '' }; renderCards(); };
 }
 
 /* ============================== ตารางข้อมูลคน / รถ + แก้ไข ============================== */
@@ -1320,10 +1336,16 @@ function renderAssign() {
     `<span class="chip"><span class="dot" style="background:var(--st-W)"></span>มีคนแล้ว <b>${filled}</b></span>` +
     `<span class="chip"><span class="dot" style="background:var(--st-OFF)"></span>ช่องว่าง <b>${slots.length - filled}</b></span>` +
     `<span class="chip" title="${esc(free.join(', '))}"><span class="dot" style="background:var(--st-SL)"></span>คนที่ยังไม่มีรถ <b>${free.length}</b></span>`;
-  const html = [...groups.entries()].filter(([vno, ss]) => {
+  const ents = [...groups.entries()];
+  if ($('aSort').value === 'vno') {
+    const num = (v) => { const m = String(v).match(/\d+/); return m ? +m[0] : Infinity; };
+    ents.sort((a, b) => num(a[0]) - num(b[0]) || String(a[0]).localeCompare(String(b[0]), 'th'));
+  }
+  const html = ents.filter(([vno, ss]) => {
     const n = ss.filter((x) => x.name).length;
-    if (fl === 'empty' && n === ss.length) return false;
-    if (fl === 'full' && n < ss.length) return false;
+    if (fl === 'one' && n !== 1) return false;
+    if (fl === 'two' && n !== 2) return false;
+    if (fl === 'none' && n !== 0) return false;
     if (!q) return true;
     return [vno, ss[0].plate, ...ss.map((x) => x.name)].some((v) => String(v || '').toLowerCase().includes(q));
   }).map(([vno, ss]) => {
@@ -1379,6 +1401,7 @@ async function deleteAssignVehicle(vno) {
 function bindAssign() {
   $('aSearch').addEventListener('input', renderAssign);
   $('aFilter').addEventListener('change', renderAssign);
+  $('aSort').addEventListener('change', renderAssign);
   $('aAdd').addEventListener('click', () => { if (S.boot && S.boot.assign && S.boot.assign.loaded) { renderAssign(); openEditor('assign', 0, true); } });
   $('aList').addEventListener('change', (e) => { const i = e.target.closest('input[data-asg]'); if (i) assignSet(+i.dataset.asg, i.value); });
   $('aList').addEventListener('keydown', (e) => { const i = e.target.closest('input[data-asg]'); if (i && e.key === 'Enter') i.blur(); });

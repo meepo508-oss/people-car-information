@@ -147,8 +147,13 @@
         <div class="q4"><input type="search" id="aSearch" placeholder="ค้นหา เบอร์รถ / ทะเบียน / ชื่อ"></div>
         <select id="aFilter" aria-label="แสดง">
           <option value="">ทุกคัน</option>
-          <option value="empty">เฉพาะคันที่มีช่องว่าง</option>
-          <option value="full">เฉพาะคันที่มีคนครบ</option>
+          <option value="one">ขับ 1 คน</option>
+          <option value="two">ขับ 2 คน</option>
+          <option value="none">ไม่มีคนขับ</option>
+        </select>
+        <select id="aSort" aria-label="เรียง">
+          <option value="vno">เรียงเบอร์รถ น้อย → มาก</option>
+          <option value="sheet">เรียงตามลำดับในชีต</option>
         </select>
         <button class="btn primary" id="aAdd">＋ เพิ่มช่อง พขร.</button>
       </div>

@@ -379,6 +379,12 @@ nav.tabs button[data-tab="assign"].on{background:var(--accent)}
 .group .ghead .gdel:hover{background:#d64545;border-color:#d64545}
 /* ปุ่มสลับโหมดมืด */
 .btn.theme{min-width:38px;font-size:16px;line-height:1}
+/* ตารางข้อมูลคน/รถ: ตัวหนังสืออยู่กลางช่อง */
+#pTable th,#pTable td,#vTable th,#vTable td{text-align:center}
+#pTable th .th-in,#vTable th .th-in{justify-content:center}
+#pTable td.sl,#pTable th.sl{text-align:left}
+#pTable th.sl .th-in{justify-content:flex-start}
+.toolbar.cardf select{min-width:120px}
 /* กล่องยืนยัน */
 dialog.askdlg{max-width:440px;width:calc(100% - 32px)}
 dialog.askdlg .db{display:block}
