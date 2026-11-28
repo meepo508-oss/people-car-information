@@ -1,0 +1,452 @@
+"""ตรรกะหลักของแอป (แปลงมาจาก Code.js เดิม) - อ่าน/เขียนฐานข้อมูล Supabase
+
+ทุกครั้งที่มีการบันทึก/แก้ไข จะใส่งานไว้ในคิว sync_queue
+แล้ว sync.py จะนำไปแก้ใน Google Sheet ให้ (ดู sync.py)
+"""
+import copy
+import json
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from psycopg.types.json import Jsonb
+
+from . import config, db
+
+TZ = ZoneInfo(config.TZ)
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class AppError(Exception):
+    """ข้อผิดพลาดที่แสดงให้ผู้ใช้เห็นได้"""
+
+
+# ===================== Helpers =====================
+def now_():
+    return datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def today_():
+    return datetime.now(TZ).strftime("%Y-%m-%d")
+
+
+def str_(v):
+    return "" if v is None else str(v).strip()
+
+
+def person_key(code, name):
+    code = str_(code)
+    return code if code else "ชื่อ:" + str_(name)
+
+
+def validate_date(d):
+    if not DATE_RE.match(str(d or "")):
+        raise AppError("รูปแบบวันที่ไม่ถูกต้อง")
+
+
+def column_letter(n):
+    s = ""
+    while n > 0:
+        m = (n - 1) % 26
+        s = chr(65 + m) + s
+        n = (n - 1) // 26
+    return s
+
+
+def default_cfg(kind):
+    base = config.MASTER.get(kind)
+    if not base:
+        raise AppError("ไม่รู้จักประเภทข้อมูล: " + str(kind))
+    return copy.deepcopy(base)
+
+
+def cfg_from_headers(kind, headers):
+    """หาตำแหน่งคอลัมน์บัตร (TOP ... FPT) จากหัวตารางจริง (เหมือน masterCfg_ เดิม)"""
+    base = default_cfg(kind)
+    cfg = copy.deepcopy(base)
+    h = [str_(x).upper() for x in headers]
+    if "TOP" in h and "FPT" in h:
+        frm, to = h.index("TOP") + 1, h.index("FPT") + 1
+        if to >= frm:
+            shift = to - base["CARD_TO"]
+            cfg["CARD_FROM"], cfg["CARD_TO"] = frm, to
+            cfg["LAST_COL"] = base["LAST_COL"] + shift
+            for k, v in base["COL"].items():
+                if v > base["CARD_TO"]:
+                    cfg["COL"][k] = v + shift
+    return cfg
+
+
+def master_cfg(kind):
+    meta = db.one("select * from master_meta where kind=%s", (kind,))
+    if not meta:
+        cfg = default_cfg(kind)
+        return cfg, None
+    cfg = default_cfg(kind)
+    cfg["COL"] = meta["col"]
+    cfg["CARD_FROM"], cfg["CARD_TO"], cfg["LAST_COL"] = meta["card_from"], meta["card_to"], meta["last_col"]
+    return cfg, meta
+
+
+def row_key(kind, cfg, cells):
+    if kind == "people":
+        return person_key(cells[cfg["COL"]["CODE"] - 1], cells[cfg["COL"]["NAME"] - 1])
+    return str_(cells[cfg["COL"]["VNO"] - 1])
+
+
+def key_col(kind, cfg):
+    return cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]
+
+
+def enqueue(op, payload):
+    db.execute("insert into sync_queue (op, payload) values (%s, %s)", (op, Jsonb(payload)))
+
+
+# ===================== ข้อมูลหลัก (คน / รถ) =====================
+def read_master(kind):
+    cfg, meta = master_cfg(kind)
+    n = cfg["LAST_COL"]
+    headers = (meta["headers"] if meta else []) + [""] * n
+    headers = [str_(h) for h in headers[:n]]
+    rows, fcols = [], set()
+    for r in db.query("select row_no, key, cells, formula_cols from master_rows where kind=%s order by row_no", (kind,)):
+        cells = (list(r["cells"]) + [""] * n)[:n]
+        rows.append({"row": r["row_no"], "key": r["key"], "cells": cells, "formulaCols": r["formula_cols"]})
+        fcols.update(r["formula_cols"])
+    return {
+        "sheetName": meta["sheet_name"] if meta else ("ข้อมูลคน" if kind == "people" else "ข้อมูลรถ"),
+        "headers": headers,
+        "rows": rows,
+        "formulaCols": sorted(fcols),
+        "dataStart": config.DATA_START_ROW,
+        "cardFrom": cfg["CARD_FROM"] - 1,
+        "cardTo": cfg["CARD_TO"] - 1,
+        "col": {k: v - 1 for k, v in cfg["COL"].items()},
+        "loaded": bool(meta),
+    }
+
+
+def get_bootstrap(user, att_date="", veh_date=""):
+    import time
+    perf, t = {}, [time.time()]
+
+    def mark(k):
+        n = time.time()
+        perf[k] = round((n - t[0]) * 1000)
+        t[0] = n
+
+    today = today_()
+    att_date = att_date or today
+    veh_date = veh_date or today
+    validate_date(att_date)
+    validate_date(veh_date)
+    people = read_master("people"); mark("people")
+    vehicles = read_master("vehicles"); mark("vehicles")
+    ratio = get_ratio_targets(); mark("ratio")
+    att = get_attendance(att_date); mark("attLog")
+    veh = get_vehicle_log(veh_date); mark("vehLog")
+    return {
+        "user": user,
+        "today": today,
+        "people": people,
+        "vehicles": vehicles,
+        "attendanceStatuses": config.ATTENDANCE_STATUSES,
+        "vehicleStatuses": config.VEHICLE_STATUSES,
+        "ratio": ratio,
+        "day": {"att": {"date": att_date, "saved": att}, "veh": {"date": veh_date, "saved": veh}},
+        "needsImport": not (people["loaded"] and vehicles["loaded"]),
+        "perf": perf,
+    }
+
+
+# ===================== เป้า Driver ratio =====================
+def get_ratio_targets():
+    out = {"targets": {}, "order": []}
+    for r in db.query("select type, target from ratio_targets order by ord, type"):
+        t = str_(r["type"])
+        if not t:
+            continue
+        if r["target"] is not None:
+            v = r["target"]
+            out["targets"][t] = int(v) if float(v).is_integer() else v
+        out["order"].append(t)
+    return out
+
+
+def save_ratio_targets(user, targets):
+    at = now_()
+    rows = []
+    for typ, raw in (targets or {}).items():
+        raw = str_(raw)
+        n = None
+        if raw != "":
+            try:
+                n = float(raw)
+            except ValueError:
+                n = -1
+            if not (0 <= n <= 10):
+                raise AppError(f'Driver ratio ของ "{typ}" ต้องเป็นตัวเลข 0 - 10')
+        rows.append((typ, n, user, at))
+    with db.transaction():
+        for r in rows:
+            db.execute("""insert into ratio_targets (type, target, by, at) values (%s,%s,%s,%s)
+                          on conflict (type) do update set target=excluded.target, by=excluded.by, at=excluded.at""", r)
+        if rows:
+            enqueue("ratio", {})
+    return get_ratio_targets()
+
+
+# ===================== บันทึกรายวัน =====================
+def get_attendance(date):
+    validate_date(date)
+    return {r["key"]: {"status": r["status"], "note": r["note"], "by": r["by"], "at": r["at"]}
+            for r in db.query("select * from attendance where date=%s", (date,))}
+
+
+def get_vehicle_log(date):
+    validate_date(date)
+    return {r["key"]: {"status": r["status"], "note": r["note"], "tstatus": r["tstatus"], "tnote": r["tnote"],
+                       "by": r["by"], "at": r["at"]}
+            for r in db.query("select * from vehicle_log where date=%s", (date,))}
+
+
+def save_attendance(user, date, entries):
+    validate_date(date)
+    for e in entries:
+        e["date"] = date
+    return save_attendance_multi(user, entries)
+
+
+def save_attendance_multi(user, entries):
+    for e in entries:
+        validate_date(e.get("date"))
+        if e.get("status") and e["status"] not in config.ATTENDANCE_STATUSES:
+            raise AppError("สถานะไม่ถูกต้อง: " + str(e["status"]))
+    at = now_()
+    saved = deleted = 0
+    touched = []
+    with db.transaction():
+        for e in entries:
+            key = str_(e.get("key"))
+            if not key:
+                continue
+            touched.append([e["date"], key])
+            if not e.get("status"):
+                deleted += db.execute("delete from attendance where date=%s and key=%s", (e["date"], key))
+                continue
+            db.execute("""insert into attendance (date, key, name, vno, status, note, by, at)
+                          values (%s,%s,%s,%s,%s,%s,%s,%s)
+                          on conflict (date, key) do update set name=excluded.name, vno=excluded.vno,
+                            status=excluded.status, note=excluded.note, by=excluded.by, at=excluded.at""",
+                       (e["date"], key, str_(e.get("name")), str_(e.get("vno")), e["status"],
+                        str_(e.get("note")), user, at))
+            saved += 1
+        if touched:
+            enqueue("log", {"kind": "att", "keys": touched})
+    return {"saved": saved, "deleted": deleted, "at": at}
+
+
+def save_vehicle_log(user, date, entries):
+    validate_date(date)
+    for e in entries:
+        e["date"] = date
+    return save_vehicle_log_multi(user, entries)
+
+
+def save_vehicle_log_multi(user, entries):
+    for e in entries:
+        validate_date(e.get("date"))
+        for s in (e.get("status"), e.get("tstatus")):
+            if s and s not in config.VEHICLE_STATUSES:
+                raise AppError("สถานะไม่ถูกต้อง: " + str(s))
+    at = now_()
+    saved = deleted = 0
+    touched = []
+    with db.transaction():
+        for e in entries:
+            key = str_(e.get("key"))
+            if not key:
+                continue
+            touched.append([e["date"], key])
+            if not e.get("status") and not e.get("tstatus"):
+                deleted += db.execute("delete from vehicle_log where date=%s and key=%s", (e["date"], key))
+                continue
+            db.execute("""insert into vehicle_log (date, key, head, status, note, tail, tstatus, tnote, by, at)
+                          values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                          on conflict (date, key) do update set head=excluded.head, status=excluded.status,
+                            note=excluded.note, tail=excluded.tail, tstatus=excluded.tstatus, tnote=excluded.tnote,
+                            by=excluded.by, at=excluded.at""",
+                       (e["date"], key, str_(e.get("head")), str_(e.get("status")), str_(e.get("note")),
+                        str_(e.get("tail")), str_(e.get("tstatus")), str_(e.get("tnote")), user, at))
+            saved += 1
+        if touched:
+            enqueue("log", {"kind": "veh", "keys": touched})
+    return {"saved": saved, "deleted": deleted, "at": at}
+
+
+def get_log_range(kind, frm, to, key=""):
+    validate_date(frm)
+    validate_date(to)
+    key = str(key or "")
+    att = kind == "att"
+    sql = f"select * from {'attendance' if att else 'vehicle_log'} where date between %s and %s"
+    params = [frm, to]
+    if key:
+        sql += " and key=%s"
+        params.append(key)
+    out = []
+    for r in db.query(sql + " order by date, key", params):
+        if att:
+            out.append({k: r[k] for k in ("date", "key", "name", "vno", "status", "note", "by", "at")})
+        else:
+            out.append({k: r[k] for k in ("date", "key", "status", "note", "tstatus", "tnote", "by", "at")})
+    return out
+
+
+# ===================== แดชบอร์ด =====================
+def get_dashboard(frm, to):
+    validate_date(frm)
+    validate_date(to)
+    att = db.query("select date, key, name, vno, status from attendance where date between %s and %s order by date",
+                   (frm, to))
+    veh = db.query("select date, key, status, note, tstatus, tnote from vehicle_log where date between %s and %s "
+                   "order by date", (frm, to))
+    return {
+        "attendance": [[r["date"], r["key"], r["name"], r["vno"], r["status"]] for r in att],
+        "vehicles": [[r["date"], r["key"], r["status"], r["note"], r["tstatus"], r["tnote"]] for r in veh],
+    }
+
+
+# ===================== แก้ไขข้อมูลคน / รถ =====================
+PHONE_RE = re.compile(r"^\d{3}-\d{7}$")
+IDCARD_RE = re.compile(r"^\d-\d{4}-\d{5}-\d{2}-\d$")
+
+
+def check_format(kind, cfg, c, v):
+    if not v or kind != "people":
+        return
+    if c == cfg["COL"]["PHONE"] - 1 and not PHONE_RE.match(v):
+        raise AppError("เบอร์โทรต้องเป็นรูปแบบ ***-******* (เช่น 081-2345678)")
+    if c == cfg["COL"]["IDCARD"] - 1 and not IDCARD_RE.match(v):
+        raise AppError("เลขบัตรประชาชนต้องเป็นรูปแบบ *-****-*****-**-* (13 หลัก)")
+
+
+def people_add_cols(cfg):
+    return [cfg["COL"][k] - 1 for k in ("NAME", "CODE", "PHONE", "SAP", "IDCARD")]
+
+
+def _audit(rows):
+    for a in rows:
+        db.execute("insert into audit_log (at, by, sheet, row_no, col, header, old, new) values (%s,%s,%s,%s,%s,%s,%s,%s)", a)
+
+
+def update_master_row(user, kind, row, expected_key, changes):
+    cfg, meta = master_cfg(kind)
+    try:
+        row = int(row)
+    except (TypeError, ValueError):
+        row = 0
+    if row < config.DATA_START_ROW:
+        raise AppError("เลขแถวไม่ถูกต้อง")
+    n = cfg["LAST_COL"]
+    headers = ((meta["headers"] if meta else []) + [""] * n)[:n]
+    sheet_name = meta["sheet_name"] if meta else ""
+    with db.transaction():
+        r = db.one("select * from master_rows where kind=%s and row_no=%s for update", (kind, row))
+        if not r:
+            raise AppError("ไม่พบแถวนี้ กรุณากด \"โหลดใหม่\" แล้วลองอีกครั้ง")
+        cells = (list(r["cells"]) + [""] * n)[:n]
+        if row_key(kind, cfg, cells) != expected_key:
+            raise AppError('ข้อมูลแถวนี้ถูกเปลี่ยน/เรียงใหม่ระหว่างแก้ไข กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        at, audit, applied = now_(), [], {}
+        for k, val in (changes or {}).items():
+            c = int(k)
+            if not (0 <= c < n):
+                raise AppError("คอลัมน์ไม่ถูกต้อง: " + str(k))
+            if c in r["formula_cols"]:
+                raise AppError(f'คอลัมน์ "{headers[c]}" เป็นสูตร แก้ไม่ได้')
+            new = str_(val)
+            if new == cells[c]:
+                continue
+            check_format(kind, cfg, c, new)
+            audit.append((at, user, sheet_name, row, column_letter(c + 1), str_(headers[c]), cells[c], new))
+            cells[c] = new
+            applied[str(c)] = new
+        if applied:
+            new_key = row_key(kind, cfg, cells)
+            db.execute("update master_rows set cells=%s, key=%s where kind=%s and row_no=%s",
+                       (Jsonb(cells), new_key, kind, row))
+            _audit(audit)
+            enqueue("master_update", {"kind": kind, "row": row, "key": expected_key, "changes": applied,
+                                      "by": user, "at": at})
+    return {"row": row, "key": row_key(kind, cfg, cells), "cells": cells, "changed": len(audit)}
+
+
+def add_master_row(user, kind, expected_top_key, values):
+    cfg, meta = master_cfg(kind)
+    n = cfg["LAST_COL"]
+    top = config.DATA_START_ROW
+    allowed = people_add_cols(cfg) if kind == "people" else None
+    clean = {}
+    for k, v in (values or {}).items():
+        c, v = int(k), str_(v)
+        if not (0 <= c < n):
+            raise AppError("คอลัมน์ไม่ถูกต้อง: " + str(k))
+        if allowed is not None and c not in allowed:
+            raise AppError("คอลัมน์นี้กรอกตอนเพิ่มคนไม่ได้: " + str(k))
+        check_format(kind, cfg, c, v)
+        if v:
+            clean[c] = v
+    if kind == "people" and not clean.get(cfg["COL"]["NAME"] - 1):
+        raise AppError("กรุณากรอกชื่อ-สกุล")
+    if kind != "people" and not clean.get(cfg["COL"]["VNO"] - 1):
+        raise AppError("กรุณากรอกเบอร์รถ")
+
+    headers = ((meta["headers"] if meta else []) + [""] * n)[:n]
+    sheet_name = meta["sheet_name"] if meta else ""
+    with db.transaction():
+        db.execute("select pg_advisory_xact_lock(hashtext('master_' || %s))", (kind,))
+        top_row = db.one("select * from master_rows where kind=%s and row_no=%s", (kind, top))
+        top_key = top_row["key"] if top_row else ""
+        if top_key != str_(expected_top_key):
+            raise AppError('ข้อมูลถูกเปลี่ยน/เรียงใหม่ระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        # กันข้อมูลซ้ำ: รหัสพนักงาน (คน) / เบอร์รถ (รถ)
+        uc = cfg["COL"]["CODE"] if kind == "people" else cfg["COL"]["VNO"]
+        uv = clean.get(uc - 1)
+        if uv:
+            dup = db.one("select row_no from master_rows where kind=%s and cells->>%s = %s order by row_no limit 1",
+                         (kind, uc - 1, uv))
+            if dup:
+                raise AppError(f'"{str_(headers[uc - 1])}" {uv} มีอยู่แล้วที่แถว {dup["row_no"]}')
+        fcols = list(top_row["formula_cols"]) if top_row else []
+        # ดันข้อมูลเดิมลง 1 แถว (เหมือนแทรกแถวในชีต)
+        db.execute("update master_rows set row_no = -row_no - 1 where kind=%s and row_no>=%s", (kind, top))
+        db.execute("update master_rows set row_no = -row_no where kind=%s and row_no<0", (kind,))
+        cells = [""] * n
+        at, audit = now_(), []
+        for c in range(n):
+            if c in fcols or c not in clean:
+                continue
+            cells[c] = clean[c]
+            audit.append((at, user, sheet_name, top, column_letter(c + 1), str_(headers[c]), "(เพิ่มแถวใหม่)", clean[c]))
+        key = row_key(kind, cfg, cells)
+        db.execute("insert into master_rows (kind, row_no, key, cells, formula_cols) values (%s,%s,%s,%s,%s)",
+                   (kind, top, key, Jsonb(cells), Jsonb(fcols)))
+        _audit(audit)
+        enqueue("master_add", {"kind": kind, "topKey": top_key, "values": {str(c): v for c, v in clean.items()},
+                               "by": user, "at": at})
+    return {"row": top, "key": key, "cells": cells, "formulaCols": fcols, "master": read_master(kind)}
+
+
+# ===================== สถานะการส่งข้อมูลไป Google Sheet =====================
+def sync_status():
+    r = db.one("""select count(*) filter (where done_at is null) as pending,
+                         count(*) filter (where done_at is null and last_error is not null) as failed,
+                         max(last_error) filter (where done_at is null) as error
+                  from sync_queue""")
+    return {"enabled": config.sheets_enabled(), "pending": r["pending"], "failed": r["failed"],
+            "error": r["error"] or ""}
+
+
+def dumps(o):
+    return json.dumps(o, ensure_ascii=False)

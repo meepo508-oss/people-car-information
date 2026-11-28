@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ผู้ดูแล · บันทึกงาน พขร. / รถ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+  {% include '_styles.html' %}
+  <style>
+    .adm{max-width:860px;margin:20px auto}
+    .adm .card{margin-bottom:16px}
+    .adm form{display:inline}
+    .ok-msg{background:var(--ok-bg);border:1px solid var(--ok);padding:10px 14px;border-radius:8px;margin-bottom:16px}
+    .err-msg{background:var(--bad-bg);border:1px solid var(--bad);padding:10px 14px;border-radius:8px;margin-bottom:16px;white-space:pre-wrap}
+    .adm a{color:var(--accent)}
+  </style>
+</head>
+<body>
+  <header class="top"><div class="bar"><h1>⚙ หน้าผู้ดูแล</h1><span class="user">{{ user }}</span><a class="btn sm" href="/">← กลับหน้าหลัก</a></div></header>
+  <div class="wrap"><div class="adm">
+    {% if msg %}<div class="ok-msg">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="err-msg">{{ err }}</div>{% endif %}
+
+    <div class="card">
+      <h3>การเชื่อมต่อ Google Sheet</h3>
+      {% if sheets_on %}
+        <p>เปิดใช้งานแล้ว · <a href="{{ sheet_url }}" target="_blank" rel="noopener">เปิดชีต</a></p>
+        <p>รายการที่รอส่งไปชีต: <b>{{ status.pending }}</b>{% if status.failed %} · <b style="color:var(--bad)">ส่งไม่สำเร็จ</b>{% endif %}</p>
+        <form method="post"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="sync"><button class="btn primary">ส่งไปชีตตอนนี้</button></form>
+        {% if status.pending %}
+        <form method="post" onsubmit="return confirm('ข้ามรายการแรกในคิว? (รายการนั้นจะไม่ถูกส่งไปชีต แต่ข้อมูลในระบบยังอยู่)')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="skip"><button class="btn">ข้ามรายการแรก</button></form>
+        {% endif %}
+      {% else %}
+        <p class="muted">ยังไม่ได้ตั้งค่า <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> — แอปใช้งานได้ปกติ แต่จะไม่ส่งข้อมูลไป Google Sheet</p>
+      {% endif %}
+    </div>
+
+    {% if pending %}
+    <div class="card">
+      <h3>รายการที่รอส่ง (50 รายการแรก)</h3>
+      <div class="tscroll"><table class="t"><thead><tr><th>#</th><th>งาน</th><th>เวลา</th><th class="num">ลองแล้ว</th><th>ข้อผิดพลาดล่าสุด</th></tr></thead><tbody>
+      {% for p in pending %}<tr><td>{{ p.id }}</td><td>{{ p.op }}</td><td>{{ p.created_at.strftime('%Y-%m-%d %H:%M') }}</td><td class="num">{{ p.tries }}</td><td>{{ p.last_error or '' }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <h3>ดึงข้อมูลทั้งหมดจาก Google Sheet</h3>
+      <p>ใช้ <b>ครั้งแรก</b> เพื่อนำข้อมูลเดิมเข้าระบบ หรือเมื่อมีคนแก้ข้อมูลในชีตโดยตรง (เช่น เรียงแถวใหม่ เพิ่มคอลัมน์)<br>
+      <span class="muted">ข้อมูลในระบบจะถูกแทนที่ด้วยข้อมูลจากชีตทั้งหมด</span></p>
+      {% if sheets_on %}
+      <form method="post" onsubmit="return confirm('ดึงข้อมูลจากชีตมาแทนที่ข้อมูลในระบบทั้งหมด?')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="import"><button class="btn primary">ดึงข้อมูลทั้งหมดจาก Google Sheet</button></form>
+      {% if status.pending %}
+      <form method="post" onsubmit="return confirm('รายการที่ยังไม่ได้ส่งไปชีต {{ status.pending }} รายการจะหายไป แน่ใจหรือไม่?')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="import"><input type="hidden" name="force" value="1"><button class="btn">ดึงทับ (ทิ้งรายการค้าง)</button></form>
+      {% endif %}
+      {% endif %}
+    </div>
+  </div></div>
+</body>
+</html>

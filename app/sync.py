@@ -1,0 +1,443 @@
+"""ส่งข้อมูลระหว่าง Supabase <-> Google Sheet
+
+- import_all():  ดึงข้อมูลทั้งหมดจากชีตเดิมเข้า Supabase (ใช้ครั้งแรก หรือเมื่อแก้ในชีตโดยตรง)
+- flush():       นำงานในคิว (sync_queue) ไปแก้ในชีต ทีละรายการตามลำดับ
+"""
+import re
+import time
+from datetime import date, timedelta
+
+from psycopg.types.json import Jsonb
+
+from . import config, db
+from .service import AppError, cfg_from_headers, master_cfg, row_key, str_
+from .sheets import Sheets, SheetsError, col_letter
+
+EPOCH = date(1899, 12, 30)
+ARRAY_FN = re.compile(r"ARRAYFORMULA|QUERY\(|FILTER\(|SORT\(|UNIQUE\(|BYROW\(|MAP\(|SEQUENCE\(|IMPORTRANGE\(|FLATTEN\(",
+                      re.I)
+DMY = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
+NUM = re.compile(r"^-?\d+(\.\d+)?$")
+
+
+class SyncConflict(Exception):
+    """ข้อมูลในชีตไม่ตรงกับที่คาดไว้ (เช่นมีคนเรียงแถวใหม่ในชีต) - ต้องให้ผู้ดูแลตัดสินใจ"""
+
+
+def pad(row, n):
+    row = list(row or [])
+    return (row + [""] * n)[:n]
+
+
+def date_key(v):
+    """ค่าวันที่จากชีต (ข้อความ yyyy-MM-dd หรือเลขวันที่ของชีต) -> 'yyyy-MM-dd'"""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return (EPOCH + timedelta(days=int(v))).isoformat()
+    return str_(v)
+
+
+def serial(y, m, d):
+    return (date(y, m, d) - EPOCH).days
+
+
+# ===================== ดึงข้อมูลจากชีตเข้า Supabase =====================
+def read_master_from_sheet(sh, kind):
+    base = config.MASTER[kind]
+    p = sh.sheet_by_gid(base["GID"])
+    title = p["title"]
+    w = min(max(p["gridProperties"].get("columnCount", base["LAST_COL"]), base["LAST_COL"]), 60)
+    hdr = sh.get(title, f"A{config.HEADER_ROW}:{col_letter(w)}{config.HEADER_ROW}")
+    hdr = pad(hdr[0] if hdr else [], w)
+    cfg = cfg_from_headers(kind, hdr)
+    n = cfg["LAST_COL"]
+    rng = f"A{config.DATA_START_ROW}:{col_letter(n)}"
+    disp = sh.get(title, rng, "FORMATTED_VALUE")
+    form = sh.get(title, rng, "FORMULA")
+    kc = (cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]) - 1
+    rows = []
+    for i, d in enumerate(disp):
+        d = [str_(x) for x in pad(d, n)]
+        if not d[kc]:
+            continue  # ข้ามแถวว่าง
+        f = pad(form[i] if i < len(form) else [], n)
+        fcols = [c for c in range(n) if isinstance(f[c], str) and f[c].startswith("=")]
+        rows.append((config.DATA_START_ROW + i, row_key(kind, cfg, d), d, fcols))
+    return title, [str_(h) for h in hdr[:n]], cfg, rows
+
+
+def import_master(sh, kind):
+    title, headers, cfg, rows = read_master_from_sheet(sh, kind)
+    with db.transaction():
+        db.execute("""insert into master_meta (kind, sheet_name, headers, col, card_from, card_to, last_col, synced_at)
+                      values (%s,%s,%s,%s,%s,%s,%s, now())
+                      on conflict (kind) do update set sheet_name=excluded.sheet_name, headers=excluded.headers,
+                        col=excluded.col, card_from=excluded.card_from, card_to=excluded.card_to,
+                        last_col=excluded.last_col, synced_at=now()""",
+                   (kind, title, Jsonb(headers), Jsonb(cfg["COL"]), cfg["CARD_FROM"], cfg["CARD_TO"], cfg["LAST_COL"]))
+        db.execute("delete from master_rows where kind=%s", (kind,))
+        with db.conn().cursor() as cur:
+            cur.executemany("insert into master_rows (kind, row_no, key, cells, formula_cols) values (%s,%s,%s,%s,%s)",
+                            [(kind, r, k, Jsonb(c), Jsonb(f)) for r, k, c, f in rows])
+    return len(rows)
+
+
+def _read_log(sh, name, width):
+    if not sh.sheet_by_name(name):
+        return None, []
+    disp = sh.get(name, f"A1:{col_letter(width)}", "FORMATTED_VALUE")
+    raw_a = sh.get(name, "A1:A", "UNFORMATTED_VALUE")
+    header = pad(disp[0] if disp else [], width)
+    out = []
+    for i in range(1, len(disp)):
+        row = [str_(x) for x in pad(disp[i], width)]
+        a = raw_a[i][0] if i < len(raw_a) and raw_a[i] else row[0]
+        row[0] = date_key(a)
+        out.append(row)
+    return header, out
+
+
+def import_logs(sh):
+    counts = {}
+    _, att = _read_log(sh, config.ATTENDANCE_SHEET, 8)
+    header, veh = _read_log(sh, config.VEHICLE_LOG_SHEET, 10)
+    if header and str_(header[3]) == "สถานะ":   # รูปแบบเก่า 7 คอลัมน์ -> แยกหัว/หาง
+        veh = [[v[0], v[1], v[2], v[3], v[4], "", "", "", v[5], v[6]] for v in veh]
+    _, ratio = _read_log(sh, config.RATIO_SHEET, 4)
+    _, audit = _read_log(sh, config.AUDIT_SHEET, 8)
+    with db.transaction():
+        cur = db.conn().cursor()
+        db.execute("delete from attendance")
+        cur.executemany("""insert into attendance (date, key, name, vno, status, note, by, at) values (%s,%s,%s,%s,%s,%s,%s,%s)
+                           on conflict (date, key) do update set name=excluded.name, vno=excluded.vno, status=excluded.status,
+                           note=excluded.note, by=excluded.by, at=excluded.at""",
+                        [r for r in att if r[0] and r[1]])
+        db.execute("delete from vehicle_log")
+        cur.executemany("""insert into vehicle_log (date, key, head, status, note, tail, tstatus, tnote, by, at)
+                           values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                           on conflict (date, key) do update set head=excluded.head, status=excluded.status,
+                           note=excluded.note, tail=excluded.tail, tstatus=excluded.tstatus, tnote=excluded.tnote,
+                           by=excluded.by, at=excluded.at""",
+                        [r for r in veh if r[0] and r[1]])
+        db.execute("delete from ratio_targets")
+        rr = []
+        for r in ratio:
+            if not r[0]:
+                continue
+            try:
+                t = float(r[1].replace(",", "")) if r[1] != "" else None
+            except ValueError:
+                t = None
+            rr.append((r[0], t, r[2], r[3]))
+        cur.executemany("insert into ratio_targets (type, target, by, at) values (%s,%s,%s,%s) on conflict do nothing", rr)
+        db.execute("delete from audit_log")
+        cur.executemany("insert into audit_log (at, by, sheet, row_no, col, header, old, new) values (%s,%s,%s,%s,%s,%s,%s,%s)",
+                        [(r[0], r[1], r[2], int(r[3]) if r[3].isdigit() else None, r[4], r[5], r[6], r[7]) for r in audit])
+        cur.close()
+    counts.update(attendance=len(att), vehicle_log=len(veh), ratio=len(rr), audit=len(audit))
+    return counts
+
+
+def import_all(force=False, sh=None):
+    """ดึงทุกอย่างจากชีต (เขียนทับข้อมูลใน Supabase)"""
+    pending = db.one("select count(*) as n from sync_queue where done_at is null")["n"]
+    if pending and not force:
+        raise AppError(f"ยังมี {pending} รายการที่ยังไม่ได้ส่งไปชีต - กด \"ส่งไปชีตตอนนี้\" ก่อน "
+                       "(หรือเลือกดึงทับโดยทิ้งรายการค้าง)")
+    sh = sh or Sheets()
+    counts = {"people": import_master(sh, "people"), "vehicles": import_master(sh, "vehicles")}
+    counts.update(import_logs(sh))
+    if pending:
+        db.execute("update sync_queue set done_at=now(), last_error='ข้ามเพราะดึงข้อมูลจากชีตทับ' where done_at is null")
+    return counts
+
+
+# ===================== ส่งการเปลี่ยนแปลงไปชีต =====================
+def _log_conf(kind):
+    if kind == "att":
+        return config.ATTENDANCE_SHEET, config.ATTENDANCE_HEADERS, "attendance", \
+            ["date", "key", "name", "vno", "status", "note", "by", "at"]
+    return config.VEHICLE_LOG_SHEET, config.VEHICLE_LOG_HEADERS, "vehicle_log", \
+        ["date", "key", "head", "status", "note", "tail", "tstatus", "tnote", "by", "at"]
+
+
+def apply_log(sh, kind, keys):
+    title, headers, table, cols = _log_conf(kind)
+    width = len(headers)
+    p = sh.ensure_sheet(title, headers)
+    if kind == "veh":
+        h = sh.get(title, "A1:D1")
+        if h and len(h[0]) > 3 and str_(h[0][3]) == "สถานะ":   # รูปแบบเก่า -> แปลงก่อน
+            old = sh.get(title, "A2:G", "UNFORMATTED_VALUE")
+            nv = [[*pad(v, 7)[:5], "", "", "", *pad(v, 7)[5:7]] for v in old]
+            sh.update_values([(sh.a1(title, "A1"), [headers] + nv)])
+    col_a = sh.get(title, "A2:A", "UNFORMATTED_VALUE")
+    col_b = sh.get(title, "B2:B", "FORMATTED_VALUE")
+    index = {}
+    for i in range(max(len(col_a), len(col_b))):
+        a = col_a[i][0] if i < len(col_a) and col_a[i] else ""
+        b = str_(col_b[i][0]) if i < len(col_b) and col_b[i] else ""
+        if a != "" or b:
+            index[date_key(a) + "|" + b] = i + 2
+    updates, appends, deletes, seen = [], [], [], set()
+    for d, k in keys:
+        if (d, k) in seen:
+            continue
+        seen.add((d, k))
+        r = db.one(f"select * from {table} where date=%s and key=%s", (d, k))
+        at_row = index.get(d + "|" + k)
+        if r:
+            vals = [r[c] for c in cols]
+            if at_row:
+                updates.append((sh.a1(title, f"A{at_row}:{col_letter(width)}{at_row}"), [vals]))
+            else:
+                appends.append(vals)
+        elif at_row:
+            deletes.append(at_row)
+    sh.update_values(updates)
+    if deletes:
+        reqs = []
+        row_count = p["gridProperties"]["rowCount"]
+        if row_count - len(deletes) < 2:   # ชีตต้องเหลืออย่างน้อย 1 แถวที่ไม่ตรึง
+            reqs.append({"appendDimension": {"sheetId": p["sheetId"], "dimension": "ROWS", "length": 1}})
+        for r in sorted(set(deletes), reverse=True):
+            reqs.append({"deleteDimension": {"range": {"sheetId": p["sheetId"], "dimension": "ROWS",
+                                                       "startIndex": r - 1, "endIndex": r}}})
+        sh.batch_update(reqs)
+    sh.append(title, appends)
+
+
+def apply_ratio(sh):
+    title, headers = config.RATIO_SHEET, config.RATIO_HEADERS
+    sh.ensure_sheet(title, headers)
+    rows = db.query("select type, target, by, at from ratio_targets order by ord, type")
+    vals = [[r["type"], "" if r["target"] is None else r["target"], r["by"], r["at"]] for r in rows]
+    sh.clear(title, "A2:D")
+    if vals:
+        sh.append(title, vals)
+
+
+def convert_cell(orig, inp):
+    """แปลงค่าที่กรอกให้ตรงชนิดเดิมของเซลล์ (วันที่ / ตัวเลข / ข้อความ) -> (cellData, fields)"""
+    if inp == "":
+        return {}, "userEnteredValue"
+    ev = orig.get("effectiveValue") or {}
+    nf = (orig.get("effectiveFormat") or {}).get("numberFormat") or {}
+    m = DMY.match(inp)
+    is_num = bool(NUM.match(inp))
+    sv = {"userEnteredValue": {"stringValue": inp}}
+
+    def as_date():
+        try:
+            return serial(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            return None
+
+    if "numberValue" in ev and nf.get("type") in ("DATE", "DATE_TIME"):
+        s = as_date() if m else None
+        return ({"userEnteredValue": {"numberValue": s}} if s is not None else sv), "userEnteredValue"
+    if "numberValue" in ev:
+        return ({"userEnteredValue": {"numberValue": float(inp)}} if is_num else sv), "userEnteredValue"
+    if not ev:
+        if m and as_date() is not None:
+            return ({"userEnteredValue": {"numberValue": as_date()},
+                     "userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": "dd/mm/yyyy"}}},
+                    "userEnteredValue,userEnteredFormat.numberFormat")
+        if is_num and not re.match(r"^0\d", inp):
+            return {"userEnteredValue": {"numberValue": float(inp)}}, "userEnteredValue"
+    return sv, "userEnteredValue"
+
+
+def _cell_req(sid, row, col, cell, fields):
+    return {"updateCells": {"range": {"sheetId": sid, "startRowIndex": row - 1, "endRowIndex": row,
+                                      "startColumnIndex": col, "endColumnIndex": col + 1},
+                            "rows": [{"values": [cell]}], "fields": fields}}
+
+
+def _append_audit(sh, rows):
+    if rows:
+        sh.ensure_sheet(config.AUDIT_SHEET, config.AUDIT_HEADERS)
+        sh.append(config.AUDIT_SHEET, rows)
+
+
+def _fmt(cell):
+    return str_(cell.get("formattedValue", ""))
+
+
+def apply_master_update(sh, pl):
+    kind = pl["kind"]
+    cfg, meta = master_cfg(kind)
+    p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
+    title, sid, n, row = p["title"], p["sheetId"], cfg["LAST_COL"], int(pl["row"])
+    cells = sh.grid_row(title, row, n)
+    disp = [_fmt(c) for c in cells]
+    if row_key(kind, cfg, disp) != pl["key"]:
+        raise SyncConflict(f'แถว {row} ในชีต "{title}" ไม่ใช่ "{pl["key"]}" แล้ว (มีการเรียง/แก้ในชีตโดยตรง)')
+    headers = pad(meta["headers"] if meta else [], n)
+    reqs, audit = [], []
+    for k, inp in pl["changes"].items():
+        c = int(k)
+        if "formulaValue" in (cells[c].get("userEnteredValue") or {}):
+            raise SyncConflict(f'คอลัมน์ "{headers[c]}" แถว {row} เป็นสูตรในชีต แก้ไม่ได้')
+        if inp == disp[c]:
+            continue
+        cell, fields = convert_cell(cells[c], inp)
+        reqs.append(_cell_req(sid, row, c, cell, fields))
+        audit.append([pl["at"], pl["by"], title, row, col_letter(c + 1), str_(headers[c]), disp[c], inp])
+    sh.batch_update(reqs)
+    _append_audit(sh, audit)
+
+
+def _runs(width, pred):
+    out, s = [], -1
+    for x in range(width + 1):
+        ok = x < width and pred(x)
+        if ok and s < 0:
+            s = x
+        if not ok and s >= 0:
+            out.append((s, x - s))
+            s = -1
+    return out
+
+
+def apply_master_add(sh, pl):
+    """เพิ่มแถวใหม่ที่แถว 4 แล้วดันข้อมูลเดิมลง (วิธีเดียวกับ addMasterRow เดิม) - ทำใน batchUpdate เดียว"""
+    kind = pl["kind"]
+    cfg, meta = master_cfg(kind)
+    p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
+    title, sid, n = p["title"], p["sheetId"], cfg["LAST_COL"]
+    top = config.DATA_START_ROW
+    width = min(max(p["gridProperties"].get("columnCount", n), n), 80)
+    top_cells = sh.grid_row(title, top, width)
+    top_disp = [_fmt(c) for c in top_cells]
+    kc = (cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]) - 1
+    top_key = row_key(kind, cfg, top_disp) if top_disp[kc] else ""
+    if top_key != str_(pl["topKey"]):
+        raise SyncConflict(f'แถวแรกของชีต "{title}" ไม่ใช่ "{pl["topKey"]}" แล้ว (มีการเรียง/แก้ในชีตโดยตรง)')
+    values = {int(k): v for k, v in pl["values"].items()}
+    # กันข้อมูลซ้ำ
+    uc = (cfg["COL"]["CODE"] if kind == "people" else cfg["COL"]["VNO"]) - 1
+    if values.get(uc):
+        col = sh.get(title, f"{col_letter(uc + 1)}{top}:{col_letter(uc + 1)}")
+        if any(r and str_(r[0]) == values[uc] for r in col):
+            raise SyncConflict(f'"{values[uc]}" มีอยู่แล้วในชีต "{title}"')
+    hdr_f = sh.get(title, f"A1:{col_letter(width)}{top}", "FORMULA")
+    arr = [any(isinstance(r[c], str) and r[c].startswith("=") and ARRAY_FN.search(r[c])
+               for r in (pad(x, width) for x in hdr_f)) for c in range(width)]
+    top_f = ["formulaValue" in (c.get("userEnteredValue") or {}) for c in top_cells]
+    below = sh.grid_row(title, top + 1, width)
+    below_empty = all(not c.get("userEnteredValue") for c in below)
+
+    reqs = []
+    if not below_empty:
+        reqs.append({"insertDimension": {"range": {"sheetId": sid, "dimension": "ROWS",
+                                                   "startIndex": top, "endIndex": top + 1},
+                                         "inheritFromBefore": True}})
+    # 1) ย้ายข้อมูลแถว 4 ลงแถว 5: รูปแบบ (วันที่/สี) -> ค่าเดิม + โน้ต -> สูตร (copyPaste ให้ตำแหน่งอ้างอิงเลื่อนตาม)
+    reqs.append({"copyPaste": {
+        "source": {"sheetId": sid, "startRowIndex": top - 1, "endRowIndex": top, "startColumnIndex": 0, "endColumnIndex": width},
+        "destination": {"sheetId": sid, "startRowIndex": top, "endRowIndex": top + 1, "startColumnIndex": 0, "endColumnIndex": width},
+        "pasteType": "PASTE_FORMAT"}})
+    for s, ln in _runs(width, lambda i: not arr[i] and not top_f[i]):
+        cells = [{k: v for k, v in top_cells[i].items() if k in ("userEnteredValue", "note")} for i in range(s, s + ln)]
+        reqs.append({"updateCells": {"range": {"sheetId": sid, "startRowIndex": top, "endRowIndex": top + 1,
+                                               "startColumnIndex": s, "endColumnIndex": s + ln},
+                                     "rows": [{"values": cells}], "fields": "userEnteredValue,note"}})
+        # 2) แถว 4 = แถวใหม่: ล้างค่า (คงสูตร/รูปแบบไว้)
+        reqs.append({"updateCells": {"range": {"sheetId": sid, "startRowIndex": top - 1, "endRowIndex": top,
+                                               "startColumnIndex": s, "endColumnIndex": s + ln},
+                                     "rows": [{"values": [{} for _ in range(ln)]}], "fields": "userEnteredValue,note"}})
+    for s, ln in _runs(width, lambda i: not arr[i] and top_f[i]):
+        reqs.append({"copyPaste": {
+            "source": {"sheetId": sid, "startRowIndex": top - 1, "endRowIndex": top,
+                       "startColumnIndex": s, "endColumnIndex": s + ln},
+            "destination": {"sheetId": sid, "startRowIndex": top, "endRowIndex": top + 1,
+                            "startColumnIndex": s, "endColumnIndex": s + ln},
+            "pasteType": "PASTE_FORMULA"}})
+    # 3) ค่าที่กรอก - ชนิดข้อมูลยึดตามแถวที่ถูกดันลง
+    headers = pad(meta["headers"] if meta else [], n)
+    audit = []
+    for c in range(n):
+        if top_f[c] or arr[c] or c not in values:
+            continue
+        cell, fields = convert_cell(top_cells[c], values[c])
+        reqs.append(_cell_req(sid, top, c, cell, fields))
+        audit.append([pl["at"], pl["by"], title, top, col_letter(c + 1), str_(headers[c]), "(เพิ่มแถวใหม่)", values[c]])
+    sh.batch_update(reqs)
+    _append_audit(sh, audit)
+
+
+def _try_lock(seconds=120):
+    return db.execute("update sync_lock set until = now() + make_interval(secs => %s) where id=1 and until < now()",
+                      (seconds,)) == 1
+
+
+def _unlock():
+    db.execute("update sync_lock set until = now() - interval '1 minute' where id=1")
+
+
+MASTER_OPS = ("master_update", "master_add")
+
+
+def flush(time_budget=40, sh=None):
+    """ส่งงานค้างไปชีตตามลำดับ หยุดเมื่อเจอข้อผิดพลาด (เพื่อไม่ให้ลำดับสลับ)"""
+    if not config.sheets_enabled() and sh is None:
+        return {"ok": False, "busy": False, "done": 0, "error": "ยังไม่ได้ตั้งค่าการเชื่อมต่อ Google Sheet"}
+    if not _try_lock():
+        return {"ok": True, "busy": True, "done": 0, "error": ""}
+    start, done, err, did_master = time.time(), 0, "", False
+    try:
+        sh = sh or Sheets()
+        while time.time() - start < time_budget:
+            items = db.query("select * from sync_queue where done_at is null order by id limit 200")
+            if not items:
+                break
+            first = items[0]
+            batch = [first]
+            if first["op"] == "log":   # รวมงานบันทึกรายวันที่ติดกัน (ชนิดเดียวกัน) ส่งทีเดียว
+                for it in items[1:]:
+                    if it["op"] != "log" or it["payload"]["kind"] != first["payload"]["kind"]:
+                        break
+                    batch.append(it)
+            ids = [it["id"] for it in batch]
+            try:
+                if first["op"] == "log":
+                    keys = [tuple(k) for it in batch for k in it["payload"]["keys"]]
+                    apply_log(sh, first["payload"]["kind"], keys)
+                elif first["op"] == "ratio":
+                    apply_ratio(sh)
+                elif first["op"] == "master_update":
+                    apply_master_update(sh, first["payload"])
+                elif first["op"] == "master_add":
+                    apply_master_add(sh, first["payload"])
+                    sh.meta(refresh=True)
+                else:
+                    raise SyncConflict("ไม่รู้จักงาน: " + first["op"])
+            except (SheetsError, SyncConflict, Exception) as e:  # noqa: BLE001
+                err = str(e) or e.__class__.__name__
+                db.execute("update sync_queue set tries = tries + 1, last_error=%s where id = any(%s)", (err, ids))
+                break
+            db.execute("update sync_queue set done_at=now(), last_error=null where id = any(%s)", (ids,))
+            done += len(batch)
+            did_master = did_master or first["op"] in MASTER_OPS
+        # หลังแก้ข้อมูลคน/รถในชีตแล้ว ดึงกลับมาเพื่อให้ค่าที่เป็นสูตรในชีตอัปเดตด้วย
+        if did_master and not err:
+            left = db.one("select count(*) as n from sync_queue where done_at is null and op = any(%s)",
+                          (list(MASTER_OPS),))["n"]
+            if not left:
+                try:
+                    import_master(sh, "people")
+                    import_master(sh, "vehicles")
+                except Exception as e:  # noqa: BLE001
+                    err = "ส่งไปชีตแล้ว แต่ดึงข้อมูลคน/รถกลับไม่สำเร็จ: " + str(e)
+    finally:
+        _unlock()
+    return {"ok": not err, "busy": False, "done": done, "error": err}
+
+
+def skip_first():
+    """ข้ามงานที่ติดอยู่ลำดับแรก (ใช้เมื่อชีตถูกแก้จนส่งไม่ได้)"""
+    r = db.one("select id from sync_queue where done_at is null order by id limit 1")
+    if r:
+        db.execute("update sync_queue set done_at=now(), last_error=coalesce(last_error,'') || ' (ข้ามโดยผู้ดูแล)' "
+                   "where id=%s", (r["id"],))
+    return bool(r)

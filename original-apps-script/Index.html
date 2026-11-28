@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <header class="top">
+    <div class="bar">
+      <h1>บันทึกงาน พขร. / รถ</h1>
+      <span class="user" id="user"></span>
+      <span class="perf" id="perf" title="เวลาโหลดข้อมูล"></span>
+      <button class="btn sm" id="btnReload" title="โหลดข้อมูลจากชีตใหม่">↻ โหลดใหม่</button>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="att" class="on"><span class="ic" aria-hidden="true">📝</span>บันทึกวันทำงาน</button>
+      <button data-tab="veh"><span class="ic" aria-hidden="true">🚚</span>บันทึกสถานะรถ</button>
+      <button data-tab="cal"><span class="ic" aria-hidden="true">📅</span>ปฏิทินรวม</button>
+      <button data-tab="dash"><span class="ic" aria-hidden="true">📊</span>แดชบอร์ด</button>
+      <button data-tab="people"><span class="ic" aria-hidden="true">👤</span>ข้อมูลคน</button>
+      <button data-tab="vehicles"><span class="ic" aria-hidden="true">🚛</span>ข้อมูลรถ</button>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <!-- ============ บันทึกวันทำงาน ============ -->
+    <section id="tab-att">
+      <div class="stick">
+      <div class="toolbar">
+        <div class="datebox">
+          <button class="btn icon" data-shift="-1" data-for="att" aria-label="วันก่อนหน้า">‹</button>
+          <input type="date" id="attDate">
+          <button class="btn icon" data-shift="1" data-for="att" aria-label="วันถัดไป">›</button>
+        </div>
+        <select id="attSup"><option value="">ทุกหัวหน้างาน</option></select>
+        <div class="grow"><input type="search" id="attSearch" placeholder="ค้นหา ชื่อ / เบอร์รถ / ทะเบียน"></div>
+        <button class="btn" id="attFillW" title="ตั้งสถานะ W ให้คนที่ยังไม่ได้บันทึก (ตามตัวกรอง)">ที่ยังว่าง = W</button>
+      </div>
+      <div class="chips" id="attChips"></div>
+      </div>
+      <div class="list" id="attList"></div>
+    </section>
+
+    <!-- ============ บันทึกสถานะรถ ============ -->
+    <section id="tab-veh" class="hidden">
+      <div class="stick">
+      <div class="toolbar">
+        <div class="datebox">
+          <button class="btn icon" data-shift="-1" data-for="veh" aria-label="วันก่อนหน้า">‹</button>
+          <input type="date" id="vehDate">
+          <button class="btn icon" data-shift="1" data-for="veh" aria-label="วันถัดไป">›</button>
+        </div>
+        <select id="vehSup"><option value="">ทุกหัวหน้างาน</option></select>
+        <div class="grow"><input type="search" id="vehSearch" placeholder="ค้นหา เบอร์รถ / ทะเบียน / ประเภท"></div>
+        <button class="btn" id="vehFill" title="ตั้งสถานะ ใช้งาน ให้รถที่ยังไม่ได้บันทึก (ตามตัวกรอง)">ที่ยังว่าง = ใช้งาน</button>
+      </div>
+      <div class="chips" id="vehChips"></div>
+      </div>
+      <div class="list" id="vehList"></div>
+    </section>
+
+    <!-- ============ ปฏิทินรวม ============ -->
+    <section id="tab-cal" class="hidden">
+      <div class="stick">
+        <div class="toolbar">
+          <div class="datebox">
+            <button class="btn icon" id="cmPrev" aria-label="เดือนก่อน">‹</button>
+            <b class="cm-label" id="cmLabel"></b>
+            <button class="btn icon" id="cmNext" aria-label="เดือนถัดไป">›</button>
+          </div>
+          <button class="btn sm" id="cmToday">เดือนนี้</button>
+          <div class="subtabs" id="cmSub" style="margin:0">
+            <button data-cs="p" class="on">คน</button>
+            <button data-cs="v">รถ</button>
+          </div>
+          <select id="cmSup"><option value="">ทุกหัวหน้างาน</option></select>
+          <div class="grow"><input type="search" id="cmSearch" placeholder="ค้นหา ชื่อ / เบอร์รถ"></div>
+        </div>
+        <div class="chips" id="cmFilter"></div>
+      </div>
+      <div class="calgrid big" id="cmGrid"></div>
+    </section>
+
+    <!-- ============ แดชบอร์ด ============ -->
+    <section id="tab-dash" class="hidden">
+      <div class="stick">
+      <div class="toolbar">
+        <label class="muted">จาก</label><input type="date" id="dFrom">
+        <label class="muted">ถึง</label><input type="date" id="dTo">
+        <button class="btn sm" data-range="7">7 วัน</button>
+        <button class="btn sm" data-range="month">เดือนนี้</button>
+        <button class="btn sm" data-range="prev">เดือนก่อน</button>
+        <select id="dSup"><option value="">ทุกหัวหน้างาน</option></select>
+        <button class="btn primary" id="dLoad">แสดง</button>
+      </div>
+      <div class="subtabs" id="dSub">
+        <button data-sub="p" class="on">คน</button>
+        <button data-sub="v">รถ</button>
+        <button data-sub="r">Driver ratio</button>
+        <button data-sub="c">บัตรหมดอายุ / ใกล้หมด</button>
+      </div>
+      </div>
+      <div id="dash-p"></div>
+      <div id="dash-v" class="hidden"></div>
+      <div id="dash-r" class="hidden"></div>
+      <div id="dash-c" class="hidden"></div>
+    </section>
+
+    <!-- ============ ข้อมูลคน ============ -->
+    <section id="tab-people" class="hidden">
+      <div class="toolbar">
+        <div class="q4"><input type="search" id="pSearch" placeholder="ค้นหา ชื่อ / รหัส / เบอร์รถ / เบอร์โทร"></div>
+        <button class="btn primary" data-add="people">＋ เพิ่มพนักงาน</button>
+        <button class="btn sm hidden" id="pClear">✕ ล้างตัวกรอง</button>
+        <span class="muted cnt-r" id="pCount"></span>
+      </div>
+      <p class="muted" style="margin:-4px 0 10px;font-size:12px">แตะที่แถวเพื่อแก้ไข — ค่าที่แก้จะเขียนลงชีต "ข้อมูลคน" ทันที และเก็บประวัติไว้ที่ชีต "ประวัติแก้ไขข้อมูล"</p>
+      <div class="tscroll fill"><table class="t" id="pTable"></table></div>
+    </section>
+
+    <!-- ============ ข้อมูลรถ ============ -->
+    <section id="tab-vehicles" class="hidden">
+      <div class="toolbar">
+        <div class="q4"><input type="search" id="vSearch" placeholder="ค้นหา เบอร์รถ / ทะเบียน / หัวหน้างาน"></div>
+        <button class="btn primary" data-add="vehicles">＋ เพิ่มรถ</button>
+        <button class="btn sm hidden" id="vClear">✕ ล้างตัวกรอง</button>
+        <span class="muted cnt-r" id="vCount"></span>
+      </div>
+      <p class="muted" style="margin:-4px 0 10px;font-size:12px">แตะที่แถวเพื่อแก้ไข — ค่าที่แก้จะเขียนลงชีต "ข้อมูลรถ" ทันที และเก็บประวัติไว้ที่ชีต "ประวัติแก้ไขข้อมูล"</p>
+      <div class="tscroll fill"><table class="t" id="vTable"></table></div>
+    </section>
+  </main>
+
+  <div class="savebar hidden" id="saveBar">
+    <div class="in">
+      <span class="msg" id="saveMsg"></span>
+      <button class="btn" id="btnDiscard">ยกเลิก</button>
+      <button class="btn primary" id="btnSave">บันทึก</button>
+    </div>
+  </div>
+
+  <dialog id="editDlg">
+    <div class="dh"><h3 id="edTitle"></h3><button class="btn sm" id="edClose" aria-label="ปิด">✕</button></div>
+    <div class="db" id="edBody"></div>
+    <div class="df"><span class="msg" id="edMsg"></span><button class="btn" id="edCancel">ยกเลิก</button><button class="btn primary" id="edSave">บันทึกลงชีต</button></div>
+  </dialog>
+
+  <dialog id="calDlg" class="caldlg">
+    <div class="dh"><h3 id="calTitle"></h3><button class="btn sm" id="calClose" aria-label="ปิด">✕</button></div>
+    <div class="cal-nav">
+      <button class="btn icon" data-cm="-1" aria-label="เดือนก่อน">‹</button>
+      <b id="calMonth" class="cm-label"></b>
+      <button class="btn icon" data-cm="1" aria-label="เดือนถัดไป">›</button>
+      <span style="flex:1"></span>
+      <label class="multi"><input type="checkbox" id="calMulti"> เลือกหลายวัน</label>
+    </div>
+    <div class="cal-body">
+      <div class="chips" id="calSum"></div>
+      <div class="calgrid" id="calGrid"></div>
+      <div class="cal-ed" id="calEd"></div>
+    </div>
+    <div class="df"><span class="msg" id="calMsg"></span><button class="btn" id="calCancel">ปิด</button><button class="btn primary" id="calSave">บันทึก</button></div>
+  </dialog>
+
+  <div class="fpop hidden" id="fpop" role="dialog" aria-label="ตัวกรอง"></div>
+  <div class="loading" id="loading">กำลังโหลดข้อมูล…</div>
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <?!= include('App'); ?>
+</body>
+</html>

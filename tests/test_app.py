@@ -1,0 +1,288 @@
+"""ทดสอบแอป: ใช้ PostgreSQL จริง (ตั้ง TEST_DATABASE_URL) + Google Sheet จำลอง
+
+รัน:  TEST_DATABASE_URL=postgresql://... pytest -q
+"""
+import io
+import os
+
+import pytest
+
+TEST_DB = os.environ.get("TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not TEST_DB, reason="ต้องตั้ง TEST_DATABASE_URL")
+
+os.environ.setdefault("DATABASE_URL", TEST_DB or "")
+os.environ["APP_USERS"] = "admin:pw1,สาขา1:pw2"
+os.environ["SECRET_KEY"] = "test"
+
+from app import config, db, service, sync  # noqa: E402
+from tests.fake_sheets import FakeSheet, FakeSheets  # noqa: E402
+
+config.DATABASE_URL = TEST_DB or ""
+config.APP_USERS = os.environ["APP_USERS"]
+
+CARDS = ["TOP", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "FPT"]
+
+
+def people_sheet():
+    hdr = ["ลำดับ", "ทะเบียน", "ประเภทรถ", "เบอร์รถ", "พขร.", "ชื่อ-สกุล", "รหัส", "เบอร์โทร", "SAP", "บัตรประชาชน",
+           *CARDS, "วันเริ่มงาน"]
+    rows = [
+        ["หัวเรื่อง"],
+        ["=ARRAYFORMULA(ROW(A4:A)-3)"],
+        hdr,
+        ["", "=VLOOKUP(D4,X,2)", "=VLOOKUP(D4,X,3)", "R01", 1, "สมชาย ใจดี", "E001", "081-1111111", 5001, "",
+         {"userEnteredValue": {"numberValue": 46000}, "userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": "dd/mm/yyyy"}}},
+         "", "", "", "", "", "", "", "มี", "01/01/2024"],
+        ["", "=VLOOKUP(D5,X,2)", "=VLOOKUP(D5,X,3)", "R01", 2, "สมศักดิ์ รักงาน", "E002", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+        ["", "=VLOOKUP(D6,X,2)", "=VLOOKUP(D6,X,3)", "R02", 1, "มานี มีนา", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ]
+    return FakeSheet(966172745, "ข้อมูลคน", rows)
+
+
+def vehicle_sheet():
+    hdr = ["หัวหน้างาน", "เบอร์รถ", "ทะเบียนหัว", "ทะเบียนหาง", "ประเภทรถ", "F", "G", "H", "กลุ่มรถ", "J", *CARDS]
+    rows = [["หัวเรื่อง"], [""], hdr,
+            ["หน.เอ", "R01", "70-1111", "70-2222", "10 ล้อ"],
+            ["หน.บี", "R02", "70-3333", "-", "6 ล้อ"]]
+    return FakeSheet(1959790490, "ข้อมูลรถ", rows)
+
+
+@pytest.fixture()
+def fake():
+    with db.conn().cursor() as cur:
+        cur.execute("drop schema public cascade; create schema public;")
+    db._schema_ready = False
+    sh = FakeSheets([people_sheet(), vehicle_sheet()])
+    sync.import_all(sh=sh)
+    return sh
+
+
+def flush(sh):
+    r = sync.flush(sh=sh)
+    assert r["ok"], r
+    return r
+
+
+def sheet_rows(sh, title):
+    return sh.get(title, "A1:J")
+
+
+# ---------------------------------------------------------------- import
+def test_import_and_bootstrap(fake):
+    b = service.get_bootstrap("admin")
+    p = b["people"]
+    assert not b["needsImport"]
+    assert [r["row"] for r in p["rows"]] == [4, 5, 6]
+    assert [r["key"] for r in p["rows"]] == ["E001", "E002", "ชื่อ:มานี มีนา"]
+    assert p["col"]["NAME"] == 5 and p["cardFrom"] == 10 and p["cardTo"] == 18
+    assert p["rows"][0]["formulaCols"] == [1, 2]
+    assert p["rows"][0]["cells"][10] == "09/12/2025"   # วันที่แสดงแบบในชีต
+    v = b["vehicles"]
+    assert [r["key"] for r in v["rows"]] == ["R01", "R02"]
+
+
+# ---------------------------------------------------------------- daily logs
+def test_attendance_roundtrip(fake):
+    r = service.save_attendance("admin", "2026-11-28", [
+        {"key": "E001", "name": "สมชาย ใจดี", "vno": "R01", "status": "W", "note": ""},
+        {"key": "E002", "name": "สมศักดิ์", "vno": "R01", "status": "OFF", "note": "ป่วย"},
+    ])
+    assert r["saved"] == 2
+    assert service.sync_status()["pending"] == 1
+    flush(fake)
+    rows = fake.get("บันทึกวันทำงาน", "A1:H")
+    assert rows[0] == config.ATTENDANCE_HEADERS
+    assert [x[:5] for x in rows[1:]] == [["2026-11-28", "E001", "สมชาย ใจดี", "R01", "W"],
+                                          ["2026-11-28", "E002", "สมศักดิ์", "R01", "OFF"]]
+    # แก้ + ลบ + เพิ่มวันอื่น
+    service.save_attendance("admin", "2026-11-28", [{"key": "E001", "status": "SL", "note": "ไข้"},
+                                                     {"key": "E002", "status": ""}])
+    service.save_attendance_multi("admin", [{"date": "2026-11-29", "key": "E001", "status": "W"}])
+    assert service.sync_status()["pending"] == 2
+    flush(fake)
+    rows = fake.get("บันทึกวันทำงาน", "A2:F")
+    assert sorted(x[:6] for x in rows) == [["2026-11-28", "E001", "", "", "SL", "ไข้"], ["2026-11-29", "E001", "", "", "W"]]
+    assert service.get_attendance("2026-11-28") == {"E001": {"status": "SL", "note": "ไข้", "by": "admin",
+                                                             "at": service.get_attendance("2026-11-28")["E001"]["at"]}}
+    # ลบรายการสุดท้ายจนหมด ก็ยังไม่พัง
+    service.save_attendance_multi("admin", [{"date": "2026-11-28", "key": "E001", "status": ""},
+                                            {"date": "2026-11-29", "key": "E001", "status": ""}])
+    flush(fake)
+    assert fake.get("บันทึกวันทำงาน", "A2:F") == []
+    assert service.sync_status() == {"enabled": False, "pending": 0, "failed": 0, "error": ""}
+
+
+def test_invalid_status(fake):
+    with pytest.raises(service.AppError):
+        service.save_attendance("admin", "2026-11-28", [{"key": "E001", "status": "XX"}])
+    with pytest.raises(service.AppError):
+        service.save_attendance("admin", "28/11/2026", [])
+
+
+def test_vehicle_log_and_range_and_dashboard(fake):
+    service.save_vehicle_log("admin", "2026-11-28", [
+        {"key": "R01", "head": "70-1111", "status": "ใช้งาน", "tail": "70-2222", "tstatus": "ซ่อม", "tnote": "ยางแตก"}])
+    flush(fake)
+    rows = fake.get("บันทึกสถานะรถ", "A2:H")
+    assert rows == [["2026-11-28", "R01", "70-1111", "ใช้งาน", "", "70-2222", "ซ่อม", "ยางแตก"]]
+    rng = service.get_log_range("veh", "2026-11-01", "2026-11-30", "R01")
+    assert rng[0]["tstatus"] == "ซ่อม"
+    d = service.get_dashboard("2026-11-01", "2026-11-30")
+    assert d["vehicles"] == [["2026-11-28", "R01", "ใช้งาน", "", "ซ่อม", "ยางแตก"]]
+
+
+def test_ratio(fake):
+    r = service.save_ratio_targets("admin", {"10 ล้อ": "1.5", "6 ล้อ": ""})
+    assert r == {"targets": {"10 ล้อ": 1.5}, "order": ["10 ล้อ", "6 ล้อ"]}
+    with pytest.raises(service.AppError):
+        service.save_ratio_targets("admin", {"10 ล้อ": "11"})
+    flush(fake)
+    assert fake.get("เป้า Driver ratio", "A2:B") == [["10 ล้อ", "1.5"], ["6 ล้อ"]]
+
+
+# ---------------------------------------------------------------- master edit
+def test_update_master_row(fake):
+    r = service.update_master_row("admin", "people", 5, "E002", {"7": "089-9999999", "11": "31/12/2026"})
+    assert r["changed"] == 2 and r["cells"][7] == "089-9999999"
+    with pytest.raises(service.AppError):
+        service.update_master_row("admin", "people", 5, "E002", {"7": "0899999999"})   # รูปแบบผิด
+    with pytest.raises(service.AppError):
+        service.update_master_row("admin", "people", 5, "E002", {"1": "x"})            # คอลัมน์สูตร
+    with pytest.raises(service.AppError):
+        service.update_master_row("admin", "people", 5, "WRONG", {"7": "089-9999999"})  # แถวถูกเปลี่ยน
+    flush(fake)
+    row5 = fake.grid_row("ข้อมูลคน", 5, 20)
+    assert row5[7]["userEnteredValue"] == {"stringValue": "089-9999999"}
+    # ช่องว่าง + กรอกวันที่ -> เป็นวันที่จริงในชีต
+    assert "numberValue" in row5[11]["userEnteredValue"]
+    assert row5[11]["formattedValue"] == "31/12/2026"
+    audit = fake.get("ประวัติแก้ไขข้อมูล", "A2:H")
+    assert [a[4:] for a in audit] == [["H", "เบอร์โทร", "", "089-9999999"], ["L", "C2", "", "31/12/2026"]]
+    # หลังส่งแล้วดึงข้อมูลคนกลับมา (ค่าตรงกับชีต)
+    p = service.read_master("people")
+    assert p["rows"][1]["cells"][11] == "31/12/2026"
+
+
+def test_change_code_changes_key(fake):
+    r = service.update_master_row("admin", "people", 6, "ชื่อ:มานี มีนา", {"6": "E003"})
+    assert r["key"] == "E003"
+    flush(fake)
+    assert fake.get("ข้อมูลคน", "G6")[0] == ["E003"]
+
+
+def test_add_master_row(fake):
+    r = service.add_master_row("admin", "people", "E001",
+                               {"5": "ใหม่ มากมาย", "6": "E010", "7": "082-2222222", "8": "0123"})
+    assert r["row"] == 4
+    keys = [(x["row"], x["key"]) for x in r["master"]["rows"]]
+    assert keys == [(4, "E010"), (5, "E001"), (6, "E002"), (7, "ชื่อ:มานี มีนา")]
+    with pytest.raises(service.AppError):   # รหัสซ้ำ
+        service.add_master_row("admin", "people", "E010", {"5": "ซ้ำ", "6": "E001"})
+    with pytest.raises(service.AppError):   # แถวแรกเปลี่ยนไปแล้ว
+        service.add_master_row("admin", "people", "E001", {"5": "x"})
+    with pytest.raises(service.AppError):   # คอลัมน์ที่ไม่ให้กรอก
+        service.add_master_row("admin", "people", "E010", {"5": "x", "3": "R09"})
+    flush(fake)
+    g4 = fake.grid_row("ข้อมูลคน", 4, 20)
+    g5 = fake.grid_row("ข้อมูลคน", 5, 20)
+    assert g4[5]["formattedValue"] == "ใหม่ มากมาย"
+    assert g4[8]["userEnteredValue"] == {"numberValue": 123.0}        # ชนิดยึดตามแถวเดิม (SAP เป็นตัวเลข)
+    assert g4[7]["userEnteredValue"] == {"stringValue": "082-2222222"}
+    assert g4[1]["userEnteredValue"]["formulaValue"] == "=VLOOKUP(D4,X,2)"  # สูตรแถวใหม่คงเดิม
+    assert g5[1]["userEnteredValue"]["formulaValue"] == "=VLOOKUP(D5,X,2)"  # สูตรแถวที่ถูกดันลงเลื่อนตาม
+    assert g5[5]["formattedValue"] == "สมชาย ใจดี"
+    assert g5[10]["formattedValue"] == "09/12/2025"                    # วันที่ยังเป็นวันที่
+    assert not g4[10].get("userEnteredValue")                                               # แถวใหม่ไม่มีค่าเดิมค้าง
+    assert not g4[0] and not g5[0]                                     # คอลัมน์ ARRAYFORMULA ไม่ถูกเขียนทับ
+    assert fake.get("ข้อมูลคน", "F7")[0] == ["มานี มีนา"]
+    p = service.read_master("people")
+    assert [(x["row"], x["key"]) for x in p["rows"]] == keys
+
+
+def test_add_vehicle_then_edit_in_order(fake):
+    service.add_master_row("admin", "vehicles", "R01", {"0": "หน.ซี", "1": "R03", "4": "10 ล้อ"})
+    service.update_master_row("admin", "vehicles", 5, "R01", {"2": "70-9999"})   # R01 ถูกดันไปแถว 5 แล้ว
+    flush(fake)
+    assert fake.get("ข้อมูลรถ", "A4:C6") == [["หน.ซี", "R03"], ["หน.เอ", "R01", "70-9999"], ["หน.บี", "R02", "70-3333"]]
+
+
+def test_conflict_and_skip(fake):
+    service.update_master_row("admin", "people", 5, "E002", {"7": "089-9999999"})
+    # มีคนไปเรียงแถวในชีตเอง
+    fake.book["ข้อมูลคน"].rows[4], fake.book["ข้อมูลคน"].rows[5] = fake.book["ข้อมูลคน"].rows[5], fake.book["ข้อมูลคน"].rows[4]
+    r = sync.flush(sh=fake)
+    assert not r["ok"] and "E002" in r["error"]
+    st = service.sync_status()
+    assert st["pending"] == 1 and st["failed"] == 1
+    # บันทึกรายวันที่ตามมาจะรอ (ไม่ข้ามลำดับ)
+    service.save_attendance("admin", "2026-11-28", [{"key": "E001", "status": "W"}])
+    assert not sync.flush(sh=fake)["ok"]
+    assert sync.skip_first()
+    flush(fake)
+    assert fake.get("บันทึกวันทำงาน", "A2:E") == [["2026-11-28", "E001", "", "", "W"]]
+    # import ทับเมื่อมีงานค้างต้องยืนยัน
+    service.save_attendance("admin", "2026-11-30", [{"key": "E001", "status": "W"}])
+    with pytest.raises(service.AppError):
+        sync.import_all(sh=fake)
+    sync.import_all(sh=fake, force=True)
+    assert service.sync_status()["pending"] == 0
+
+
+# ---------------------------------------------------------------- web
+@pytest.fixture()
+def client(fake):
+    from app.main import app
+    app.config["TESTING"] = True
+    return app.test_client()
+
+
+def login(c, user="admin", pw="pw1"):
+    return c.post("/login", data={"user": user, "password": pw})
+
+
+def call(c, fn, *args):
+    return c.post("/api/call/" + fn, json=list(args))
+
+
+def test_web_login_and_api(client):
+    assert client.get("/").status_code == 302
+    assert call(client, "getBootstrap").status_code == 401
+    assert login(client, pw="wrong").status_code == 200
+    assert login(client).status_code == 302
+    html = client.get("/").get_data(as_text=True)
+    assert "บันทึกงาน พขร. / รถ" in html and "/api/call/" in html and "google.script.run.with" not in html
+    j = call(client, "getBootstrap", "", "").get_json()
+    assert j["ok"] and j["result"]["user"] == "admin" and len(j["result"]["people"]["rows"]) == 3
+    j = call(client, "saveAttendance", "2026-11-28", [{"key": "E001", "status": "W", "note": ""}]).get_json()
+    assert j["ok"] and j["result"]["saved"] == 1
+    j = call(client, "getAttendance", "2026-11-28").get_json()
+    assert j["result"]["E001"]["by"] == "admin"
+    j = call(client, "saveAttendance", "2026-11-28", [{"key": "E001", "status": "BAD"}]).get_json()
+    assert not j["ok"] and "สถานะไม่ถูกต้อง" in j["error"]
+    assert call(client, "nope").status_code == 404
+    # ไม่ได้ตั้งค่า Google -> ส่งไปชีตไม่ได้ แต่ไม่พัง
+    j = client.post("/api/sync").get_json()
+    assert j["status"]["pending"] == 1 and not j["ok"]
+
+
+def test_excel(client):
+    login(client)
+    call(client, "saveAttendance", "2026-11-28", [{"key": "E001", "name": "สมชาย", "status": "W"}])
+    r = client.get("/api/export.xlsx?from=2026-11-01&to=2026-11-30")
+    assert r.status_code == 200
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(r.data))
+    assert wb.sheetnames == ["ข้อมูลคน", "ข้อมูลรถ", "บันทึกวันทำงาน", "บันทึกสถานะรถ", "เป้า Driver ratio",
+                             "ประวัติแก้ไขข้อมูล"]
+    assert wb["บันทึกวันทำงาน"]["E2"].value == "W"
+    assert wb["ข้อมูลคน"]["G2"].value == "สมชาย ใจดี"
+
+
+def test_admin_page(client):
+    login(client, "สาขา1", "pw2")
+    assert client.get("/admin").status_code == 403
+    client.get("/logout")
+    login(client)
+    html = client.get("/admin").get_data(as_text=True)
+    assert "ดึงข้อมูลทั้งหมดจาก Google Sheet" in html
+    assert client.post("/admin", data={"act": "skip"}).status_code == 400   # ไม่มี csrf

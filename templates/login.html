@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>เข้าสู่ระบบ · บันทึกงาน พขร. / รถ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+  {% include '_styles.html' %}
+  <style>
+    .login{max-width:360px;margin:12vh auto 0;padding:24px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+    .login h1{font-size:22px;margin:0 0 4px}
+    .login label{display:block;margin:14px 0 4px;font-weight:600}
+    .login input{width:100%;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface)}
+    .login .btn{width:100%;margin-top:18px;padding:11px}
+    .login .err{color:var(--bad);margin-top:12px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <form class="login" method="post">
+      <h1>บันทึกงาน พขร. / รถ</h1>
+      <div class="muted">กรุณาเข้าสู่ระบบ</div>
+      <label for="u">ชื่อผู้ใช้</label>
+      <input id="u" name="user" autocomplete="username" required autofocus>
+      <label for="p">รหัสผ่าน</label>
+      <input id="p" name="password" type="password" autocomplete="current-password" required>
+      <button class="btn primary" type="submit">เข้าสู่ระบบ</button>
+      {% if error %}<div class="err">{{ error }}</div>{% endif %}
+    </form>
+  </div>
+</body>
+</html>

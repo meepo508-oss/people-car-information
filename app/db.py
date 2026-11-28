@@ -1,0 +1,112 @@
+"""เชื่อมต่อฐานข้อมูล Supabase (PostgreSQL) และสร้างตารางให้อัตโนมัติ"""
+import threading
+
+import psycopg
+from psycopg.rows import dict_row
+
+from . import config
+
+SCHEMA = """
+create table if not exists master_meta (
+  kind text primary key,            -- 'people' | 'vehicles'
+  sheet_name text not null default '',
+  headers jsonb not null,
+  col jsonb not null,               -- ตำแหน่งคอลัมน์ (นับจาก 1)
+  card_from int not null,
+  card_to int not null,
+  last_col int not null,
+  synced_at timestamptz default now()
+);
+create table if not exists master_rows (
+  kind text not null,
+  row_no int not null,              -- เลขแถวในชีต
+  key text not null,
+  cells jsonb not null,             -- ค่าที่แสดงในแต่ละคอลัมน์
+  formula_cols jsonb not null default '[]',
+  primary key (kind, row_no)
+);
+create table if not exists attendance (
+  date text not null, key text not null,
+  name text not null default '', vno text not null default '',
+  status text not null default '', note text not null default '',
+  by text not null default '', at text not null default '',
+  primary key (date, key)
+);
+create table if not exists vehicle_log (
+  date text not null, key text not null,
+  head text not null default '', status text not null default '', note text not null default '',
+  tail text not null default '', tstatus text not null default '', tnote text not null default '',
+  by text not null default '', at text not null default '',
+  primary key (date, key)
+);
+create table if not exists ratio_targets (
+  type text primary key,
+  target double precision,
+  by text not null default '', at text not null default '',
+  ord serial
+);
+create table if not exists audit_log (
+  id bigserial primary key,
+  at text, by text, sheet text, row_no int, col text, header text, old text, new text
+);
+create table if not exists sync_queue (
+  id bigserial primary key,
+  op text not null,
+  payload jsonb not null,
+  created_at timestamptz not null default now(),
+  tries int not null default 0,
+  last_error text,
+  done_at timestamptz
+);
+create index if not exists sync_queue_pending on sync_queue (id) where done_at is null;
+create table if not exists sync_lock (
+  id int primary key,
+  until timestamptz not null
+);
+insert into sync_lock (id, until) values (1, now() - interval '1 minute') on conflict do nothing;
+"""
+
+_local = threading.local()
+_schema_ready = False
+
+
+def connect():
+    if not config.DATABASE_URL:
+        raise RuntimeError("ยังไม่ได้ตั้งค่า DATABASE_URL (ที่อยู่ฐานข้อมูล Supabase)")
+    # prepare_threshold=None: จำเป็นเมื่อใช้ Supabase pooler (พอร์ต 6543)
+    return psycopg.connect(config.DATABASE_URL, autocommit=True, row_factory=dict_row,
+                           prepare_threshold=None, connect_timeout=10)
+
+
+def conn():
+    """1 การเชื่อมต่อต่อ 1 เธรด ใช้ซ้ำได้ระหว่างคำขอ"""
+    global _schema_ready
+    c = getattr(_local, "conn", None)
+    if c is None or c.closed or c.broken:
+        c = _local.conn = connect()
+    if not _schema_ready:
+        with c.cursor() as cur:
+            cur.execute(SCHEMA)
+        _schema_ready = True
+    return c
+
+
+def query(sql, params=None):
+    with conn().cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchall() if cur.description else []
+
+
+def one(sql, params=None):
+    rows = query(sql, params)
+    return rows[0] if rows else None
+
+
+def execute(sql, params=None):
+    with conn().cursor() as cur:
+        cur.execute(sql, params)
+        return cur.rowcount
+
+
+def transaction():
+    return conn().transaction()

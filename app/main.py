@@ -1,0 +1,206 @@
+"""เว็บแอป Flask: หน้าเว็บ + API (แทน google.script.run เดิม)"""
+import hmac
+import os
+import secrets
+import traceback
+from datetime import timedelta
+from functools import wraps
+
+from flask import (Flask, Response, abort, jsonify, redirect, render_template, request, session,
+                   url_for)
+
+from . import config, service, sync
+from .service import AppError
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+app = Flask(__name__, template_folder=os.path.join(ROOT, "templates"), static_folder=os.path.join(ROOT, "static"))
+app.secret_key = config.SECRET_KEY or "dev-only-change-me"
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=bool(os.environ.get("VERCEL")),
+                  PERMANENT_SESSION_LIFETIME=timedelta(days=30))
+
+
+# ===================== ล็อกอิน =====================
+def current_user():
+    return session.get("user")
+
+
+def is_admin():
+    return current_user() in config.admins()
+
+
+def login_required(fn):
+    @wraps(fn)
+    def wrap(*a, **kw):
+        if not current_user() or current_user() not in config.users():
+            if request.path.startswith("/api/"):
+                return jsonify(ok=False, error="กรุณาเข้าสู่ระบบใหม่", login=True), 401
+            return redirect(url_for("login", next=request.path))
+        return fn(*a, **kw)
+    return wrap
+
+
+def csrf_token():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_urlsafe(16)
+    return session["csrf"]
+
+
+def check_csrf():
+    sent = request.form.get("csrf") or request.headers.get("X-CSRF", "")
+    if not sent or not hmac.compare_digest(sent, session.get("csrf", "")):
+        abort(400, "CSRF")
+
+
+app.jinja_env.globals["csrf_token"] = csrf_token
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    err = ""
+    if request.method == "POST":
+        name = request.form.get("user", "").strip()
+        pw = request.form.get("password", "")
+        users = config.users()
+        if not users:
+            err = "ยังไม่ได้ตั้งค่าผู้ใช้ (APP_USERS)"
+        elif name in users and hmac.compare_digest(users[name].encode(), pw.encode()):
+            session.clear()
+            session.permanent = True
+            session["user"] = name
+            nxt = request.args.get("next", "/")
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
+        else:
+            err = "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"
+    return render_template("login.html", error=err)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# ===================== หน้าเว็บ =====================
+@app.route("/")
+@login_required
+def index():
+    return render_template("index.html", user=current_user(), admin=is_admin())
+
+
+# ===================== API (เดิมคือ google.script.run) =====================
+def _u():
+    return current_user()
+
+
+API = {
+    "getBootstrap": lambda a=None, v=None: service.get_bootstrap(_u(), a or "", v or ""),
+    "getAttendance": lambda d: service.get_attendance(d),
+    "getVehicleLog": lambda d: service.get_vehicle_log(d),
+    "saveAttendance": lambda d, e: service.save_attendance(_u(), d, e),
+    "saveAttendanceMulti": lambda e: service.save_attendance_multi(_u(), e),
+    "saveVehicleLog": lambda d, e: service.save_vehicle_log(_u(), d, e),
+    "saveVehicleLogMulti": lambda e: service.save_vehicle_log_multi(_u(), e),
+    "getLogRange": lambda k, f, t, key=None: service.get_log_range(k, f, t, key),
+    "getDashboard": lambda f, t: service.get_dashboard(f, t),
+    "saveRatioTargets": lambda t: service.save_ratio_targets(_u(), t),
+    "updateMasterRow": lambda k, r, key, ch: service.update_master_row(_u(), k, r, key, ch),
+    "addMasterRow": lambda k, top, v: service.add_master_row(_u(), k, top, v),
+    "getSyncStatus": lambda: service.sync_status(),
+}
+
+
+@app.post("/api/call/<fn>")
+@login_required
+def api_call(fn):
+    if fn not in API:
+        return jsonify(ok=False, error="ไม่รู้จักคำสั่ง: " + fn), 404
+    if not request.is_json:
+        return jsonify(ok=False, error="ต้องส่งเป็น JSON"), 400
+    args = request.get_json(silent=True) or []
+    if not isinstance(args, list):
+        return jsonify(ok=False, error="รูปแบบข้อมูลไม่ถูกต้อง"), 400
+    try:
+        return jsonify(ok=True, result=API[fn](*args))
+    except AppError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    except TypeError as e:
+        traceback.print_exc()
+        return jsonify(ok=False, error="ข้อมูลที่ส่งมาไม่ครบ: " + str(e)), 400
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        return jsonify(ok=False, error="เกิดข้อผิดพลาดที่เซิร์ฟเวอร์: " + str(e)), 500
+
+
+@app.post("/api/sync")
+@login_required
+def api_sync():
+    """เบราว์เซอร์เรียกหลังบันทึก เพื่อส่งการเปลี่ยนแปลงไปชีต (ไม่ทำให้การบันทึกช้า)"""
+    try:
+        r = sync.flush(time_budget=25)
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        r = {"ok": False, "error": str(e)}
+    r["status"] = service.sync_status()
+    return jsonify(r)
+
+
+@app.get("/api/cron/sync")
+def api_cron_sync():
+    """Vercel Cron เรียกเป็นรอบๆ เพื่อส่งรายการที่ค้าง"""
+    secret = os.environ.get("CRON_SECRET", "")
+    if not secret or not hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + secret):
+        abort(401)
+    return jsonify(sync.flush(time_budget=50))
+
+
+@app.get("/api/export.xlsx")
+@login_required
+def export_xlsx():
+    from .excel import build_xlsx
+    frm = request.args.get("from") or service.today_()[:8] + "01"
+    to = request.args.get("to") or service.today_()
+    try:
+        data = build_xlsx(frm, to)
+    except AppError as e:
+        return Response(str(e), status=400, mimetype="text/plain")
+    name = f"people-car_{frm}_{to}.xlsx"
+    return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ===================== หน้าผู้ดูแล =====================
+@app.route("/admin", methods=["GET", "POST"])
+@login_required
+def admin():
+    if not is_admin():
+        abort(403)
+    msg, err = "", ""
+    if request.method == "POST":
+        check_csrf()
+        act = request.form.get("act")
+        try:
+            if act == "import":
+                c = sync.import_all(force=request.form.get("force") == "1")
+                msg = ("ดึงข้อมูลจากชีตแล้ว: คน {people}, รถ {vehicles}, บันทึกวันทำงาน {attendance}, "
+                       "บันทึกสถานะรถ {vehicle_log}, เป้า ratio {ratio}, ประวัติแก้ไข {audit}").format(**c)
+            elif act == "sync":
+                r = sync.flush(time_budget=50)
+                msg = f"ส่งไปชีตแล้ว {r['done']} รายการ" + (" (มีงานอื่นกำลังส่งอยู่ ลองใหม่อีกครั้ง)" if r.get("busy") else "")
+                err = r.get("error", "")
+            elif act == "skip":
+                msg = "ข้ามรายการแรกแล้ว" if sync.skip_first() else "ไม่มีรายการค้าง"
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            err = str(e)
+    from . import db
+    pending = db.query("select id, op, created_at, tries, last_error from sync_queue where done_at is null "
+                       "order by id limit 50")
+    return render_template("admin.html", user=current_user(), status=service.sync_status(), pending=pending,
+                           msg=msg, err=err, sheets_on=config.sheets_enabled(),
+                           sheet_url="https://docs.google.com/spreadsheets/d/" + config.SPREADSHEET_ID)
+
+
+@app.get("/healthz")
+def healthz():
+    return jsonify(ok=True)

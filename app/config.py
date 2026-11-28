@@ -1,0 +1,76 @@
+"""ตั้งค่าทั้งหมดของแอป (ค่าเดียวกับ CONFIG ใน Code.js เดิม)
+
+ค่าลับ (รหัสผ่าน, ที่อยู่ฐานข้อมูล, กุญแจ Google) อ่านจาก Environment Variables
+ไม่เขียนลงในโค้ด - ดูรายการใน .env.example
+"""
+import os
+
+# ---------- Google Sheet (ชีตเดิม) ----------
+SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "15Jm8Z8MJXNbYW6hSZxIS9UXE6lwywNXbXgaJbucDks0")
+HEADER_ROW = 3        # แถวหัวตาราง
+DATA_START_ROW = 4    # แถวแรกของข้อมูล
+
+# ชีตหลัก (คน / รถ)  เลขคอลัมน์นับจาก 1 เหมือนในชีต
+MASTER = {
+    "people": {   # ชีต "ข้อมูลคน" ใช้คอลัมน์ A - T
+        "GID": 966172745,
+        "LAST_COL": 20,
+        "COL": {"PLATE": 2, "VTYPE": 3, "VNO": 4, "SEQ": 5, "NAME": 6, "CODE": 7,
+                "PHONE": 8, "SAP": 9, "IDCARD": 10, "START": 20},
+        "CARD_FROM": 11, "CARD_TO": 19,   # K - S (TOP ... FPT)
+    },
+    "vehicles": {  # ชีต "ข้อมูลรถ" ใช้คอลัมน์ A - S
+        "GID": 1959790490,
+        "LAST_COL": 19,
+        "COL": {"SUPERVISOR": 1, "VNO": 2, "HEAD": 3, "TAIL": 4, "VTYPE": 5},
+        "CARD_FROM": 11, "CARD_TO": 19,
+    },
+}
+
+# ชีตที่เว็บแอปสร้างเอง
+ATTENDANCE_SHEET = "บันทึกวันทำงาน"
+ATTENDANCE_HEADERS = ["วันที่", "รหัสคน", "ชื่อ", "เบอร์รถ", "สถานะ", "หมายเหตุ", "ผู้บันทึก", "เวลาบันทึก"]
+VEHICLE_LOG_SHEET = "บันทึกสถานะรถ"
+VEHICLE_LOG_HEADERS = ["วันที่", "เบอร์รถ", "ทะเบียนหัว", "สถานะหัว", "หมายเหตุหัว", "ทะเบียนหาง",
+                       "สถานะหาง", "หมายเหตุหาง", "ผู้บันทึก", "เวลาบันทึก"]
+RATIO_SHEET = "เป้า Driver ratio"
+RATIO_HEADERS = ["ประเภทรถ", "Driver ratio เป้า", "แก้ไขโดย", "เวลาแก้ไข"]
+AUDIT_SHEET = "ประวัติแก้ไขข้อมูล"
+AUDIT_HEADERS = ["เวลา", "ผู้แก้ไข", "ชีต", "แถว", "คอลัมน์", "หัวคอลัมน์", "ค่าเดิม", "ค่าใหม่"]
+
+ATTENDANCE_STATUSES = ["W", "OFF", "SL", "PL", "AL", "WH"]
+VEHICLE_STATUSES = ["ใช้งาน", "จอด", "ซ่อม"]
+
+TZ = "Asia/Bangkok"
+
+# ---------- ค่าลับ / ระบบ ----------
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+SECRET_KEY = os.environ.get("SECRET_KEY", "")
+# ผู้ใช้: "ชื่อ:รหัสผ่าน,ชื่อ2:รหัสผ่าน2"
+APP_USERS = os.environ.get("APP_USERS", "")
+# ผู้ดูแล (เข้าหน้า /admin ได้): "ชื่อ,ชื่อ2"  ถ้าไม่ตั้ง = ผู้ใช้คนแรกใน APP_USERS
+ADMIN_USERS = os.environ.get("ADMIN_USERS", "")
+# กุญแจบัญชีบริการ Google (ข้อความ JSON ทั้งไฟล์)  ถ้าไม่ตั้ง = ไม่ส่งข้อมูลไปชีต
+GOOGLE_SERVICE_ACCOUNT_JSON = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
+
+
+def users():
+    out = {}
+    for part in APP_USERS.split(","):
+        if ":" in part:
+            name, pw = part.split(":", 1)
+            if name.strip():
+                out[name.strip()] = pw.strip()
+    return out
+
+
+def admins():
+    names = [x.strip() for x in ADMIN_USERS.split(",") if x.strip()]
+    if names:
+        return set(names)
+    u = list(users().keys())
+    return {u[0]} if u else set()
+
+
+def sheets_enabled():
+    return bool(GOOGLE_SERVICE_ACCOUNT_JSON.strip())
