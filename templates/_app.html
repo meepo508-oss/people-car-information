@@ -1333,7 +1333,8 @@ function renderAssign() {
         <input type="text" list="aNames" data-asg="${x.row}" value="${esc(x.name)}" data-orig="${esc(x.name)}" placeholder="— ว่าง — พิมพ์/เลือกชื่อ" autocomplete="off">
         ${x.name ? `<button class="btn sm" data-clear="${x.row}" title="เอาคนออกจากช่องนี้">✕ เอาออก</button>` : '<span></span>'}
       </div>`).join('');
-    return `<div class="group"><div class="ghead"><b>รถ ${esc(vno)}</b><span class="muted">${[f.plate, f.vtype].filter(Boolean).map(esc).join(' · ')}</span><span class="gcount">${n}/${ss.length} คน</span></div>${rows}</div>`;
+    const del = window.APP_ADMIN ? `<button class="gdel" data-delveh="${esc(vno)}" title="ลบรถคันนี้ออกจาก พขร.ประจำรถ">🗑 ลบรถ</button>` : '';
+    return `<div class="group"><div class="ghead"><b>รถ ${esc(vno)}</b><span class="muted">${[f.plate, f.vtype].filter(Boolean).map(esc).join(' · ')}</span><span class="gcount">${n}/${ss.length} คน</span>${del}</div>${rows}</div>`;
   }).join('');
   $('aList').innerHTML = html || '<div class="empty">ไม่พบรายการ</div>';
 }
@@ -1358,13 +1359,33 @@ async function assignSet(row, name) {
     toast('บันทึกไม่สำเร็จ: ' + errMsg(e), true); renderAssign();
   } finally { loading(false); }
 }
+async function deleteAssignVehicle(vno) {
+  const ss = assignSlots().filter((x) => x.vno === vno); if (!ss.length) return;
+  const names = ss.map((x) => x.name).filter(Boolean);
+  const msg = `ลบรถ ${vno} ออกจาก พขร.ประจำรถ ใช่ไหม?\n\nจะลบ ${ss.length} แถวของรถคันนี้ในชีต "พขร.ประจำรถ" (แถวด้านล่างเลื่อนขึ้น)` +
+    (names.length ? `\nคนที่จะไม่มีรถประจำ: ${names.join(', ')}` : '') + '\n(ข้อมูลรถในชีต "ข้อมูลรถ" ไม่ถูกลบ)';
+  if (!(await askConfirm(msg, 'ลบรถ', true))) return;
+  loading(true, 'กำลังลบ…');
+  try {
+    const r = await call('deleteAssignVehicle', vno, ss.map((x) => x.key));
+    S.boot.assign = r.assign; S.boot.people = r.people;
+    buildMaster(S.boot); S.masterDirty = true;
+    renderAssign(); renderDay('att');
+    toast(`ลบรถ ${vno} แล้ว (กำลังส่งไปลบในชีต)`);
+  } catch (e) {
+    toast('ลบไม่สำเร็จ: ' + errMsg(e), true);
+  } finally { loading(false); }
+}
 function bindAssign() {
   $('aSearch').addEventListener('input', renderAssign);
   $('aFilter').addEventListener('change', renderAssign);
   $('aAdd').addEventListener('click', () => { if (S.boot && S.boot.assign && S.boot.assign.loaded) { renderAssign(); openEditor('assign', 0, true); } });
   $('aList').addEventListener('change', (e) => { const i = e.target.closest('input[data-asg]'); if (i) assignSet(+i.dataset.asg, i.value); });
   $('aList').addEventListener('keydown', (e) => { const i = e.target.closest('input[data-asg]'); if (i && e.key === 'Enter') i.blur(); });
-  $('aList').addEventListener('click', (e) => { const b = e.target.closest('[data-clear]'); if (b) assignSet(+b.dataset.clear, ''); });
+  $('aList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-clear]'); if (b) assignSet(+b.dataset.clear, '');
+    const d = e.target.closest('[data-delveh]'); if (d) deleteAssignVehicle(d.dataset.delveh);
+  });
 }
 
 /* ============================== tabs & events ============================== */

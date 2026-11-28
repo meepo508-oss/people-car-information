@@ -107,6 +107,7 @@ API = {
     "updateMasterRow": lambda k, r, key, ch: service.update_master_row(_u(), k, r, key, ch),
     "addMasterRow": lambda k, top, v: service.add_master_row(_u(), k, top, v),
     "deleteMasterRow": lambda k, r, key: _admin_only(service.delete_master_row, _u(), k, r, key),
+    "deleteAssignVehicle": lambda v, keys: _admin_only(service.delete_assign_vehicle, _u(), v, keys),
     "assignDriver": lambda r, key, name: service.assign_driver(_u(), r, key, name),
     "getSyncStatus": lambda: service.sync_status(),
 }

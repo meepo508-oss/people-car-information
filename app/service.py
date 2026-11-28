@@ -570,6 +570,30 @@ def assign_driver(user, row, expected_key, name):
     return {"changed": len(ops), "moved": len(ops) > 1, "assign": read_master("assign"), "people": read_master("people")}
 
 
+def delete_assign_vehicle(user, vno, expected_keys):
+    """ลบรถ 1 คันออกจากชีต พขร.ประจำรถ (ทุกช่อง พขร. ของคันนั้น) - คนที่อยู่ในช่องจะกลายเป็นไม่มีรถประจำ"""
+    cfg, _ = master_cfg("assign")
+    pcfg, _ = master_cfg("people")
+    vno = str_(vno)
+    nc = cfg["COL"]["NAME"] - 1
+    with db.transaction():
+        db.execute("select pg_advisory_xact_lock(hashtext('master_assign'))")
+        rows = db.query("select row_no, key, cells from master_rows where kind='assign' and cells->>%s = %s "
+                        "order by row_no desc", (cfg["COL"]["VNO"] - 1, vno))
+        if not rows:
+            raise AppError(f'ไม่พบรถ {vno} ในหน้า พขร.ประจำรถ กรุณากด "โหลดใหม่"')
+        if sorted(r["key"] for r in rows) != sorted(str_(k) for k in (expected_keys or [])):
+            raise AppError('ข้อมูลรถคันนี้ถูกเปลี่ยนระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        for r in rows:   # ลบจากแถวล่างขึ้นบน เลขแถวที่เหลือจะได้ไม่เลื่อน
+            delete_master_row(user, "assign", r["row_no"], r["key"])
+            name = str_((list(r["cells"]) + [""] * (nc + 1))[nc])
+            if name:
+                db.execute("""update master_rows set cells = jsonb_set(jsonb_set(cells, %s, '""'), %s, '""')
+                              where kind='people' and cells->>%s = %s""",
+                           ([str(pcfg["COL"]["VNO"] - 1)], [str(pcfg["COL"]["SEQ"] - 1)], pcfg["COL"]["NAME"] - 1, name))
+    return {"deleted": len(rows), "assign": read_master("assign"), "people": read_master("people")}
+
+
 # ===================== สถานะการส่งข้อมูลไป Google Sheet =====================
 def sync_status():
     r = db.one("""select count(*) filter (where done_at is null) as pending,

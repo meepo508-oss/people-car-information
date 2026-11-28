@@ -388,3 +388,22 @@ def test_assign_add_slot(fake):
     service.assign_driver("admin", 4, "R02|3", "สมศักดิ์ รักงาน")     # ย้ายเข้าช่องใหม่ (ช่องเดิมแถว 6 ว่าง)
     flush(fake)
     assert fake.get("พขร.ประจำรถ", "F4:F6") == [["สมศักดิ์ รักงาน"], ["สมชาย ใจดี"]]
+
+
+def test_delete_assign_vehicle(fake):
+    with pytest.raises(service.AppError):
+        service.delete_assign_vehicle("admin", "R01", ["R01|1"])          # ข้อมูลไม่ตรง (มี 2 ช่อง)
+    r = service.delete_assign_vehicle("admin", "R01", ["R01|1", "R01|2"])
+    assert r["deleted"] == 2 and [x["key"] for x in r["assign"]["rows"]] == ["R02|1", "R02|2"]
+    assert [x["row"] for x in r["assign"]["rows"]] == [4, 5]
+    p = {x["cells"][5]: x["cells"] for x in r["people"]["rows"]}
+    assert p["สมชาย ใจดี"][3] == "" and p["มานี มีนา"][3] == "R02"
+    flush(fake)
+    assert fake.get("พขร.ประจำรถ", "D4:F5") == [["R02", "1", "มานี มีนา"], ["R02", "2"]]
+    assert fake.get("ข้อมูลรถ", "B4:B5") == [["R01"], ["R02"]]                # ข้อมูลรถไม่ถูกลบ
+
+
+def test_delete_assign_vehicle_admin_only(client):
+    login(client, "สาขา1", "pw2")
+    j = call(client, "deleteAssignVehicle", "R01", ["R01|1", "R01|2"]).get_json()
+    assert not j["ok"] and "ผู้ดูแล" in j["error"]
