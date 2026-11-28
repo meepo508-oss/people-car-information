@@ -371,10 +371,14 @@ dialog{border-radius:16px}
 nav.tabs button[data-tab="assign"]{background:var(--tab-2)}
 nav.tabs button[data-tab="assign"].on{background:var(--accent)}
 @media (max-width:640px){.item.asg{grid-template-columns:56px minmax(0,1fr) auto;gap:8px}}
+/* กล่องยืนยัน */
+dialog.askdlg{max-width:440px;width:calc(100% - 32px)}
+dialog.askdlg .db{display:block}
+dialog.askdlg #askMsg{white-space:pre-line;font-size:17px;margin:4px 0;line-height:1.55}
 /* ปุ่มลบ */
 .btn.danger{background:var(--bad-bg);border-color:var(--bad);color:var(--bad);font-weight:700}
 .btn.danger:hover{background:var(--bad);color:#fff}
-dialog .df .btn.danger{margin-right:auto}
+#edDelete{margin-right:auto}
 /* จอคอม/แท็บเล็ต: เมนูหัวข้ออยู่ฝั่งซ้าย */
 @media (min-width:900px){
   :root{--side-w:216px}

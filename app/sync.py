@@ -317,7 +317,12 @@ def apply_master_add(sh, pl):
     values = {int(k): v for k, v in pl["values"].items()}
     # กันข้อมูลซ้ำ
     uc = (cfg["COL"]["CODE"] if kind == "people" else cfg["COL"]["VNO"]) - 1
-    if values.get(uc):
+    if kind == "assign":
+        vc, sc = cfg["COL"]["VNO"] - 1, cfg["COL"]["SEQ"] - 1
+        got = sh.get(title, f"{col_letter(vc + 1)}{top}:{col_letter(sc + 1)}")
+        if any(len(r) > 1 and str_(r[0]) == values.get(vc) and str_(r[-1]) == values.get(sc) for r in got):
+            raise SyncConflict(f'รถ {values.get(vc)} พขร.{values.get(sc)} มีอยู่แล้วในชีต "{title}"')
+    elif values.get(uc):
         col = sh.get(title, f"{col_letter(uc + 1)}{top}:{col_letter(uc + 1)}")
         if any(r and str_(r[0]) == values[uc] for r in col):
             raise SyncConflict(f'"{values[uc]}" มีอยู่แล้วในชีต "{title}"')

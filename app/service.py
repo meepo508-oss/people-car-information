@@ -399,7 +399,8 @@ def add_master_row(user, kind, expected_top_key, values):
     cfg, meta = master_cfg(kind)
     n = cfg["LAST_COL"]
     top = config.DATA_START_ROW
-    allowed = people_add_cols(cfg) if kind == "people" else None
+    allowed = people_add_cols(cfg) if kind == "people" else (
+        [cfg["COL"][k] - 1 for k in ("VNO", "SEQ", "NAME")] if kind == "assign" else None)
     clean = {}
     for k, v in (values or {}).items():
         c, v = int(k), str_(v)
@@ -414,6 +415,25 @@ def add_master_row(user, kind, expected_top_key, values):
         raise AppError("กรุณากรอกชื่อ-สกุล")
     if kind != "people" and not clean.get(cfg["COL"]["VNO"] - 1):
         raise AppError("กรุณากรอกเบอร์รถ")
+    if kind == "assign":
+        vno, seq, name = (clean.get(cfg["COL"][k] - 1, "") for k in ("VNO", "SEQ", "NAME"))
+        if not seq:
+            raise AppError("กรุณากรอกลำดับ พขร.")
+        vcfg, _ = master_cfg("vehicles")
+        if not db.one("select 1 from master_rows where kind='vehicles' and cells->>%s = %s limit 1",
+                      (vcfg["COL"]["VNO"] - 1, vno)):
+            raise AppError(f'ไม่พบรถเบอร์ {vno} ในข้อมูลรถ (เพิ่มรถก่อน)')
+        if db.one("select 1 from master_rows where kind='assign' and key=%s limit 1", (vno + "|" + seq,)):
+            raise AppError(f"รถ {vno} มีช่อง พขร.{seq} อยู่แล้ว")
+        if name:
+            pcfg, _ = master_cfg("people")
+            if not db.one("select 1 from master_rows where kind='people' and cells->>%s = %s limit 1",
+                          (pcfg["COL"]["NAME"] - 1, name)):
+                raise AppError(f'ไม่พบ "{name}" ในข้อมูลคน (เพิ่มพนักงานก่อน)')
+            o = db.one("select key from master_rows where kind='assign' and cells->>%s = %s limit 1",
+                       (cfg["COL"]["NAME"] - 1, name))
+            if o:
+                raise AppError(f'"{name}" ประจำรถ {o["key"].replace("|", " พขร.")} อยู่แล้ว (ย้ายได้จากช่องของรถคันนั้น)')
 
     headers = ((meta["headers"] if meta else []) + [""] * n)[:n]
     sheet_name = meta["sheet_name"] if meta else ""
@@ -425,7 +445,7 @@ def add_master_row(user, kind, expected_top_key, values):
             raise AppError('ข้อมูลถูกเปลี่ยน/เรียงใหม่ระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
         # กันข้อมูลซ้ำ: รหัสพนักงาน (คน) / เบอร์รถ (รถ)
         uc = cfg["COL"]["CODE"] if kind == "people" else cfg["COL"]["VNO"]
-        uv = clean.get(uc - 1)
+        uv = clean.get(uc - 1) if kind != "assign" else None
         if uv:
             dup = db.one("select row_no from master_rows where kind=%s and cells->>%s = %s order by row_no limit 1",
                          (kind, uc - 1, uv))
@@ -446,9 +466,19 @@ def add_master_row(user, kind, expected_top_key, values):
         db.execute("insert into master_rows (kind, row_no, key, cells, formula_cols) values (%s,%s,%s,%s,%s)",
                    (kind, top, key, Jsonb(cells), Jsonb(fcols)))
         _audit(audit)
+        if kind == "assign" and cells[cfg["COL"]["NAME"] - 1]:
+            pcfg, _ = master_cfg("people")
+            db.execute("""update master_rows set cells = jsonb_set(jsonb_set(cells, %s, to_jsonb(%s::text)), %s,
+                                                             to_jsonb(%s::text))
+                          where kind='people' and cells->>%s = %s""",
+                       ([str(pcfg["COL"]["VNO"] - 1)], cells[cfg["COL"]["VNO"] - 1], [str(pcfg["COL"]["SEQ"] - 1)],
+                        cells[cfg["COL"]["SEQ"] - 1], pcfg["COL"]["NAME"] - 1, cells[cfg["COL"]["NAME"] - 1]))
         enqueue("master_add", {"kind": kind, "topKey": top_key, "values": {str(c): v for c, v in clean.items()},
                                "by": user, "at": at})
-    return {"row": top, "key": key, "cells": cells, "formulaCols": fcols, "master": read_master(kind)}
+    out = {"row": top, "key": key, "cells": cells, "formulaCols": fcols, "master": read_master(kind)}
+    if kind == "assign":
+        out["people"] = read_master("people")
+    return out
 
 
 def delete_master_row(user, kind, row, expected_key):

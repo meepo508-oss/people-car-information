@@ -1125,7 +1125,7 @@ function stickShadow() {
 function colLetter(c) { let s = '', n = c + 1; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; }
 
 /** คอลัมน์ที่ต้องกรอกเมื่อเพิ่มแถวใหม่ */
-const requiredCols = (kind) => { const col = S.boot[kind].col; return kind === 'people' ? [col.NAME] : [col.VNO]; };
+const requiredCols = (kind) => { const col = S.boot[kind].col; return kind === 'people' ? [col.NAME] : kind === 'assign' ? [col.VNO, col.SEQ] : [col.VNO]; };
 /** เพิ่มคน: กรอกแค่ ชื่อ-สกุล, รหัส, เบอร์โทร, รหัส SAP, บัตรประชาชน */
 const peopleAddCols = () => { const col = S.boot.people.col; return [col.NAME, col.CODE, col.PHONE, col.SAP, col.IDCARD]; };
 
@@ -1172,7 +1172,14 @@ function openEditor(kind, row, isNew) {
       <input id="ed${c}" data-c="${c}" value="${esc(src.cells[c])}" data-orig="${esc(src.cells[c])}"${mk ? ` data-mask="${mk === MASKS.phone ? 'phone' : 'idcard'}" inputmode="numeric" placeholder="${mk.ph}"` : ''} ${ro ? 'readonly title="เป็นสูตรในชีต แก้ไม่ได้ (ค่าจะอัปเดตหลังส่งไปชีต)"' : ''}>
       ${help ? `<div class="help">${help}</div>` : ''}</div>`;
   };
-  if (isNew && kind === 'people') {
+  if (isNew && kind === 'assign') {
+    const c = m.col;
+    $('edBody').innerHTML = `<div class="sec-title">ช่อง พขร. ใหม่</div>${[c.VNO, c.SEQ, c.NAME].map(field).join('')}`;
+    $('ed' + c.VNO).setAttribute('list', 'aVnos'); $('ed' + c.NAME).setAttribute('list', 'aNames');
+    $('ed' + c.SEQ).setAttribute('inputmode', 'numeric');
+    $('ed' + c.SEQ).insertAdjacentHTML('afterend', '<div class="help">เช่น 1, 2 หรือ 3</div>');
+    $('ed' + c.NAME).insertAdjacentHTML('afterend', '<div class="help">ไม่ต้องกรอกก็ได้ (เว้นว่างไว้ก่อน)</div>');
+  } else if (isNew && kind === 'people') {
     // เพิ่มคน: แสดงเฉพาะช่องที่ต้องกรอก
     $('edBody').innerHTML = `<div class="sec-title">ข้อมูลพนักงานใหม่</div>${peopleAddCols().map(field).join('')}`;
   } else {
@@ -1180,7 +1187,7 @@ function openEditor(kind, row, isNew) {
     m.headers.forEach((h, c) => (isCard(c) ? cards : general).push(field(c)));
     $('edBody').innerHTML = `<div class="sec-title">ข้อมูลทั่วไป</div>${general.join('')}<div class="sec-title">สถานะบัตร</div>${cards.join('')}`;
   }
-  const title = isNew
+  const title = isNew && kind === 'assign' ? `เพิ่มช่อง พขร.ประจำรถ (แถว ${src.row} แถวแรก — ข้อมูลเดิมเลื่อนลง)` : isNew
     ? (kind === 'people' ? `เพิ่มพนักงานใหม่ (แถว ${src.row} แถวแรก — ข้อมูลเดิมเลื่อนลง)` : `เพิ่มรถใหม่ (แถว ${src.row} แถวแรก — ข้อมูลเดิมเลื่อนลง)`)
     : kind === 'people'
       ? `แก้ไขข้อมูลคน: ${src.cells[m.col.NAME]} (แถว ${row})`
@@ -1216,10 +1223,12 @@ async function saveNewRow() {
   try {
     const r = await call('addMasterRow', ed.kind, ed.topKey, values);
     S.boot[ed.kind] = r.master; // ข้อมูลทั้งชีตหลังเพิ่ม (เลขแถวตรงกับชีต)
+    if (r.people) S.boot.people = r.people;
     buildMaster(S.boot);
     renderMasterTables(); renderDay('att'); renderDay('veh');
+    if (ed.kind === 'assign') renderAssign();
     $('editDlg').close();
-    toast(ed.kind === 'people' ? `เพิ่มพนักงานแล้ว (แถว ${r.row})` : `เพิ่มรถแล้ว (แถว ${r.row})`);
+    toast(ed.kind === 'people' ? `เพิ่มพนักงานแล้ว (แถว ${r.row})` : ed.kind === 'assign' ? 'เพิ่มช่อง พขร. แล้ว (กำลังส่งไปชีต)' : `เพิ่มรถแล้ว (แถว ${r.row})`);
   } catch (e) {
     $('edMsg').textContent = 'เพิ่มไม่สำเร็จ: ' + errMsg(e);
   } finally { $('edSave').disabled = false; }
@@ -1230,7 +1239,7 @@ async function deleteRow() {
   const m = S.boot[ed.kind], src = m.rows.find((x) => x.row === ed.row); if (!src) return;
   const name = ed.kind === 'people' ? src.cells[m.col.NAME] : src.cells[m.col.VNO];
   const what = ed.kind === 'people' ? 'พนักงาน' : 'รถ';
-  if (!confirm(`ลบ${what} "${name}" (แถว ${ed.row}) ใช่ไหม?\n\nแถวนี้จะถูกลบออกจากชีตด้วย และแถวด้านล่างจะเลื่อนขึ้น\n(บันทึกวันทำงานเดิมของคนนี้ยังเก็บไว้)`)) return;
+  if (!(await askConfirm(`ลบ${what} "${name}" (แถว ${ed.row}) ใช่ไหม?\n\nแถวนี้จะถูกลบออกจากชีตด้วย และแถวด้านล่างจะเลื่อนขึ้น\n(บันทึกวันทำงานเดิมของคนนี้ยังเก็บไว้)`, 'ลบ', true))) return;
   $('edDelete').disabled = true; $('edMsg').textContent = 'กำลังลบ…';
   try {
     const r = await call('deleteMasterRow', ed.kind, ed.row, ed.key);
@@ -1266,6 +1275,22 @@ async function saveEditor() {
   } finally { $('edSave').disabled = false; }
 }
 
+/** กล่องยืนยันในหน้าเว็บ (แทน confirm() ของเบราว์เซอร์ ซึ่งบางแอป/มือถือบล็อกไว้ ทำให้กดแล้วไม่เกิดอะไร) */
+function askConfirm(msg, okText, danger) {
+  return new Promise((resolve) => {
+    const d = $('askDlg');
+    $('askMsg').textContent = msg;
+    $('askOk').textContent = okText || 'ตกลง';
+    $('askOk').className = 'btn ' + (danger ? 'danger' : 'primary');
+    const done = (v) => { d.removeEventListener('close', onClose); $('askOk').onclick = $('askNo').onclick = null; if (d.open) d.close(); resolve(v); };
+    const onClose = () => done(false);
+    $('askOk').onclick = () => done(true);
+    $('askNo').onclick = () => done(false);
+    d.addEventListener('close', onClose);
+    d.showModal(); $('askOk').focus();
+  });
+}
+
 /* ============================== พขร. ประจำรถ ============================== */
 function assignSlots() {
   const a = S.boot && S.boot.assign; if (!a) return [];
@@ -1284,9 +1309,11 @@ function renderAssign() {
   const names = S.people.map((p) => p.name).filter(Boolean);
   const placed = new Set(slots.map((x) => x.name).filter(Boolean));
   const free = names.filter((n) => !placed.has(n));
+  $('aVnos').innerHTML = S.vehicles.map((v) => `<option value="${esc(v.vno)}">${esc([v.head, v.vtype].filter(Boolean).join(' · '))}</option>`).join('');
   $('aNames').innerHTML = [...free, ...names.filter((n) => placed.has(n))].map((n) => `<option value="${esc(n)}">${placed.has(n) ? 'มีรถแล้ว' : 'ยังไม่มีรถ'}</option>`).join('');
   const groups = new Map();
   slots.forEach((x) => { if (!groups.has(x.vno)) groups.set(x.vno, []); groups.get(x.vno).push(x); });
+  groups.forEach((ss) => ss.sort((x, y) => (parseFloat(x.seq) || 0) - (parseFloat(y.seq) || 0)));
   const q = $('aSearch').value.trim().toLowerCase(), fl = $('aFilter').value;
   const filled = slots.filter((x) => x.name).length;
   $('aChips').innerHTML = `<span class="chip">รถ <b>${groups.size}</b> คัน</span><span class="chip">ช่อง พขร. <b>${slots.length}</b></span>` +
@@ -1319,7 +1346,7 @@ async function assignSet(row, name) {
   const msg = !name ? `เอา "${slot.name}" ออกจากรถ ${slot.vno} พขร.${slot.seq}?`
     : other ? `ย้าย "${name}" จากรถ ${other.vno} พขร.${other.seq} มารถ ${slot.vno} พขร.${slot.seq}?${slot.name ? `\n("${slot.name}" จะไม่มีรถประจำ)` : ''}`
     : slot.name ? `เปลี่ยนรถ ${slot.vno} พขร.${slot.seq} จาก "${slot.name}" เป็น "${name}"?` : '';
-  if (msg && !confirm(msg)) { renderAssign(); return; }
+  if (msg && !(await askConfirm(msg, !name ? 'เอาออก' : other ? 'ย้าย' : 'เปลี่ยน', !name))) { renderAssign(); return; }
   loading(true, 'กำลังบันทึก…');
   try {
     const r = await call('assignDriver', row, slot.key, name);
@@ -1334,6 +1361,7 @@ async function assignSet(row, name) {
 function bindAssign() {
   $('aSearch').addEventListener('input', renderAssign);
   $('aFilter').addEventListener('change', renderAssign);
+  $('aAdd').addEventListener('click', () => { if (S.boot && S.boot.assign && S.boot.assign.loaded) { renderAssign(); openEditor('assign', 0, true); } });
   $('aList').addEventListener('change', (e) => { const i = e.target.closest('input[data-asg]'); if (i) assignSet(+i.dataset.asg, i.value); });
   $('aList').addEventListener('keydown', (e) => { const i = e.target.closest('input[data-asg]'); if (i && e.key === 'Enter') i.blur(); });
   $('aList').addEventListener('click', (e) => { const b = e.target.closest('[data-clear]'); if (b) assignSet(+b.dataset.clear, ''); });

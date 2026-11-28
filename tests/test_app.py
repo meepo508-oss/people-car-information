@@ -370,3 +370,21 @@ def test_assign_conflict(fake):
     fake.update_values([("'พขร.ประจำรถ'!D7", [["R09"]])])
     r = sync.flush(sh=fake)
     assert not r["ok"] and "R02|2" in r["error"]
+
+
+def test_assign_add_slot(fake):
+    with pytest.raises(service.AppError):     # ช่องซ้ำ
+        service.add_master_row("admin", "assign", "R01|1", {"3": "R01", "4": "1"})
+    with pytest.raises(service.AppError):     # ไม่มีรถนี้
+        service.add_master_row("admin", "assign", "R01|1", {"3": "R99", "4": "1"})
+    with pytest.raises(service.AppError):     # คนนี้มีรถแล้ว
+        service.add_master_row("admin", "assign", "R01|1", {"3": "R01", "4": "3", "5": "มานี มีนา"})
+    with pytest.raises(service.AppError):     # ไม่กรอกลำดับ
+        service.add_master_row("admin", "assign", "R01|1", {"3": "R01"})
+    r = service.add_master_row("admin", "assign", "R01|1", {"3": "R02", "4": "3"})
+    assert [x["key"] for x in r["master"]["rows"]][:2] == ["R02|3", "R01|1"]
+    flush(fake)
+    assert fake.get("พขร.ประจำรถ", "D4:F5") == [["R02", "3"], ["R01", "1", "สมชาย ใจดี"]]
+    service.assign_driver("admin", 4, "R02|3", "สมศักดิ์ รักงาน")     # ย้ายเข้าช่องใหม่ (ช่องเดิมแถว 6 ว่าง)
+    flush(fake)
+    assert fake.get("พขร.ประจำรถ", "F4:F6") == [["สมศักดิ์ รักงาน"], ["สมชาย ใจดี"]]
