@@ -382,8 +382,9 @@ nav.tabs button[data-tab="assign"].on{background:var(--accent)}
 /* ตารางข้อมูลคน/รถ: ตัวหนังสืออยู่กลางช่อง */
 #pTable th,#pTable td,#vTable th,#vTable td{text-align:center}
 #pTable th .th-in,#vTable th .th-in{justify-content:center}
-#pTable td.sl,#pTable th.sl{text-align:left}
-#pTable th.sl .th-in{justify-content:flex-start}
+#pTable .rn,#vTable .rn{position:sticky;left:0;z-index:2;width:56px;min-width:56px;max-width:56px;background:var(--surface);color:var(--ink-2);font-variant-numeric:tabular-nums}
+#pTable th.rn,#vTable th.rn{background:var(--surface-2);z-index:3}
+#pTable .sl,#vTable .sl{left:56px}
 .toolbar.cardf select{min-width:120px}
 /* กล่องยืนยัน */
 dialog.askdlg{max-width:440px;width:calc(100% - 32px)}

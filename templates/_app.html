@@ -1112,14 +1112,14 @@ function renderMaster(kind) {
   const isCard = (c) => c >= m.cardFrom && c <= m.cardTo;
   // คอลัมน์ซ้ายสุดตรึงไว้: แถว + ชื่อ (คน) / เบอร์รถ (รถ)
   const keyCol = kind === 'people' ? m.col.NAME : m.col.VNO;
-  const keyHead = kind === 'people' ? 'แถว · ชื่อ' : 'แถว · เบอร์รถ';
+  const keyHead = kind === 'people' ? 'ชื่อ' : 'เบอร์รถ';
   const th = (c, label, cls) => {
     const on = !!MF[kind].f[c], s = sort && sort.c === c ? (sort.dir === 1 ? ' ↑' : ' ↓') : '';
     return `<th${cls ? ` class="${cls}"` : ''}><span class="th-in">${esc(label)}${s}<button class="fbtn${on ? ' on' : ''}" data-fk="${kind}" data-fc="${c}" title="ตัวกรอง / เรียง" aria-label="ตัวกรอง ${esc(label)}">${on ? FUNNEL : '▾'}</button></span></th>`;
   };
   $(kind === 'people' ? 'pTable' : 'vTable').innerHTML =
-    `<thead><tr>${th(keyCol, keyHead, 'sl')}${m.headers.map((h, c) => c === keyCol ? '' : th(c, h || colLetter(c))).join('')}</tr></thead><tbody>` +
-    rows.map((x) => `<tr class="click" data-kind="${kind}" data-row="${x.row}"><td class="sl"><span class="muted">${x.row}</span> · <b>${esc(x.cells[keyCol])}</b></td>${x.cells.map((v, c) => c === keyCol ? '' : `<td>${isCard(c) ? cardBadge(v) : esc(v)}</td>`).join('')}</tr>`).join('') +
+    `<thead><tr><th class="rn">แถว</th>${th(keyCol, keyHead, 'sl')}${m.headers.map((h, c) => c === keyCol ? '' : th(c, h || colLetter(c))).join('')}</tr></thead><tbody>` +
+    rows.map((x) => `<tr class="click" data-kind="${kind}" data-row="${x.row}"><td class="rn">${x.row}</td><td class="sl"><b>${esc(x.cells[keyCol])}</b></td>${x.cells.map((v, c) => c === keyCol ? '' : `<td>${isCard(c) ? cardBadge(v) : esc(v)}</td>`).join('')}</tr>`).join('') +
     '</tbody>';
   fitLayout();
 }
