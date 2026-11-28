@@ -1380,10 +1380,15 @@ function renderAssign() {
   slots.forEach((x) => { if (!groups.has(x.vno)) groups.set(x.vno, []); groups.get(x.vno).push(x); });
   groups.forEach((ss) => ss.sort((x, y) => (parseFloat(x.seq) || 0) - (parseFloat(y.seq) || 0)));
   const q = $('aSearch').value.trim().toLowerCase(), fl = $('aFilter').value;
-  const filled = slots.filter((x) => x.name).length;
-  $('aChips').innerHTML = `<span class="chip">รถ <b>${groups.size}</b> คัน</span><span class="chip">ช่อง พขร. <b>${slots.length}</b></span>` +
+  const types = [...new Set(slots.map((x) => x.vtype).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
+  const tcur = $('aType').value;
+  $('aType').innerHTML = '<option value="">ทุกประเภทรถ</option>' + types.map((t) => `<option${t === tcur ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  const ty = types.includes(tcur) ? tcur : '';
+  const tslots = ty ? slots.filter((x) => x.vtype === ty) : slots;   // ตัวเลขด้านบนนับตามประเภทรถที่เลือก
+  const filled = tslots.filter((x) => x.name).length;
+  $('aChips').innerHTML = `<span class="chip">${ty ? esc(ty) + ' · ' : ''}รถ <b>${new Set(tslots.map((x) => x.vno)).size}</b> คัน</span><span class="chip">ช่อง พขร. <b>${tslots.length}</b></span>` +
     `<span class="chip"><span class="dot" style="background:var(--st-W)"></span>มีคนแล้ว <b>${filled}</b></span>` +
-    `<span class="chip"><span class="dot" style="background:var(--st-OFF)"></span>ช่องว่าง <b>${slots.length - filled}</b></span>` +
+    `<span class="chip"><span class="dot" style="background:var(--st-OFF)"></span>ช่องว่าง <b>${tslots.length - filled}</b></span>` +
     `<span class="chip" title="${esc(free.join(', '))}"><span class="dot" style="background:var(--st-SL)"></span>คนที่ยังไม่มีรถ <b>${free.length}</b></span>`;
   const ents = [...groups.entries()];
   if ($('aSort').value === 'vno') {
@@ -1395,6 +1400,7 @@ function renderAssign() {
     if (fl === 'one' && n !== 1) return false;
     if (fl === 'two' && n !== 2) return false;
     if (fl === 'none' && n !== 0) return false;
+    if (ty && ss[0].vtype !== ty) return false;
     if (!q) return true;
     return [vno, ss[0].plate, ...ss.map((x) => x.name)].some((v) => String(v || '').toLowerCase().includes(q));
   }).map(([vno, ss]) => {
@@ -1451,6 +1457,7 @@ function bindAssign() {
   $('aSearch').addEventListener('input', renderAssign);
   $('aFilter').addEventListener('change', renderAssign);
   $('aSort').addEventListener('change', renderAssign);
+  $('aType').addEventListener('change', renderAssign);
   $('aAdd').addEventListener('click', () => { if (S.boot && S.boot.assign && S.boot.assign.loaded) { renderAssign(); openEditor('assign', 0, true); } });
   $('aList').addEventListener('change', (e) => { const i = e.target.closest('input[data-asg]'); if (i) assignSet(+i.dataset.asg, i.value); });
   $('aList').addEventListener('keydown', (e) => { const i = e.target.closest('input[data-asg]'); if (i && e.key === 'Enter') i.blur(); });
