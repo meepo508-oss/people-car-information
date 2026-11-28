@@ -1,3 +1,7 @@
+<script>
+/* โหมดมืด/สว่าง: จำค่าที่ผู้ใช้เลือกไว้ (ไม่เลือก = ตามเครื่อง) */
+(function(){try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
+</script>
 <style>
 :root{
   --page:#eefaf2; --surface:#ffffff; --surface-2:#f0f9f3; --line:#d8eee0; --line-strong:#bcdcc8;
@@ -19,25 +23,25 @@
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --page:#0b0b0b; --surface:#191919; --surface-2:#222; --line:#303030; --line-strong:#474747;
-    --ink:#efefef; --ink-2:#9c9c9c; --accent:#338ced; --accent-ink:#0b0b0b;
+    --page:#0e1411; --surface:#16201a; --surface-2:#1d2a23; --line:#2a3a31; --line-strong:#3c5146;
+    --ink:#eef3ef; --ink-2:#a3b2a8; --accent:#2f9a60; --accent-ink:#ffffff;
     --grid:#303030; --axis:#474747;
     --st-W:#0aac23; --st-PL:#338ced; --st-WH:#e76624; --st-AL:#9887ef; --st-SL:#d28e05; --st-OFF:#6e6e6e; --st-LWP:#e8618c; --st-CCL:#2bbfae;
     --ok:#0aac23; --warn:#d28e05; --bad:#eb6263; --idle:#6e6e6e;
     --ok-bg:#12301a; --warn-bg:#352a0c; --bad-bg:#3a1616; --dirty:#2e2810;
-    --page-bg:var(--page); --hdr-bg:var(--surface); --ghead-bg:var(--surface-2);
+    --page-bg:linear-gradient(var(--page),var(--page)); --hdr-bg:var(--surface); --ghead-bg:var(--surface-2);
     --tab-1:#2a2540; --tab-2:#1d2a3a; --tab-3:#3a2a1f; --tab-4:#1d3328; --tab-5:#3a2030; --tab-6:#3a3418;
     --soft-shadow:0 1px 2px rgba(0,0,0,.4);
   }
 }
 :root[data-theme="dark"]{
-  --page:#0b0b0b; --surface:#191919; --surface-2:#222; --line:#303030; --line-strong:#474747;
-  --ink:#efefef; --ink-2:#9c9c9c; --accent:#338ced; --accent-ink:#0b0b0b;
+  --page:#0e1411; --surface:#16201a; --surface-2:#1d2a23; --line:#2a3a31; --line-strong:#3c5146;
+  --ink:#eef3ef; --ink-2:#a3b2a8; --accent:#2f9a60; --accent-ink:#ffffff;
   --grid:#303030; --axis:#474747;
   --st-W:#0aac23; --st-PL:#338ced; --st-WH:#e76624; --st-AL:#9887ef; --st-SL:#d28e05; --st-OFF:#6e6e6e; --st-LWP:#e8618c; --st-CCL:#2bbfae;
   --ok:#0aac23; --warn:#d28e05; --bad:#eb6263; --idle:#6e6e6e;
   --ok-bg:#12301a; --warn-bg:#352a0c; --bad-bg:#3a1616; --dirty:#2e2810;
-  --page-bg:var(--page); --hdr-bg:var(--surface); --ghead-bg:var(--surface-2);
+  --page-bg:linear-gradient(var(--page),var(--page)); --hdr-bg:var(--surface); --ghead-bg:var(--surface-2);
   --tab-1:#2a2540; --tab-2:#1d2a3a; --tab-3:#3a2a1f; --tab-4:#1d3328; --tab-5:#3a2030; --tab-6:#3a3418;
   --soft-shadow:0 1px 2px rgba(0,0,0,.4);
 }
@@ -373,6 +377,8 @@ nav.tabs button[data-tab="assign"].on{background:var(--accent)}
 @media (max-width:640px){.item.asg{grid-template-columns:56px minmax(0,1fr) auto;gap:8px}}
 .group .ghead .gdel{border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.15);color:#fff;border-radius:999px;padding:3px 12px;font:inherit;font-size:14px;font-weight:700;cursor:pointer}
 .group .ghead .gdel:hover{background:#d64545;border-color:#d64545}
+/* ปุ่มสลับโหมดมืด */
+.btn.theme{min-width:38px;font-size:16px;line-height:1}
 /* กล่องยืนยัน */
 dialog.askdlg{max-width:440px;width:calc(100% - 32px)}
 dialog.askdlg .db{display:block}

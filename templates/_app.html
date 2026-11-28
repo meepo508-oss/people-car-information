@@ -1489,7 +1489,17 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('scroll', stickShadow, { passive: true });
   fitLayout();
   window.addEventListener('beforeunload', (e) => { if (dirtyKeys('att').length || dirtyKeys('veh').length || (S.boot && ratioDirty())) { e.preventDefault(); e.returnValue = ''; } });
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (S.tab === 'dash') renderDash(); renderDay('att'); renderDay('veh'); });
+  const rerenderTheme = () => { if (S.tab === 'dash' && S.dash) renderDash(); renderDay('att'); renderDay('veh'); };
+  const isDark = () => { const t = document.documentElement.getAttribute('data-theme'); return t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches; };
+  const themeIcon = () => { $('btnTheme').textContent = isDark() ? '☀️' : '🌙'; $('btnTheme').title = isDark() ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'; };
+  $('btnTheme').addEventListener('click', () => {
+    const t = isDark() ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem('theme', t); } catch (e) { /* ignore */ }
+    themeIcon(); rerenderTheme();
+  });
+  themeIcon();
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { themeIcon(); rerenderTheme(); });
 
   // ดาวน์โหลด Excel
   $('btnExcel').addEventListener('click', () => {
