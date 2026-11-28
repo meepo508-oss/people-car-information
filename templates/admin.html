@@ -26,6 +26,7 @@
       <h3>การเชื่อมต่อ Google Sheet</h3>
       {% if sheets_on %}
         <p>เปิดใช้งานแล้ว · <a href="{{ sheet_url }}" target="_blank" rel="noopener">เปิดชีต</a></p>
+        {% if sa_email %}<p class="muted">อีเมลบัญชีบริการ (ต้องแชร์ชีตให้อีเมลนี้เป็น <b>ผู้แก้ไข</b>):<br><code style="user-select:all">{{ sa_email }}</code></p>{% endif %}
         <p>รายการที่รอส่งไปชีต: <b>{{ status.pending }}</b>{% if status.failed %} · <b style="color:var(--bad)">ส่งไม่สำเร็จ</b>{% endif %}</p>
         <form method="post"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="sync"><button class="btn primary">ส่งไปชีตตอนนี้</button></form>
         {% if status.pending %}

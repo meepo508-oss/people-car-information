@@ -366,6 +366,24 @@ def apply_master_add(sh, pl):
     _append_audit(sh, audit)
 
 
+def apply_master_delete(sh, pl):
+    """ลบแถวในชีต (ตรวจก่อนว่าแถวนั้นยังเป็นคนเดิม)"""
+    kind = pl["kind"]
+    cfg, meta = master_cfg(kind)
+    p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
+    title, sid, n, row = p["title"], p["sheetId"], cfg["LAST_COL"], int(pl["row"])
+    disp = [_fmt(c) for c in sh.grid_row(title, row, n)]
+    if row_key(kind, cfg, disp) != pl["key"]:
+        raise SyncConflict(f'แถว {row} ในชีต "{title}" ไม่ใช่ "{pl["key"]}" แล้ว (มีการเรียง/แก้ในชีตโดยตรง) จึงไม่ลบ')
+    req = {"deleteDimension": {"range": {"sheetId": sid, "dimension": "ROWS", "startIndex": row - 1, "endIndex": row}}}
+    if p["gridProperties"].get("rowCount", row + 1) <= row:
+        # ชีตต้องเหลืออย่างน้อย 1 แถวที่ไม่ตรึง: เพิ่มแถวว่างท้ายชีตก่อนลบ
+        sh.batch_update([{"appendDimension": {"sheetId": sid, "dimension": "ROWS", "length": 1}}, req])
+    else:
+        sh.batch_update([req])
+    _append_audit(sh, [[pl["at"], pl["by"], title, row, "แถว", "(ลบแถว)", " | ".join(x for x in disp if x), "(ลบแล้ว)"]])
+
+
 def _try_lock(seconds=120):
     return db.execute("update sync_lock set until = now() + make_interval(secs => %s) where id=1 and until < now()",
                       (seconds,)) == 1
@@ -375,7 +393,7 @@ def _unlock():
     db.execute("update sync_lock set until = now() - interval '1 minute' where id=1")
 
 
-MASTER_OPS = ("master_update", "master_add")
+MASTER_OPS = ("master_update", "master_add", "master_delete")
 
 
 def flush(time_budget=40, sh=None):
@@ -409,6 +427,9 @@ def flush(time_budget=40, sh=None):
                     apply_master_update(sh, first["payload"])
                 elif first["op"] == "master_add":
                     apply_master_add(sh, first["payload"])
+                    sh.meta(refresh=True)
+                elif first["op"] == "master_delete":
+                    apply_master_delete(sh, first["payload"])
                     sh.meta(refresh=True)
                 else:
                     raise SyncConflict("ไม่รู้จักงาน: " + first["op"])

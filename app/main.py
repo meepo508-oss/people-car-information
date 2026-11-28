@@ -106,8 +106,15 @@ API = {
     "saveRatioTargets": lambda t: service.save_ratio_targets(_u(), t),
     "updateMasterRow": lambda k, r, key, ch: service.update_master_row(_u(), k, r, key, ch),
     "addMasterRow": lambda k, top, v: service.add_master_row(_u(), k, top, v),
+    "deleteMasterRow": lambda k, r, key: _admin_only(service.delete_master_row, _u(), k, r, key),
     "getSyncStatus": lambda: service.sync_status(),
 }
+
+
+def _admin_only(fn, *a):
+    if not is_admin():
+        raise service.AppError("เฉพาะผู้ดูแลเท่านั้นที่ลบข้อมูลได้")
+    return fn(*a)
 
 
 @app.post("/api/call/<fn>")
@@ -198,7 +205,8 @@ def admin():
                        "order by id limit 50")
     return render_template("admin.html", user=current_user(), status=service.sync_status(), pending=pending,
                            msg=msg, err=err, sheets_on=config.sheets_enabled(),
-                           sheet_url="https://docs.google.com/spreadsheets/d/" + config.SPREADSHEET_ID)
+                           sheet_url="https://docs.google.com/spreadsheets/d/" + config.SPREADSHEET_ID,
+                           sa_email=config.service_account_email())
 
 
 @app.get("/healthz")

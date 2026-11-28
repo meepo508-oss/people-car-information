@@ -74,3 +74,12 @@ def admins():
 
 def sheets_enabled():
     return bool(GOOGLE_SERVICE_ACCOUNT_JSON.strip())
+
+
+def service_account_email():
+    """อีเมลของบัญชีบริการ (ไม่ใช่ค่าลับ) - ต้องแชร์ชีตให้อีเมลนี้เป็น "ผู้แก้ไข" """
+    try:
+        import json
+        return json.loads(GOOGLE_SERVICE_ACCOUNT_JSON).get("client_email", "")
+    except Exception:  # noqa: BLE001
+        return ""

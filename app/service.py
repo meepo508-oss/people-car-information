@@ -438,6 +438,37 @@ def add_master_row(user, kind, expected_top_key, values):
     return {"row": top, "key": key, "cells": cells, "formulaCols": fcols, "master": read_master(kind)}
 
 
+def delete_master_row(user, kind, row, expected_key):
+    """ลบแถวคน/รถ แล้วเลื่อนแถวด้านล่างขึ้น 1 แถว (เหมือนลบแถวในชีต) จากนั้นส่งไปลบในชีต"""
+    cfg, meta = master_cfg(kind)
+    try:
+        row = int(row)
+    except (TypeError, ValueError):
+        row = 0
+    if row < config.DATA_START_ROW:
+        raise AppError("เลขแถวไม่ถูกต้อง")
+    n = cfg["LAST_COL"]
+    headers = ((meta["headers"] if meta else []) + [""] * n)[:n]
+    sheet_name = meta["sheet_name"] if meta else ""
+    with db.transaction():
+        db.execute("select pg_advisory_xact_lock(hashtext('master_' || %s))", (kind,))
+        r = db.one("select * from master_rows where kind=%s and row_no=%s for update", (kind, row))
+        if not r:
+            raise AppError('ไม่พบแถวนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        cells = (list(r["cells"]) + [""] * n)[:n]
+        if row_key(kind, cfg, cells) != expected_key:
+            raise AppError('ข้อมูลแถวนี้ถูกเปลี่ยน/เรียงใหม่ระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        db.execute("delete from master_rows where kind=%s and row_no=%s", (kind, row))
+        db.execute("update master_rows set row_no = -(row_no - 1) where kind=%s and row_no>%s", (kind, row))
+        db.execute("update master_rows set row_no = -row_no where kind=%s and row_no<0", (kind,))
+        at = now_()
+        kc = (cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]) - 1
+        _audit([(at, user, sheet_name, row, "แถว", "(ลบแถว)", " | ".join(x for x in cells if x), "(ลบแล้ว)")])
+        enqueue("master_delete", {"kind": kind, "row": row, "key": expected_key, "label": cells[kc],
+                                  "by": user, "at": at})
+    return {"row": row, "master": read_master(kind)}
+
+
 # ===================== สถานะการส่งข้อมูลไป Google Sheet =====================
 def sync_status():
     r = db.one("""select count(*) filter (where done_at is null) as pending,

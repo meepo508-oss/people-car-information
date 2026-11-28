@@ -30,7 +30,7 @@ async function call(fn, ...args) {
   let j = null; try { j = await r.json(); } catch (e) { /* ignore */ }
   if (r.status === 401 || (j && j.login)) { location.href = '/login?next=/'; throw new Error('กรุณาเข้าสู่ระบบใหม่'); }
   if (!j || !j.ok) throw new Error((j && j.error) || ('เซิร์ฟเวอร์ตอบกลับผิดพลาด (' + r.status + ')'));
-  if (/^(save|update|add)/.test(fn)) syncSoon();
+  if (/^(save|update|add|delete)/.test(fn)) syncSoon();
   return j.result;
 }
 
@@ -1187,6 +1187,8 @@ function openEditor(kind, row, isNew) {
   $('edTitle').textContent = title;
   $('edMsg').textContent = isNew ? '* = ต้องกรอก' : '';
   $('edSave').textContent = isNew ? 'เพิ่ม' : 'บันทึก';
+  $('edDelete').classList.toggle('hidden', isNew || !window.APP_ADMIN);
+  $('edDelete').textContent = kind === 'people' ? '🗑 ลบพนักงาน' : '🗑 ลบรถ';
   $('editDlg').showModal();
   if (isNew) { const f = $('ed' + req[0]); if (f) f.focus(); }
 }
@@ -1220,6 +1222,25 @@ async function saveNewRow() {
   } catch (e) {
     $('edMsg').textContent = 'เพิ่มไม่สำเร็จ: ' + errMsg(e);
   } finally { $('edSave').disabled = false; }
+}
+
+async function deleteRow() {
+  const ed = S.editing; if (!ed || ed.isNew) return;
+  const m = S.boot[ed.kind], src = m.rows.find((x) => x.row === ed.row); if (!src) return;
+  const name = ed.kind === 'people' ? src.cells[m.col.NAME] : src.cells[m.col.VNO];
+  const what = ed.kind === 'people' ? 'พนักงาน' : 'รถ';
+  if (!confirm(`ลบ${what} "${name}" (แถว ${ed.row}) ใช่ไหม?\n\nแถวนี้จะถูกลบออกจากชีตด้วย และแถวด้านล่างจะเลื่อนขึ้น\n(บันทึกวันทำงานเดิมของคนนี้ยังเก็บไว้)`)) return;
+  $('edDelete').disabled = true; $('edMsg').textContent = 'กำลังลบ…';
+  try {
+    const r = await call('deleteMasterRow', ed.kind, ed.row, ed.key);
+    S.boot[ed.kind] = r.master;
+    buildMaster(S.boot);
+    renderMasterTables(); renderDay('att'); renderDay('veh');
+    $('editDlg').close();
+    toast(`ลบ${what} "${name}" แล้ว (กำลังส่งไปลบในชีต)`);
+  } catch (e) {
+    $('edMsg').textContent = 'ลบไม่สำเร็จ: ' + errMsg(e);
+  } finally { $('edDelete').disabled = false; }
 }
 
 async function saveEditor() {
@@ -1331,6 +1352,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeFilter(); $('fpop').dataset.at = ''; } });
   document.querySelectorAll('.tscroll.fill').forEach((el) => el.addEventListener('scroll', () => { closeFilter(); $('fpop').dataset.at = ''; }, { passive: true }));
   $('edSave').addEventListener('click', saveEditor);
+  $('edDelete').addEventListener('click', deleteRow);
   $('edCancel').addEventListener('click', () => $('editDlg').close());
   $('edClose').addEventListener('click', () => $('editDlg').close());
   $('edBody').addEventListener('input', (e) => {

@@ -357,4 +357,19 @@ nav.tabs button.on{background:var(--accent);color:var(--accent-ink);border-color
 table.t thead th{background:var(--surface-2)}
 .savebar .in{box-shadow:0 -4px 16px rgba(47,143,91,.12)}
 dialog{border-radius:16px}
+/* ปุ่มลบ */
+.btn.danger{background:var(--bad-bg);border-color:var(--bad);color:var(--bad);font-weight:700}
+.btn.danger:hover{background:var(--bad);color:#fff}
+dialog .df .btn.danger{margin-right:auto}
+/* จอคอม/แท็บเล็ต: เมนูหัวข้ออยู่ฝั่งซ้าย */
+@media (min-width:900px){
+  :root{--side-w:216px}
+  nav.tabs{position:fixed;left:0;top:var(--hdr-h,56px);bottom:0;width:var(--side-w);flex-direction:column;gap:8px;
+    padding:16px 12px;overflow-y:auto;background:var(--hdr-bg);border-right:1px solid var(--line);z-index:19}
+  nav.tabs button{width:100%;justify-content:flex-start;border-radius:12px;padding:11px 14px}
+  nav.tabs button.on{box-shadow:0 2px 8px color-mix(in srgb,var(--accent) 35%,transparent)}
+  main.wrap,.banner{margin-left:var(--side-w)}
+  .savebar{left:var(--side-w)}
+  main.wrap{padding-top:12px}
+}
 </style>

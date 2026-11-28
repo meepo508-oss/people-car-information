@@ -34,6 +34,9 @@ class Sheets:
                 msg = r.json()["error"]["message"]
             except Exception:  # noqa: BLE001
                 msg = r.text[:300]
+            if r.status_code == 403:
+                msg += (" — บัญชีบริการยังไม่มีสิทธิ์แก้ไขชีต: เปิดชีต > แชร์ > ใส่อีเมล "
+                        f"{config.service_account_email() or 'ของบัญชีบริการ'} แล้วเลือก \"ผู้แก้ไข\" (Editor)")
             raise SheetsError(f"Google Sheets ตอบกลับผิดพลาด ({r.status_code}): {msg}")
         return r.json() if r.content else {}
 

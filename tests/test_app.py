@@ -291,3 +291,43 @@ def test_admin_page(client):
     html = client.get("/admin").get_data(as_text=True)
     assert "ดึงข้อมูลทั้งหมดจาก Google Sheet" in html
     assert client.post("/admin", data={"act": "skip"}).status_code == 400   # ไม่มี csrf
+
+
+def test_delete_master_row(fake):
+    r = service.delete_master_row("admin", "people", 5, "E002")
+    assert [(x["row"], x["key"]) for x in r["master"]["rows"]] == [(4, "E001"), (5, "ชื่อ:มานี มีนา")]
+    with pytest.raises(service.AppError):   # แถวเปลี่ยนไปแล้ว
+        service.delete_master_row("admin", "people", 5, "E002")
+    flush(fake)
+    assert fake.get("ข้อมูลคน", "F4:G5") == [["สมชาย ใจดี", "E001"], ["มานี มีนา"]]
+    assert fake.get("ข้อมูลคน", "B5")[0] == ["(calc)"]       # สูตรของแถวที่เลื่อนขึ้นยังอยู่
+    audit = fake.get("ประวัติแก้ไขข้อมูล", "A2:H")
+    assert audit[-1][5] == "(ลบแถว)" and "สมศักดิ์ รักงาน" in audit[-1][6]
+    p = service.read_master("people")
+    assert [(x["row"], x["key"]) for x in p["rows"]] == [(4, "E001"), (5, "ชื่อ:มานี มีนา")]
+
+
+def test_add_then_delete_in_order(fake):
+    service.add_master_row("admin", "people", "E001", {"5": "ใหม่ มากมาย", "6": "E010"})
+    service.delete_master_row("admin", "people", 6, "E002")     # E002 ถูกดันไปแถว 6
+    flush(fake)
+    assert [r[0] if r else "" for r in fake.get("ข้อมูลคน", "G4:G7")] == ["E010", "E001"]
+    assert fake.get("ข้อมูลคน", "F6")[0] == ["มานี มีนา"]
+
+
+def test_delete_conflict_when_sheet_changed(fake):
+    service.delete_master_row("admin", "people", 5, "E002")
+    fake.update_values([("'ข้อมูลคน'!G5", [["E999"]])])        # มีคนแก้ในชีตโดยตรง
+    r = sync.flush(sh=fake)
+    assert not r["ok"] and "ไม่ลบ" in r["error"]
+    assert fake.get("ข้อมูลคน", "G5")[0] == ["E999"]            # ไม่ลบผิดแถว
+
+
+def test_delete_admin_only(client):
+    login(client, "สาขา1", "pw2")
+    j = call(client, "deleteMasterRow", "people", 5, "E002").get_json()
+    assert not j["ok"] and "ผู้ดูแล" in j["error"]
+    client.get("/logout")
+    login(client)
+    j = call(client, "deleteMasterRow", "people", 5, "E002").get_json()
+    assert j["ok"] and len(j["result"]["master"]["rows"]) == 2
