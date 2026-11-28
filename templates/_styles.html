@@ -386,6 +386,14 @@ nav.tabs button[data-tab="assign"].on{background:var(--accent)}
 #pTable th.rn,#vTable th.rn{background:var(--surface-2);z-index:3}
 #pTable .sl,#vTable .sl{left:56px}
 .toolbar.cardf select{min-width:120px}
+/* ปุ่ม ใช้งานทั้งหัว+หาง */
+.item.veh .who .allok{display:table;margin-top:6px;align-self:flex-start;border:1px solid var(--st-W);background:color-mix(in srgb,var(--st-W) 10%,var(--surface));color:var(--st-W);border-radius:999px;padding:4px 12px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
+.item.veh .who .allok:hover{background:color-mix(in srgb,var(--st-W) 22%,var(--surface))}
+.item.veh .who .allok.on{background:var(--st-W);color:#fff}
+#vsTable th.grp-h,#vsTable th.grp-t{text-align:center}
+#vsTable th.grp-h{background:color-mix(in srgb,var(--accent) 14%,var(--surface-2))}
+#vsTable th.grp-t{background:color-mix(in srgb,var(--st-PL) 14%,var(--surface-2))}
+.toolbar.vsf select{min-width:110px}
 /* กล่องยืนยัน */
 dialog.askdlg{max-width:440px;width:calc(100% - 32px)}
 dialog.askdlg .db{display:block}

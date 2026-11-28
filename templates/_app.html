@@ -265,7 +265,8 @@ function renderDay(kind) {
         <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}" title="${by}">
       </div>`;
     return `<div class="item veh${dirty}" data-key="${esc(x.key)}">
-      <div class="who"><b>รถ ${esc(x.vno)}</b><small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small><small><a class="lnk calbtn" data-cal title="ดู/กรอกเป็นปฏิทิน">📅 ปฏิทิน</a></small></div>
+      <div class="who"><b>รถ ${esc(x.vno)}</b><small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small><small><a class="lnk calbtn" data-cal title="ดู/กรอกเป็นปฏิทิน">📅 ปฏิทิน</a></small>
+        <button class="allok${e.status === 'ใช้งาน' && (!hasTail(x) || e.tstatus === 'ใช้งาน') ? ' on' : ''}" data-allok title="ติ๊ก ใช้งาน ทั้งหัวและหางพร้อมกัน (กดอีกครั้งเพื่อล้าง)">✓ ใช้งาน${hasTail(x) ? 'ทั้งหัว+หาง' : ''}</button></div>
       ${part('หัว', x.head, e.status, e.note, 'status', 'note')}
       ${hasTail(x) ? part('หาง', x.tail, e.tstatus, e.tnote, 'tstatus', 'tnote') : '<div class="part none muted">ไม่มีหาง</div>'}
     </div>`;
@@ -281,6 +282,14 @@ function bindDayList(kind) {
   $(kind + 'List').addEventListener('click', (ev) => {
     const cb = ev.target.closest('[data-cal]');
     if (cb) { openCal(kind, cb.closest('.item').dataset.key); return; }
+    const ao = ev.target.closest('button[data-allok]');
+    if (ao) {
+      const key = ao.closest('.item').dataset.key, x = S.vehicles.find((v) => v.key === key) || {};
+      const e = eff(kind, key), on = e.status === 'ใช้งาน' && (!hasTail(x) || e.tstatus === 'ใช้งาน');
+      const v = on ? '' : 'ใช้งาน';
+      setEdit(kind, key, hasTail(x) ? { status: v, tstatus: v } : { status: v });
+      renderDay(kind); return;
+    }
     const b = ev.target.closest('button[data-s]'); if (!b) return;
     const key = b.closest('.item').dataset.key;
     const field = b.closest('.seg').dataset.field || 'status';
@@ -770,26 +779,66 @@ function renderDashVehicles() {
       <div class="card"><h3>สถานะ หาง รายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนหาง</div>
         <div class="chartbox"><canvas id="chVT"></canvas></div></div>
     </div>
-    <div class="card"><h3>หัว / หาง ที่ซ่อม ณ ${lastDay ? thDate(lastDay) : '-'}</h3><div class="sub">จากบันทึกวันล่าสุดในช่วงที่เลือก</div>
-      <div class="tscroll"><table class="t"><thead><tr><th>รถ</th><th>ส่วน</th><th>ทะเบียน</th><th>หมายเหตุ</th></tr></thead><tbody>
-      ${repairNow.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${r.part}</td><td>${esc(r.plate || '')}</td><td>${esc(r.note)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">ไม่มีรายการซ่อม</td></tr>'}
-      </tbody></table></div></div>
+    <div class="grid2">${['หัว', 'หาง'].map((part) => { const rs = repairNow.filter((x) => x.part === part); return `
+      <div class="card"><h3>${part}ที่ซ่อม ณ ${lastDay ? thDate(lastDay) : '-'} <span class="muted">(${rs.length})</span></h3><div class="sub">จากบันทึกวันล่าสุดในช่วงที่เลือก</div>
+      <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>หมายเหตุ</th></tr></thead><tbody>
+      ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="3" class="muted">ไม่มี${part}ที่ซ่อม</td></tr>`}
+      </tbody></table></div></div>`; }).join('')}</div>
     <div class="card"><h3>สรุปรายคัน</h3><div class="sub">จำนวนวันในแต่ละสถานะ แยกหัว / หาง</div>
-      <div class="tscroll" style="max-height:70vh"><table class="t"><thead class="two">
-        <tr><th rowspan="2" class="sl">รถ</th><th rowspan="2">ประเภท</th><th rowspan="2">หัวหน้างาน</th>
-          <th colspan="${VST.length + 3}" style="text-align:center">หัว</th><th colspan="${VST.length + 3}" style="text-align:center">หาง</th></tr>
-        <tr>${['', ''].map(() => `<th>ทะเบียน</th>${VST.map((s) => `<th class="num">${s}</th>`).join('')}<th class="num">% ใช้งาน</th><th>ล่าสุด</th>`).join('')}</tr>
-      </thead><tbody>
-      ${vehicles.map((v) => {
-        const p = per[v.key] || { h: {}, t: {}, lh: null, lt: null };
-        const side = (plate, c, l, show) => show
-          ? `<td>${esc(plate)}</td>${VST.map((s) => `<td class="num">${c[s] || ''}</td>`).join('')}<td class="num">${pct(c)}</td><td>${lastCell(l)}</td>`
-          : `<td colspan="${VST.length + 3}" class="muted">ไม่มีหาง</td>`;
-        return `<tr><td class="sl"><b>${esc(v.vno)}</b></td><td>${esc(v.vtype)}</td><td>${esc(v.sup)}</td>
-          ${side(v.head, p.h, p.lh, true)}${side(v.tail, p.t, p.lt, hasTail(v))}</tr>`;
-      }).join('')}</tbody></table></div></div>`;
+      <div class="toolbar vsf">
+        <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
+        <label class="muted">สถานะล่าสุด</label><select id="vsState"><option value="">ทั้งหมด</option>${VST.map((x) => `<option>${x}</option>`).join('')}</select>
+        <label class="muted">ประเภท</label><select id="vsType"><option value="">ทุกประเภท</option>${[...new Set(vehicles.map((v) => v.vtype).filter(Boolean))].sort().map((x) => `<option>${esc(x)}</option>`).join('')}</select>
+        <div class="q4"><input type="search" id="vsQ" placeholder="ค้นหา เบอร์รถ / ทะเบียน"></div>
+        <span class="muted cnt-r" id="vsCount"></span>
+      </div>
+      <div class="tscroll" style="max-height:70vh"><table class="t" id="vsTable"></table></div></div>`;
+  S.vsCtx = { vehicles, per, pct, lastCell };
+  const F = S.vsF || (S.vsF = { part: '', state: '', type: '', q: '' });
+  $('vsPart').value = F.part; $('vsState').value = F.state; $('vsType').value = F.type; $('vsQ').value = F.q;
+  $('vsPart').onchange = (e) => { F.part = e.target.value; renderVSummary(); };
+  $('vsState').onchange = (e) => { F.state = e.target.value; renderVSummary(); };
+  $('vsType').onchange = (e) => { F.type = e.target.value; renderVSummary(); };
+  $('vsQ').oninput = (e) => { F.q = e.target.value; renderVSummary(); };
+  renderVSummary();
   drawChart('chVH', days.map(shortDay), VST.map((s) => ({ label: s, data: H.perDay[s], backgroundColor: cssVar(VST_VAR[s]) })));
   drawChart('chVT', days.map(shortDay), VST.map((s) => ({ label: s, data: T.perDay[s], backgroundColor: cssVar(VST_VAR[s]) })));
+}
+
+/** ตารางสรุปรายคัน (กรองได้: หัว/หาง, สถานะล่าสุด, ประเภท, ค้นหา) */
+function renderVSummary() {
+  const { vehicles, per, pct, lastCell } = S.vsCtx, F = S.vsF;
+  const q = F.q.trim().toLowerCase();
+  const showH = F.part !== 't', showT = F.part !== 'h';
+  const list = vehicles.filter((v) => {
+    const p = per[v.key] || {};
+    if (F.type && v.vtype !== F.type) return false;
+    if (q && ![v.vno, v.head, v.tail, v.sup].some((x) => String(x || '').toLowerCase().includes(q))) return false;
+    if (F.part === 't' && !hasTail(v)) return false;
+    if (F.state) {
+      const hs = p.lh && p.lh.s, ts = hasTail(v) && p.lt && p.lt.s;
+      if (F.part === 'h') return hs === F.state;
+      if (F.part === 't') return ts === F.state;
+      return hs === F.state || ts === F.state;
+    }
+    return true;
+  });
+  const n = VST.length + 3;
+  const side = (plate, c, l, show) => show
+    ? `<td>${esc(plate)}</td>${VST.map((s) => `<td class="num">${c[s] || ''}</td>`).join('')}<td class="num">${pct(c)}</td><td>${lastCell(l)}</td>`
+    : `<td colspan="${n}" class="muted">ไม่มีหาง</td>`;
+  const sub = () => `<th>ทะเบียน</th>${VST.map((s) => `<th class="num">${s}</th>`).join('')}<th class="num">% ใช้งาน</th><th>ล่าสุด</th>`;
+  $('vsTable').innerHTML = `<thead class="two">
+      <tr><th rowspan="2" class="sl">รถ</th><th rowspan="2">ประเภท</th><th rowspan="2">หัวหน้างาน</th>
+        ${showH ? `<th colspan="${n}" class="grp-h">หัว</th>` : ''}${showT ? `<th colspan="${n}" class="grp-t">หาง</th>` : ''}</tr>
+      <tr>${showH ? sub() : ''}${showT ? sub() : ''}</tr>
+    </thead><tbody>
+    ${list.map((v) => {
+      const p = per[v.key] || { h: {}, t: {}, lh: null, lt: null };
+      return `<tr><td class="sl"><b>${esc(v.vno)}</b></td><td>${esc(v.vtype)}</td><td>${esc(v.sup)}</td>
+        ${showH ? side(v.head, p.h, p.lh, true) : ''}${showT ? side(v.tail, p.t, p.lt, hasTail(v)) : ''}</tr>`;
+    }).join('') || `<tr><td colspan="${3 + (showH ? n : 0) + (showT ? n : 0)}" class="muted">ไม่พบรายการ</td></tr>`}</tbody>`;
+  $('vsCount').textContent = `${list.length} / ${vehicles.length} คัน`;
 }
 
 /* ---------- Driver ratio ---------- */
