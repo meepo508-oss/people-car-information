@@ -14,8 +14,6 @@
     .ok-msg{background:var(--ok-bg);border:1px solid var(--ok);padding:10px 14px;border-radius:8px;margin-bottom:16px}
     .err-msg{background:var(--bad-bg);border:1px solid var(--bad);padding:10px 14px;border-radius:8px;margin-bottom:16px;white-space:pre-wrap}
     .adm a{color:var(--accent)}
-    .meter{height:10px;border-radius:99px;background:var(--surface-2);border:1px solid var(--line);overflow:hidden;margin:-4px 0 12px}
-    .meter span{display:block;height:100%;background:var(--accent)}
   </style>
 </head>
 <body>
@@ -45,20 +43,6 @@
       <div class="tscroll"><table class="t"><thead><tr><th>#</th><th>งาน</th><th>เวลา</th><th class="num">ลองแล้ว</th><th>ข้อผิดพลาดล่าสุด</th></tr></thead><tbody>
       {% for p in pending %}<tr><td>{{ p.id }}</td><td>{{ p.op }}</td><td>{{ p.created_at.strftime('%Y-%m-%d %H:%M') }}</td><td class="num">{{ p.tries }}</td><td>{{ p.last_error or '' }}</td></tr>{% endfor %}
       </tbody></table></div>
-    </div>
-    {% endif %}
-
-    {% if storage %}
-    <div class="card">
-      <h3>พื้นที่ฐานข้อมูล (Supabase)</h3>
-      <p>ใช้ไป <b>{{ storage.size_mb }} MB</b> จาก {{ storage.limit_mb }} MB ({{ storage.pct }}%)</p>
-      <div class="meter"><span style="width:{{ [storage.pct, 100]|min }}%"></span></div>
-      <p>บันทึกวันทำงาน + สถานะรถ: <b>{{ "{:,}".format(storage.logs) }}</b> แถว ({{ storage.cap_pct }}% ของเพดาน {{ "{:,}".format(storage.cap) }} แถว)
-        {% if storage.first and storage.first != '9999' %} · เก่าสุดวันที่ {{ storage.first }}{% endif %}
-        {% if storage.years_left is not none %}<br>ด้วยปริมาณตอนนี้ คาดว่าอีกประมาณ <b>{{ storage.years_left }} ปี</b> จึงจะถึงเพดาน{% endif %}</p>
-      <p class="muted">เมื่อถึงเพดาน ระบบจะลบบันทึกของวันที่เก่าที่สุดออกจากฐานข้อมูลเอง (วันละครั้ง) จนเหลือประมาณ 90% — ข้อมูลใน Google Sheet ไม่ถูกลบ<br>
-        คิวที่ส่งไปชีตเสร็จแล้วเกิน 30 วันจะถูกล้างทุกวัน{% if storage.last %} · ล้างล่าสุด {{ storage.last.at }}{% endif %}</p>
-      <form method="post"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="housekeep"><button class="btn">ล้างตอนนี้</button></form>
     </div>
     {% endif %}
 

@@ -150,7 +150,6 @@ def api_sync():
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
         r = {"ok": False, "error": str(e)}
-    _housekeep()
     r["status"] = service.sync_status()
     return jsonify(r)
 
@@ -161,18 +160,7 @@ def api_cron_sync():
     secret = os.environ.get("CRON_SECRET", "")
     if not secret or not hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + secret):
         abort(401)
-    r = sync.flush(time_budget=50)
-    _housekeep()
-    return jsonify(r)
-
-
-def _housekeep():
-    """ล้างข้อมูลเก่าเมื่อใกล้เต็ม (วันละครั้ง) - ผิดพลาดก็ไม่กระทบการใช้งาน"""
-    try:
-        from .maintenance import housekeep
-        housekeep()
-    except Exception:  # noqa: BLE001
-        traceback.print_exc()
+    return jsonify(sync.flush(time_budget=50))
 
 
 @app.get("/api/export.xlsx")
@@ -209,11 +197,6 @@ def admin():
                 r = sync.flush(time_budget=50)
                 msg = f"ส่งไปชีตแล้ว {r['done']} รายการ" + (" (มีงานอื่นกำลังส่งอยู่ ลองใหม่อีกครั้ง)" if r.get("busy") else "")
                 err = r.get("error", "")
-            elif act == "housekeep":
-                from .maintenance import housekeep
-                o = housekeep(force=True)
-                msg = (f"ล้างแล้ว: คิวเก่า {o['queue']} รายการ, บันทึกเก่า {o['logs']} แถว"
-                       + (f" (ถึงวันที่ {o['cutoff']})" if o["cutoff"] else "") + f", ประวัติแก้ไข {o['audit']} แถว")
             elif act == "skip":
                 msg = "ข้ามรายการแรกแล้ว" if sync.skip_first() else "ไม่มีรายการค้าง"
         except Exception as e:  # noqa: BLE001
@@ -222,13 +205,7 @@ def admin():
     from . import db
     pending = db.query("select id, op, created_at, tries, last_error from sync_queue where done_at is null "
                        "order by id limit 50")
-    from .maintenance import storage_status
-    try:
-        storage = storage_status()
-    except Exception:  # noqa: BLE001
-        traceback.print_exc()
-        storage = None
-    return render_template("admin.html", user=current_user(), storage=storage, status=service.sync_status(), pending=pending,
+    return render_template("admin.html", user=current_user(), status=service.sync_status(), pending=pending,
                            msg=msg, err=err, sheets_on=config.sheets_enabled(),
                            sheet_url="https://docs.google.com/spreadsheets/d/" + config.SPREADSHEET_ID,
                            sa_email=config.service_account_email())
