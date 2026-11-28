@@ -7,15 +7,18 @@ const DARK_INK = { SL: true };                                 // ตัวอ�
 /** ชื่อสถานะคน เช่น "SL ลาป่วย" (ถ้ารหัสเป็นคำไทยอยู่แล้ว เช่น อบรม แสดงครั้งเดียว) */
 const stName = (s, sep = ' ') => (ST_LABEL[s] && ST_LABEL[s] !== s ? s + sep + ST_LABEL[s] : s);
 // สถานะรถ (ลำดับปุ่ม) - สีตามกลุ่ม เพื่อให้กราฟอ่านง่าย (ข้อความบนปุ่มบอกสถานะจริง)
-const VST = ['ใช้งาน', 'จอด', 'CM', 'คลังยืม', 'ช่วยคลัง', 'PM', 'ซ่อมอุบัติเหตุ', 'BreakDown', 'ซ่อม+เช็ค GPS', 'เช็คสภาพรถ'];
+const V_OK = 'ปฏิบัติงาน';
+const VST = [V_OK, 'จอด', 'CM', 'คลังยืม', 'ช่วยคลัง', 'PM', 'ซ่อมอุบัติเหตุ', 'BreakDown', 'ซ่อม+เช็ค GPS', 'เช็คสภาพรถ'];
+const V_READY = [V_OK, 'ช่วยคลัง', 'คลังยืม'];                                    // รถพร้อมปฏิบัติงาน
+const V_NOTREADY = ['CM', 'PM', 'ซ่อมอุบัติเหตุ', 'BreakDown', 'ซ่อม+เช็ค GPS'];   // รถไม่พร้อมใช้งาน
+const V_OTHER = VST.filter((s) => !V_READY.includes(s) && !V_NOTREADY.includes(s)); // จอด, เช็คสภาพรถ (ไม่อยู่ทั้ง 2 กลุ่ม)
 const VGRP = [   // ลำดับในกราฟ (ผ่านการตรวจสีตาบอดสี)
-  { label: 'ใช้งาน', v: '--ok', s: ['ใช้งาน'] },
+  { label: V_OK, v: '--ok', s: [V_OK] },
   { label: 'งานคลัง', v: '--vs-wh', s: ['คลังยืม', 'ช่วยคลัง'] },
-  { label: 'ซ่อม/ตรวจเช็ค', v: '--bad', s: ['CM', 'PM', 'ซ่อมอุบัติเหตุ', 'BreakDown', 'ซ่อม+เช็ค GPS', 'เช็คสภาพรถ'] },
-  { label: 'จอด', v: '--idle', s: ['จอด'] },
+  { label: 'ไม่พร้อมใช้งาน', v: '--bad', s: V_NOTREADY },
+  { label: V_OTHER.join(' / '), v: '--idle', s: V_OTHER },
 ];
 const VST_VAR = {}; VGRP.forEach((g) => g.s.forEach((x) => { VST_VAR[x] = g.v; }));
-const VST_FIX = VGRP[2].s;                                     // สถานะที่นับเป็น "ซ่อม/ตรวจเช็ค"
 const NEAR_DAYS = 30;
 
 const S = {
@@ -31,8 +34,11 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const stColor = (s) => cssVar('--st-' + s);
 const vColor = (s) => cssVar(VST_VAR[s] || '--idle');
-/** สถานะรถที่มีจำนวน (ใช้งาน แสดงเสมอ) */
-const vstUsed = (...cs) => VST.filter((s) => s === 'ใช้งาน' || cs.some((c) => c[s]));
+/** สถานะรถที่มีจำนวน (ปฏิบัติงาน แสดงเสมอ) */
+const vstUsed = (...cs) => VST.filter((s) => s === V_OK || cs.some((c) => c[s]));
+const sumOf = (c, list) => list.reduce((a, s) => a + (c[s] || 0), 0);
+/** % ของสถานะในรายการ เทียบกับทั้งหมดที่มีบันทึก (ทศนิยม 1 ตำแหน่ง) */
+const pctOf = (c, list) => { const n = sumOf(c, VST); return n ? Math.round(sumOf(c, list) * 1000 / n) / 10 + '%' : '-'; };
 
 /** เรียก API ฝั่ง Python (แทน google.script.run เดิม) */
 async function call(fn, ...args) {
@@ -280,7 +286,7 @@ function renderDay(kind) {
       </div>`;
     return `<div class="item veh${dirty}" data-key="${esc(x.key)}">
       <div class="who"><b>รถ ${esc(x.vno)}</b><small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small><small><a class="lnk calbtn" data-cal title="ดู/กรอกเป็นปฏิทิน">📅 ปฏิทิน</a></small>
-        <button class="allok${e.status === 'ใช้งาน' && (!hasTail(x) || e.tstatus === 'ใช้งาน') ? ' on' : ''}" data-allok title="ติ๊ก ใช้งาน ทั้งหัวและหางพร้อมกัน (กดอีกครั้งเพื่อล้าง)">✓ ใช้งาน${hasTail(x) ? 'ทั้งหัว+หาง' : ''}</button></div>
+        <button class="allok${e.status === V_OK && (!hasTail(x) || e.tstatus === V_OK) ? ' on' : ''}" data-allok title="ติ๊ก ${V_OK} ทั้งหัวและหางพร้อมกัน (กดอีกครั้งเพื่อล้าง)">✓ ${V_OK}${hasTail(x) ? 'ทั้งหัว+หาง' : ''}</button></div>
       ${part('หัว', x.head, e.status, e.note, 'status', 'note')}
       ${hasTail(x) ? part('หาง', x.tail, e.tstatus, e.tnote, 'tstatus', 'tnote') : '<div class="part none muted">ไม่มีหาง</div>'}
     </div>`;
@@ -299,8 +305,8 @@ function bindDayList(kind) {
     const ao = ev.target.closest('button[data-allok]');
     if (ao) {
       const key = ao.closest('.item').dataset.key, x = S.vehicles.find((v) => v.key === key) || {};
-      const e = eff(kind, key), on = e.status === 'ใช้งาน' && (!hasTail(x) || e.tstatus === 'ใช้งาน');
-      const v = on ? '' : 'ใช้งาน';
+      const e = eff(kind, key), on = e.status === V_OK && (!hasTail(x) || e.tstatus === V_OK);
+      const v = on ? '' : V_OK;
       setEdit(kind, key, hasTail(x) ? { status: v, tstatus: v } : { status: v });
       renderDay(kind); return;
     }
@@ -552,7 +558,7 @@ function bindC1() {
 }
 
 /* ============================== ปฏิทินรวม ============================== */
-S.cm = { kind: 'p', ym: '', cache: {}, show: { p: new Set(ST_BTN.filter((s) => s !== 'W')), v: new Set(VST.filter((s) => s !== 'ใช้งาน')) } };
+S.cm = { kind: 'p', ym: '', cache: {}, show: { p: new Set(ST_BTN.filter((s) => s !== 'W')), v: new Set(VST.filter((s) => s !== V_OK)) } };
 
 async function loadCm(force) {
   if (!S.boot) return;
@@ -579,7 +585,7 @@ function renderCm() {
 
   const sup = $('cmSup').value, q = $('cmSearch').value.trim().toLowerCase();
   const pByKey = {}; S.people.forEach((x) => { pByKey[x.key] = x; });
-  const rank = {}; (p ? ST_BTN : [...VST_FIX, 'จอด', 'คลังยืม', 'ช่วยคลัง', 'ใช้งาน']).forEach((s, i) => { rank[s] = i; });
+  const rank = {}; (p ? ST_BTN : [...V_NOTREADY, 'เช็คสภาพรถ', 'จอด', 'คลังยืม', 'ช่วยคลัง', V_OK]).forEach((s, i) => { rank[s] = i; });
   const byDay = {};
   rows.forEach((r) => {
     let name = '', vno = '', supv = '';
@@ -742,6 +748,33 @@ function renderDashPeople() {
   drawChart('chP', days.map(shortDay), ST_STACK.map((s) => ({ label: stName(s), data: perDay[s], backgroundColor: stColor(s) })));
 }
 
+/* ---------- ตัวเลือกหลายรายการ (กดแล้วมีช่องติ๊ก) ---------- */
+/** opts = [{ v, dot? }]  quick = [[ป้าย, [ค่า...]]] ปุ่มเลือกด่วน */
+function mselHtml(id, opts, quick) {
+  const qk = [...(quick || []).map(([l, list]) => `<button type="button" class="chip" data-qk="${esc(list.join('|'))}">${esc(l)}</button>`),
+    '<button type="button" class="chip" data-qk="">ล้าง</button>'].join('');
+  return `<details class="msel" id="${id}"><summary></summary><div class="pop"><div class="qk">${qk}</div>` +
+    opts.map((o) => `<label><input type="checkbox" value="${esc(o.v)}">${o.dot ? `<span class="dot" style="background:${o.dot}"></span>` : ''}${esc(o.v)}</label>`).join('') + '</div></details>';
+}
+function bindMsel(id, allLabel, get, set) {
+  const el = $(id);
+  const sync = () => {
+    const cur = get();
+    el.querySelectorAll('input').forEach((i) => { i.checked = cur.includes(i.value); });
+    el.querySelector('summary').textContent = !cur.length ? allLabel : cur.length <= 2 ? cur.join(', ') : `เลือก ${cur.length} รายการ`;
+    el.classList.toggle('on', cur.length > 0);
+  };
+  el.addEventListener('change', () => { set([...el.querySelectorAll('input:checked')].map((i) => i.value)); sync(); });
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-qk]'); if (!b) return;
+    set(b.dataset.qk ? b.dataset.qk.split('|') : []); sync();
+  });
+  sync();
+}
+document.addEventListener('click', (e) => {   // กดที่อื่น = ปิดรายการที่เปิดอยู่
+  document.querySelectorAll('details.msel[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+});
+
 function renderDashVehicles() {
   const { from, to, data } = S.dash;
   const sup = $('dSup').value;
@@ -770,24 +803,41 @@ function renderDashVehicles() {
     }
     if (d > lastDay) lastDay = d;
   });
-  const util = (o) => { const n = VST.reduce((a, s) => a + o.total[s], 0); return n ? Math.round(o.total['ใช้งาน'] * 100 / n) + '%' : '-'; };
-  const repairNow = [];
+  const repairNow = [], LH = {}, LT = {};   // LH/LT = จำนวนหัว/หาง แต่ละสถานะ ณ วันล่าสุด
   if (lastDay) rows.filter((r) => r[0] === lastDay).forEach((r) => {
     const v = S.vByNo[r[1]] || {};
-    if (VST_FIX.includes(r[2])) repairNow.push({ vno: r[1], part: 'หัว', plate: v.head, s: r[2], note: r[3] });
-    if (VST_FIX.includes(r[4])) repairNow.push({ vno: r[1], part: 'หาง', plate: v.tail, s: r[4], note: r[5] });
+    if (VST.includes(r[2])) LH[r[2]] = (LH[r[2]] || 0) + 1;
+    if (VST.includes(r[4])) LT[r[4]] = (LT[r[4]] || 0) + 1;
+    if (V_NOTREADY.includes(r[2])) repairNow.push({ vno: r[1], part: 'หัว', plate: v.head, s: r[2], note: r[3] });
+    if (V_NOTREADY.includes(r[4])) repairNow.push({ vno: r[1], part: 'หาง', plate: v.tail, s: r[4], note: r[5] });
   });
-  const pct = (c) => { const n = VST.reduce((a, s) => a + (c[s] || 0), 0); return n ? Math.round((c['ใช้งาน'] || 0) * 100 / n) + '%' : '-'; };
-  const grpNote = `ซ่อม/ตรวจเช็ค = ${VST_FIX.join(', ')} · งานคลัง = คลังยืม, ช่วยคลัง`;
-  const lastCell = (l) => l ? `<span class="dot" style="background:${vColor(l.s)}"></span> ${esc(l.s)} <span class="muted">${shortDay(l.d)}</span>${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}` : '<span class="muted">-</span>';
+  const pct = (c) => pctOf(c, V_READY);
+  const grpNote = `งานคลัง = คลังยืม, ช่วยคลัง · ไม่พร้อมใช้งาน = ${V_NOTREADY.join(', ')}`;
+  const lastCell = (l) => l ? `<span class="dot" style="background:${vColor(l.s)}"></span> ${esc(l.s)}${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}` : '<span class="muted">-</span>';
+  const ld = lastDay ? thDate(lastDay) : 'ไม่มีบันทึก';
+  const rtile = (part, c, ok) => tile(`${part} ${ok ? 'พร้อมปฏิบัติงาน' : 'ไม่พร้อมใช้งาน'}`, pctOf(c, ok ? V_READY : V_NOTREADY),
+    cssVar(ok ? '--ok' : '--bad'), `${sumOf(c, ok ? V_READY : V_NOTREADY)} จาก ${sumOf(c, VST)} คัน · ${ld}`);
+  // ตารางสรุปความพร้อม: คอลัมน์ = หัว/หาง ณ วันล่าสุด, หัว/หาง ทั้งช่วง
+  const RC = [LH, LT, H.total, T.total];
+  const rrow = (cls, label, f) => `<tr class="${cls}"><td>${label}</td>${RC.map((c) => `<td class="num">${f(c)}</td>`).join('')}</tr>`;
+  const rgrp = (label, color, list) => rrow('g', `<span class="dot" style="background:${color}"></span>${label}`, (c) => sumOf(c, list)) +
+    list.map((s) => rrow('s', esc(s), (c) => c[s] || '')).join('');
+  const readyHtml = `<table class="t rsum"><thead class="two"><tr><th rowspan="2">สถานะ</th><th colspan="2">ณ ${ld}<br><small class="muted">(คัน)</small></th><th colspan="2">ทั้งช่วงที่เลือก<br><small class="muted">(คัน·วัน)</small></th></tr>
+      <tr><th class="num">หัว</th><th class="num">หาง</th><th class="num">หัว</th><th class="num">หาง</th></tr></thead><tbody>
+      ${rgrp('รถพร้อมปฏิบัติงาน', cssVar('--ok'), V_READY)}
+      ${rgrp('รถไม่พร้อมใช้งาน', cssVar('--bad'), V_NOTREADY)}
+      ${rgrp('อื่นๆ (ไม่นับเป็นพร้อม/ไม่พร้อม)', cssVar('--idle'), V_OTHER)}
+      ${rrow('tot', 'รวมที่มีบันทึก', (c) => sumOf(c, VST))}
+      ${rrow('pc ok', '% รถพร้อมใช้งาน', (c) => pctOf(c, V_READY))}
+      ${rrow('pc bad', '% รถไม่พร้อมใช้งาน', (c) => pctOf(c, V_NOTREADY))}
+    </tbody></table>`;
 
   $('dash-v').innerHTML = `
     <div class="tiles">
-      ${tile('อัตราใช้งาน หัว', util(H), null, 'ใช้งาน ÷ วันที่มีบันทึก')}
-      ${tile('อัตราใช้งาน หาง', util(T), null, 'ใช้งาน ÷ วันที่มีบันทึก')}
-      ${tile('หัว ซ่อม/ตรวจเช็ค (ล่าสุด)', repairNow.filter((x) => x.part === 'หัว').length, cssVar('--bad'), lastDay ? thDate(lastDay) : 'ไม่มีบันทึก')}
-      ${tile('หาง ซ่อม/ตรวจเช็ค (ล่าสุด)', repairNow.filter((x) => x.part === 'หาง').length, cssVar('--bad'), lastDay ? thDate(lastDay) : 'ไม่มีบันทึก')}
+      ${rtile('หัว', LH, true)}${rtile('หัว', LH, false)}${rtile('หาง', LT, true)}${rtile('หาง', LT, false)}
     </div>
+    <div class="card"><h3>สรุปความพร้อมของรถ</h3><div class="sub">% คิดจากจำนวนที่มีบันทึกทั้งหมด (รวม ${V_OTHER.join(' / ')})</div>
+      <div class="tscroll">${readyHtml}</div></div>
     <div class="grid2">
       <div class="card"><h3>สถานะ หัว รายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนหัว · ${grpNote}</div>
         <div class="chartbox"><canvas id="chVH"></canvas></div></div>
@@ -795,25 +845,25 @@ function renderDashVehicles() {
         <div class="chartbox"><canvas id="chVT"></canvas></div></div>
     </div>
     <div class="grid2">${['หัว', 'หาง'].map((part) => { const rs = repairNow.filter((x) => x.part === part); return `
-      <div class="card"><h3>${part}ที่ซ่อม/ตรวจเช็ค ณ ${lastDay ? thDate(lastDay) : '-'} <span class="muted">(${rs.length})</span></h3><div class="sub">จากบันทึกวันล่าสุดในช่วงที่เลือก</div>
+      <div class="card"><h3>${part}ที่ไม่พร้อมใช้งาน ณ ${lastDay ? thDate(lastDay) : '-'} <span class="muted">(${rs.length})</span></h3><div class="sub">จากบันทึกวันล่าสุดในช่วงที่เลือก</div>
       <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
-      ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ซ่อม/ตรวจเช็ค</td></tr>`}
+      ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ไม่พร้อมใช้งาน</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
     <div class="card"><h3>สรุปรายคัน</h3><div class="sub">จำนวนวันในแต่ละสถานะ แยกหัว / หาง</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
-        <label class="muted">สถานะล่าสุด</label><select id="vsState"><option value="">ทั้งหมด</option>${VST.map((x) => `<option>${x}</option>`).join('')}</select>
-        <label class="muted">ประเภท</label><select id="vsType"><option value="">ทุกประเภท</option>${[...new Set(vehicles.map((v) => v.vtype).filter(Boolean))].sort().map((x) => `<option>${esc(x)}</option>`).join('')}</select>
+        <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
+        <label class="muted">ประเภท</label>${mselHtml('vsType', [...new Set(vehicles.map((v) => v.vtype).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th')).map((x) => ({ v: x })))}
         <div class="q4"><input type="search" id="vsQ" placeholder="ค้นหา เบอร์รถ / ทะเบียน"></div>
         <span class="muted cnt-r" id="vsCount"></span>
       </div>
       <div class="tscroll" style="max-height:70vh"><table class="t" id="vsTable"></table></div></div>`;
   S.vsCtx = { vehicles, per, pct, lastCell, cols: vstUsed(H.total, T.total) };
-  const F = S.vsF || (S.vsF = { part: '', state: '', type: '', q: '' });
-  $('vsPart').value = F.part; $('vsState').value = F.state; $('vsType').value = F.type; $('vsQ').value = F.q;
+  const F = S.vsF || (S.vsF = { part: '', states: [], types: [], q: '' });
+  $('vsPart').value = F.part; $('vsQ').value = F.q;
   $('vsPart').onchange = (e) => { F.part = e.target.value; renderVSummary(); };
-  $('vsState').onchange = (e) => { F.state = e.target.value; renderVSummary(); };
-  $('vsType').onchange = (e) => { F.type = e.target.value; renderVSummary(); };
+  bindMsel('vsState', 'ทั้งหมด', () => F.states, (v) => { F.states = v; renderVSummary(); });
+  bindMsel('vsType', 'ทุกประเภท', () => F.types, (v) => { F.types = v; renderVSummary(); });
   $('vsQ').oninput = (e) => { F.q = e.target.value; renderVSummary(); };
   renderVSummary();
   // กราฟรวมเป็นกลุ่ม (สถานะมีหลายแบบ ถ้าแยกทุกสีจะอ่านยาก) - ตัวเลขรายสถานะดูในตารางสรุปรายคัน
@@ -829,14 +879,14 @@ function renderVSummary() {
   const showH = F.part !== 't', showT = F.part !== 'h';
   const list = vehicles.filter((v) => {
     const p = per[v.key] || {};
-    if (F.type && v.vtype !== F.type) return false;
+    if (F.types.length && !F.types.includes(v.vtype)) return false;
     if (q && ![v.vno, v.head, v.tail, v.sup].some((x) => String(x || '').toLowerCase().includes(q))) return false;
     if (F.part === 't' && !hasTail(v)) return false;
-    if (F.state) {
-      const hs = p.lh && p.lh.s, ts = hasTail(v) && p.lt && p.lt.s;
-      if (F.part === 'h') return hs === F.state;
-      if (F.part === 't') return ts === F.state;
-      return hs === F.state || ts === F.state;
+    if (F.states.length) {
+      const hs = F.states.includes(p.lh && p.lh.s), ts = hasTail(v) && F.states.includes(p.lt && p.lt.s);
+      if (F.part === 'h') return hs;
+      if (F.part === 't') return ts;
+      return hs || ts;
     }
     return true;
   });
@@ -844,7 +894,7 @@ function renderVSummary() {
   const side = (plate, c, l, show) => show
     ? `<td>${esc(plate)}</td>${cols.map((s) => `<td class="num">${c[s] || ''}</td>`).join('')}<td class="num">${pct(c)}</td><td>${lastCell(l)}</td>`
     : `<td colspan="${n}" class="muted">ไม่มีหาง</td>`;
-  const sub = () => `<th>ทะเบียน</th>${cols.map((s) => `<th class="num">${s}</th>`).join('')}<th class="num">% ใช้งาน</th><th>ล่าสุด</th>`;
+  const sub = () => `<th>ทะเบียน</th>${cols.map((s) => `<th class="num">${s}</th>`).join('')}<th class="num" title="วันที่ ${V_READY.join(' / ')} ÷ วันที่มีบันทึก">% พร้อม</th><th>ล่าสุด</th>`;
   $('vsTable').innerHTML = `<thead class="two">
       <tr><th rowspan="2" class="sl">รถ</th><th rowspan="2">ประเภท</th><th rowspan="2">หัวหน้างาน</th>
         ${showH ? `<th colspan="${n}" class="grp-h">หัว</th>` : ''}${showT ? `<th colspan="${n}" class="grp-t">หาง</th>` : ''}</tr>
@@ -1506,7 +1556,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const k = b.dataset.for; changeDate(k, addDays(S[k].date, +b.dataset.shift));
   }));
   $('attFillW').addEventListener('click', () => fillEmpty('att', 'W'));
-  $('vehFill').addEventListener('click', () => fillEmpty('veh', 'ใช้งาน'));
+  $('vehFill').addEventListener('click', () => fillEmpty('veh', V_OK));
   $('btnSave').addEventListener('click', saveDay);
   $('btnDiscard').addEventListener('click', () => {
     if (!confirm('ทิ้งการแก้ไขที่ยังไม่บันทึก?')) return;

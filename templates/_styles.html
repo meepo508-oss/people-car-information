@@ -387,7 +387,7 @@ nav.tabs button[data-tab="assign"].on{background:var(--accent)}
 #pTable th.rn,#vTable th.rn{background:var(--surface-2);z-index:3}
 #pTable .sl,#vTable .sl{left:56px}
 .toolbar.cardf select{min-width:120px}
-/* ปุ่ม ใช้งานทั้งหัว+หาง */
+/* ปุ่ม ปฏิบัติงานทั้งหัว+หาง */
 .item.veh .who .allok{display:table;margin-top:6px;align-self:flex-start;border:1px solid var(--st-W);background:color-mix(in srgb,var(--st-W) 10%,var(--surface));color:var(--st-W);border-radius:999px;padding:4px 12px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
 .item.veh .who .allok:hover{background:color-mix(in srgb,var(--st-W) 22%,var(--surface))}
 .item.veh .who .allok.on{background:var(--st-W);color:#fff}
@@ -414,4 +414,30 @@ dialog.askdlg #askMsg{white-space:pre-line;font-size:17px;margin:4px 0;line-heig
   .savebar{left:var(--side-w)}
   main.wrap{padding-top:12px}
 }
+</style>
+
+<style>
+/* ตัวเลือกหลายรายการ */
+details.msel{position:relative}
+details.msel summary{list-style:none;cursor:pointer;border:1px solid var(--line-strong);background:var(--surface);border-radius:8px;padding:8px 32px 8px 11px;min-width:140px;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative;font-size:16px}
+details.msel summary::-webkit-details-marker{display:none}
+details.msel summary::after{content:'▾';position:absolute;right:11px;top:50%;transform:translateY(-50%);color:var(--ink-2)}
+details.msel.on summary{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));font-weight:600}
+details.msel .pop{position:absolute;z-index:30;top:calc(100% + 4px);left:0;min-width:300px;max-height:60vh;overflow:auto;background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.16);padding:8px}
+details.msel .pop label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer;white-space:nowrap;font-size:15px}
+details.msel .pop label:hover{background:var(--surface-2)}
+details.msel .pop input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
+details.msel .qk{display:flex;flex-wrap:wrap;gap:6px;padding:2px 2px 8px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+details.msel .qk .chip{cursor:pointer;font:inherit;font-size:14px;padding:3px 10px}
+details.msel .qk .chip:hover{background:var(--surface-2)}
+/* ตารางสรุปความพร้อมของรถ */
+table.rsum{min-width:520px;max-width:860px}
+table.rsum td.num,table.rsum th.num{text-align:center}
+table.rsum thead th{text-align:center}
+table.rsum thead th:first-child{text-align:left}
+table.rsum tr.g td{font-weight:700;background:var(--surface-2)}
+table.rsum tr.g td:first-child{display:flex;align-items:center;gap:8px}
+table.rsum tr.s td:first-child{padding-left:30px;color:var(--ink-2)}
+table.rsum tr.tot td{font-weight:700;border-top:2px solid var(--line-strong)}
+table.rsum tr.pc td{font-weight:700;font-size:16px}
 </style>

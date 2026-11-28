@@ -136,14 +136,14 @@ def test_invalid_status(fake):
 
 def test_vehicle_log_and_range_and_dashboard(fake):
     service.save_vehicle_log("admin", "2026-11-28", [
-        {"key": "R01", "head": "70-1111", "status": "ใช้งาน", "tail": "70-2222", "tstatus": "CM", "tnote": "ยางแตก"}])
+        {"key": "R01", "head": "70-1111", "status": "ปฏิบัติงาน", "tail": "70-2222", "tstatus": "CM", "tnote": "ยางแตก"}])
     flush(fake)
     rows = fake.get("บันทึกสถานะรถ", "A2:H")
-    assert rows == [["2026-11-28", "R01", "70-1111", "ใช้งาน", "", "70-2222", "CM", "ยางแตก"]]
+    assert rows == [["2026-11-28", "R01", "70-1111", "ปฏิบัติงาน", "", "70-2222", "CM", "ยางแตก"]]
     rng = service.get_log_range("veh", "2026-11-01", "2026-11-30", "R01")
     assert rng[0]["tstatus"] == "CM"
     d = service.get_dashboard("2026-11-01", "2026-11-30")
-    assert d["vehicles"] == [["2026-11-28", "R01", "ใช้งาน", "", "CM", "ยางแตก"]]
+    assert d["vehicles"] == [["2026-11-28", "R01", "ปฏิบัติงาน", "", "CM", "ยางแตก"]]
 
 
 def test_new_vehicle_statuses_and_old_repair_name(fake):
@@ -151,13 +151,16 @@ def test_new_vehicle_statuses_and_old_repair_name(fake):
         service.save_vehicle_log("admin", "2026-11-27", [{"key": "R01", "status": s}])
         assert service.get_vehicle_log("2026-11-27")["R01"]["status"] == s
     # ข้อมูลเก่าที่บันทึกว่า "ซ่อม" (เช่น ดึงมาจากชีต) -> เว็บแสดงเป็น CM
-    db.execute("update vehicle_log set status='ซ่อม', tstatus='ซ่อม' where key='R01'")
+    db.execute("update vehicle_log set status='ซ่อม', tstatus='ใช้งาน' where key='R01'")
     assert service.get_vehicle_log("2026-11-27")["R01"]["status"] == "CM"
+    assert service.get_vehicle_log("2026-11-27")["R01"]["tstatus"] == "ปฏิบัติงาน"
+    db.execute("update vehicle_log set tstatus='ซ่อม' where key='R01'")
     assert service.get_log_range("veh", "2026-11-27", "2026-11-27")[0]["tstatus"] == "CM"
     assert service.get_dashboard("2026-11-27", "2026-11-27")["vehicles"][0][2] == "CM"
     # หน้าเว็บเก่าที่ยังส่ง "ซ่อม" มา -> บันทึกเป็น CM
-    service.save_vehicle_log("admin", "2026-11-26", [{"key": "R01", "status": "ซ่อม"}])
-    assert db.one("select status from vehicle_log where date='2026-11-26'")["status"] == "CM"
+    service.save_vehicle_log("admin", "2026-11-26", [{"key": "R01", "status": "ซ่อม", "tstatus": "ใช้งาน"}])
+    r = db.one("select status, tstatus from vehicle_log where date='2026-11-26'")
+    assert (r["status"], r["tstatus"]) == ("CM", "ปฏิบัติงาน")
     with pytest.raises(service.AppError):
         service.save_vehicle_log("admin", "2026-11-26", [{"key": "R01", "status": "XX"}])
 
