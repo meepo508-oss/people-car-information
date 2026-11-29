@@ -277,6 +277,15 @@ dialog .df .msg{flex:1;font-size:13px;color:var(--ink-2)}
 .cchip.vr .nm{flex:none;min-width:2.4em;font-weight:600}
 .cchip.vr .pp{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .cchip.vr .pt{font-size:12px;color:var(--ink-2)}
+/* ป้ายสรุปที่กดกรองได้ (หน้าบันทึกรายวัน) */
+button.chip.pick{cursor:pointer;font:inherit;font-size:15px;color:inherit}
+button.chip.pick:hover,.chip.cg .pk:hover{border-color:var(--ink-2);background:var(--surface-2)}
+button.chip.pick.on,.chip.cg .pk.on{border-color:var(--ink);background:var(--surface-2);box-shadow:0 0 0 2px var(--ink-2)}
+button.chip.pick.clr{background:var(--ink);color:var(--surface);border-color:var(--ink);box-shadow:none}
+.chip.cg{padding:2px 6px 2px 12px;gap:2px}
+.chip.cg .pk{display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;font-size:15px;color:inherit;background:none;border:1px solid transparent;border-radius:999px;padding:2px 8px}
+.item.flash,.group.flash{animation:pkflash 1.5s ease-out}
+@keyframes pkflash{0%,40%{box-shadow:0 0 0 3px var(--ok)}100%{box-shadow:0 0 0 0 transparent}}
 .chip.tog{cursor:pointer;opacity:.45;font:inherit;font-size:15px}
 .chip.tog.on{opacity:1;border-color:var(--ink-2)}
 @media (max-width:700px){

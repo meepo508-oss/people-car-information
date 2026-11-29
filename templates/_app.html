@@ -23,8 +23,8 @@ const NEAR_DAYS = 30;
 
 const S = {
   boot: null, people: [], vehicles: [], vByNo: {}, sups: [],
-  att: { date: '', saved: {}, edit: {} },
-  veh: { date: '', saved: {}, edit: {} },
+  att: { date: '', saved: {}, edit: {}, pick: null },
+  veh: { date: '', saved: {}, edit: {}, pick: null },
   tab: 'att', dash: null, dashSub: 'p', charts: {}, editing: null
 };
 
@@ -194,14 +194,46 @@ function isDirty(kind, key) {
 }
 /** รถถือว่า "ยังไม่บันทึก" ถ้าหัวยังว่าง หรือมีหางแต่หางยังว่าง */
 function vehMissing(v) { const e = eff('veh', v.key); return !e.status || (hasTail(v) && !e.tstatus); }
+/** กดป้ายสรุป: id = 's:W' (คน) | 'h:CM' / 't:CM' (หัว/หางรถ) | 'none' (ยังไม่บันทึก) */
+function pickMatch(kind, x, id) {
+  const e = eff(kind, x.key);
+  if (id === 'none') return kind === 'att' ? !e.status : vehMissing(x);
+  const p = id.slice(0, 1), s = id.slice(2);
+  if (p === 't') return hasTail(x) && e.tstatus === s;
+  return e.status === s;
+}
+function pickLabel(kind, id) {
+  if (id === 'none') return kind === 'att' ? 'ยังไม่บันทึก' : 'ยังไม่บันทึกครบ';
+  const p = id.slice(0, 1), s = id.slice(2);
+  return kind === 'att' ? stName(s) : `${s} (${p === 't' ? 'หาง' : 'หัว'})`;
+}
+/** กรองให้เหลือเฉพาะรายการที่ตรงตอนกด (ไม่หายไปเองระหว่างแก้) แล้วเลื่อนไปหา */
+function setPick(kind, id) {
+  const st = S[kind];
+  if (!id || (st.pick && st.pick.id === id)) { st.pick = null; renderDay(kind); return; }
+  const keys = new Set(filtered(kind, false).filter((x) => pickMatch(kind, x, id)).map((x) => x.key));
+  if (!keys.size) { toast(id === 'none' ? 'บันทึกครบทุกรายการแล้ว' : `ไม่มี${kind === 'att' ? 'คน' : 'รถ'}ที่เป็น ${pickLabel(kind, id)}`); return; }
+  st.pick = { id, label: pickLabel(kind, id), keys };
+  renderDay(kind);
+  const list = $(kind + 'List'), first = list.firstElementChild;
+  if (first) {
+    const stick = $('tab-' + kind).querySelector('.stick');
+    window.scrollBy({ top: first.getBoundingClientRect().top - stick.getBoundingClientRect().bottom - 8, behavior: 'smooth' });
+  }
+  const els = [...list.children]; // คน = กรอบรถ, รถ = รายการ
+  els.forEach((el) => el.classList.add('flash'));
+  setTimeout(() => els.forEach((el) => el.classList.remove('flash')), 1600);
+}
 function dirtyKeys(kind) { return Object.keys(S[kind].edit).filter((k) => isDirty(kind, k)); }
 
-function filtered(kind) {
+function filtered(kind, usePick = true) {
   const sup = $(kind === 'att' ? 'attSup' : 'vehSup').value;
+  const pk = usePick && S[kind].pick;
   const q = $(kind === 'att' ? 'attSearch' : 'vehSearch').value.trim().toLowerCase();
   const list = kind === 'att' ? S.people : S.vehicles;
   return list.filter((x) => {
     if (sup && x.sup !== sup) return false;
+    if (pk && !pk.keys.has(x.key)) return false;
     if (!q) return true;
     const hay = kind === 'att' ? [x.name, x.vno, x.plate, x.code, x.vtype] : [x.vno, x.head, x.tail, x.vtype, x.sup];
     return hay.join(' ').toLowerCase().includes(q);
@@ -221,25 +253,30 @@ function segHtml(kind, cur, field) {
 
 function renderDay(kind) {
   if (!S.boot || !S[kind].date) return;
-  const list = filtered(kind);
-  const head = `<span class="chip">${thDate(S[kind].date)} (${TH_DOW[dow(S[kind].date)]}) · ${list.length} ${kind === 'att' ? 'คน' : 'คัน'}</span>`;
+  const all = filtered(kind, false), list = filtered(kind);
+  const unit = kind === 'att' ? 'คน' : 'คัน', pk = S[kind].pick;
+  const head = `<span class="chip">${thDate(S[kind].date)} (${TH_DOW[dow(S[kind].date)]}) · ${all.length} ${unit}</span>`;
+  const clr = pk ? `<button type="button" class="chip pick on clr" data-pick="" title="กดเพื่อแสดงทั้งหมด">✕ แสดงทั้งหมด (ตอนนี้เฉพาะ ${esc(pk.label)} ${list.length} ${unit})</button>` : '';
+  const on = (id) => pk && pk.id === id ? ' on' : '';
+  const tip = 'กดเพื่อแสดงเฉพาะรายการนี้ (กดอีกครั้งเพื่อแสดงทั้งหมด)';
 
   if (kind === 'att') {
     const counts = {}; let none = 0;
-    list.forEach((x) => { const s = eff(kind, x.key).status; if (s) counts[s] = (counts[s] || 0) + 1; else none++; });
+    all.forEach((x) => { const s = eff(kind, x.key).status; if (s) counts[s] = (counts[s] || 0) + 1; else none++; });
     $('attChips').innerHTML = head +
-      ST_BTN.map((s) => `<span class="chip"><span class="dot" style="background:${stColor(s)}"></span>${stName(s)}: <b>${counts[s] || 0}</b></span>`).join('') +
-      `<span class="chip">ยังไม่บันทึก: <b>${none}</b></span>`;
+      ST_BTN.map((s) => `<button type="button" class="chip pick${on('s:' + s)}" data-pick="s:${esc(s)}" title="${tip}"><span class="dot" style="background:${stColor(s)}"></span>${stName(s)}: <b>${counts[s] || 0}</b></button>`).join('') +
+      `<button type="button" class="chip pick${on('none')}" data-pick="none" title="${tip}">ยังไม่บันทึก: <b>${none}</b></button>` + clr;
   } else {
     const ch = {}, ct = {}; let none = 0;
-    list.forEach((x) => {
+    all.forEach((x) => {
       const e = eff(kind, x.key);
       if (e.status) ch[e.status] = (ch[e.status] || 0) + 1;
       if (hasTail(x) && e.tstatus) ct[e.tstatus] = (ct[e.tstatus] || 0) + 1;
       if (vehMissing(x)) none++;
     });
-    const grp = (label, c) => `<span class="chip"><b>${label}</b>${vstUsed(c).map((s) => `<span class="dot" style="background:${vColor(s)};margin-left:6px"></span>${s} <b>${c[s] || 0}</b>`).join('')}</span>`;
-    $('vehChips').innerHTML = head + grp('หัว', ch) + grp('หาง', ct) + `<span class="chip">ยังไม่บันทึกครบ: <b>${none}</b> คัน</span>`;
+    const grp = (label, p, c) => `<span class="chip cg"><b>${label}</b>${vstUsed(c).map((s) => `<button type="button" class="pk${on(p + ':' + s)}" data-pick="${p}:${esc(s)}" title="${tip}"><span class="dot" style="background:${vColor(s)}"></span>${s} <b>${c[s] || 0}</b></button>`).join('')}</span>`;
+    $('vehChips').innerHTML = head + grp('หัว', 'h', ch) + grp('หาง', 't', ct) +
+      `<button type="button" class="chip pick${on('none')}" data-pick="none" title="${tip}">ยังไม่บันทึกครบ: <b>${none}</b> คัน</button>` + clr;
   }
 
   if (!list.length) { $(kind + 'List').innerHTML = '<div class="empty">ไม่พบรายการ</div>'; updateSaveBar(); return; }
@@ -328,6 +365,9 @@ function bindDayList(kind) {
   dateEl.addEventListener('change', () => changeDate(kind, dateEl.value));
   $(kind + 'Sup').addEventListener('change', () => renderDay(kind));
   $(kind + 'Search').addEventListener('input', () => renderDay(kind));
+  $(kind + 'Chips').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-pick]'); if (b) setPick(kind, b.dataset.pick);
+  });
 }
 
 async function changeDate(kind, date) {
@@ -335,7 +375,7 @@ async function changeDate(kind, date) {
   if (dirtyKeys(kind).length && !confirm('มีรายการที่ยังไม่บันทึก ต้องการเปลี่ยนวันและทิ้งการแก้ไขหรือไม่?')) {
     $(kind + 'Date').value = S[kind].date; return;
   }
-  S[kind].date = date; $(kind + 'Date').value = date;
+  S[kind].date = date; $(kind + 'Date').value = date; S[kind].pick = null;
   loading(true);
   try { await loadDay(kind); } catch (e) { toast(errMsg(e), true); } finally { loading(false); }
 }
