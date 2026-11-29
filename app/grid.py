@@ -36,7 +36,7 @@ def map_status(text):
         s = "คลังยืม"
     elif low.startswith("cm"):
         s = "CM"
-    elif low.startswith("pm"):
+    elif low.startswith("pm") or "วัดน้ำ" in t:   # วัดน้ำ นับเป็น PM (ตามที่ผู้ใช้กำหนด)
         s = "PM"
     elif "breakdown" in low:
         s = "BreakDown"
@@ -46,7 +46,7 @@ def map_status(text):
         s = "ซ่อม+เช็ค GPS"
     elif "เช็ค" in t or "ตรวจ" in t:
         s = "เช็คสภาพรถ"
-    else:   # จอด..., สำรอง, รองาน, วัดน้ำ, ติดราวกันตก, ถูกระงับ..., รอเข้าซ่อม
+    else:   # จอด..., สำรอง, รองาน, ติดราวกันตก, ถูกระงับ..., รอเข้าซ่อม
         s = "จอด"
     return s, ("" if t == "กำลังปฏิบัติงาน" else t)
 

@@ -451,7 +451,8 @@ def test_grid_map_status():
     assert map_status("ตรวจเช็ครถเตรียมส่งต่างคลัง")[0] == "เช็คสภาพรถ"
     assert map_status("ซ่อมอุบัติเหตุ") == ("ซ่อมอุบัติเหตุ", "")
     assert map_status("BreakDown") == ("BreakDown", "")
-    for x in ("สำรอง", "รองาน", "วัดน้ำ", "จอดไม่มีคนขับ", "ติดราวกันตก"):
+    assert map_status("วัดน้ำ") == ("PM", "วัดน้ำ")
+    for x in ("สำรอง", "รองาน", "จอดไม่มีคนขับ", "ติดราวกันตก"):
         assert map_status(x)[0] == "จอด"
 
 
