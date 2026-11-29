@@ -179,12 +179,17 @@ def apply_log(sh, kind, keys):
         b = str_(col_b[i][0]) if i < len(col_b) and col_b[i] else ""
         if a != "" or b:
             index[date_key(a) + "|" + b] = i + 2
-    updates, appends, deletes, seen = [], [], [], set()
+    updates, appends, deletes, seen, pairs = [], [], [], set(), []
     for d, k in keys:
-        if (d, k) in seen:
-            continue
-        seen.add((d, k))
-        r = db.one(f"select * from {table} where date=%s and key=%s", (d, k))
+        if (d, k) not in seen:
+            seen.add((d, k))
+            pairs.append((d, k))
+    # ดึงข้อมูลทีเดียว (งานนำเข้าย้อนหลังอาจมีหลายพันรายการ)
+    found = {(r["date"], r["key"]): r for r in db.query(
+        f"select * from {table} where date = any(%s) and key = any(%s)",
+        (sorted({d for d, _ in pairs}), sorted({k for _, k in pairs})))}
+    for d, k in pairs:
+        r = found.get((d, k))
         at_row = index.get(d + "|" + k)
         if r:
             vals = [r[c] for c in cols]
@@ -204,7 +209,14 @@ def apply_log(sh, kind, keys):
             reqs.append({"deleteDimension": {"range": {"sheetId": p["sheetId"], "dimension": "ROWS",
                                                        "startIndex": r - 1, "endIndex": r}}})
         sh.batch_update(reqs)
-    sh.append(title, appends)
+    for i in range(0, len(appends), 4000):   # แบ่งส่งทีละก้อน ไม่ให้คำขอใหญ่เกิน
+        sh.append(title, appends[i:i + 4000])
+    if len(appends) > 500:   # นำเข้าย้อนหลังจำนวนมาก -> เรียงชีตตามวันที่ / เบอร์รถ ให้อ่านง่าย
+        p = sh.sheet_by_name(title) or p
+        sh.batch_update([{"sortRange": {"range": {"sheetId": p["sheetId"], "startRowIndex": 1,
+                                                   "startColumnIndex": 0, "endColumnIndex": width},
+                                         "sortSpecs": [{"dimensionIndex": 0, "sortOrder": "ASCENDING"},
+                                                       {"dimensionIndex": 1, "sortOrder": "ASCENDING"}]}}])
 
 
 def apply_ratio(sh):
@@ -418,8 +430,10 @@ def flush(time_budget=40, sh=None):
             first = items[0]
             batch = [first]
             if first["op"] == "log":   # รวมงานบันทึกรายวันที่ติดกัน (ชนิดเดียวกัน) ส่งทีเดียว
+                n = len(first["payload"]["keys"])
                 for it in items[1:]:
-                    if it["op"] != "log" or it["payload"]["kind"] != first["payload"]["kind"]:
+                    n += len(it["payload"].get("keys", []))
+                    if it["op"] != "log" or it["payload"]["kind"] != first["payload"]["kind"] or n > 6000:
                         break
                     batch.append(it)
             ids = [it["id"] for it in batch]

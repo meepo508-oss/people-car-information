@@ -198,6 +198,12 @@ class FakeSheets(Sheets):
                 sh.row_count -= rng["endIndex"] - rng["startIndex"]
             elif kind == "appendDimension":
                 sh.row_count += body["length"]
+            elif kind == "sortRange":
+                r0 = rng.get("startRowIndex", 0)
+                keyf = lambda row: tuple(render(row[x["dimensionIndex"]] if x["dimensionIndex"] < len(row) else {},  # noqa: E731
+                                                "FORMATTED_VALUE") for x in body["sortSpecs"])
+                body_rows = [r for r in sh.rows[r0:] if any(c.get("userEnteredValue") for c in r)]
+                sh.rows[r0:] = sorted(body_rows, key=keyf)
             elif kind == "updateCells":
                 fields = body["fields"].split(",")
                 for i, row in enumerate(body["rows"]):

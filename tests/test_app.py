@@ -433,3 +433,79 @@ def test_delete_assign_vehicle_admin_only(client):
     login(client, "สาขา1", "pw2")
     j = call(client, "deleteAssignVehicle", "R01", ["R01|1", "R01|2"]).get_json()
     assert not j["ok"] and "ผู้ดูแล" in j["error"]
+
+
+# ---------------------------------------------------------------- ประวัติจากตารางรายวันในชีตข้อมูลรถ
+def test_grid_map_status():
+    from app.grid import map_status
+    assert map_status("") is None and map_status(" - ") is None
+    assert map_status("กำลังปฏิบัติงาน") == ("ปฏิบัติงาน", "")
+    assert map_status("CM ค้าง") == ("CM", "CM ค้าง")
+    assert map_status("CM") == ("CM", "")
+    assert map_status("PM ชุดใหญ่") == ("PM", "PM ชุดใหญ่")
+    assert map_status("รถช่วยคลังSU") == ("ช่วยคลัง", "รถช่วยคลังSU")
+    assert map_status("คลังKKยืมใช้")[0] == "คลังยืม"
+    assert map_status("สังกัดอื่นใช้งาน")[0] == "คลังยืม"
+    assert map_status("ซ่อม GPS")[0] == "ซ่อม+เช็ค GPS"
+    assert map_status("จอดระงับGPSชั่วคราว") == ("จอด", "จอดระงับGPSชั่วคราว")
+    assert map_status("ตรวจเช็ครถเตรียมส่งต่างคลัง")[0] == "เช็คสภาพรถ"
+    assert map_status("ซ่อมอุบัติเหตุ") == ("ซ่อมอุบัติเหตุ", "")
+    assert map_status("BreakDown") == ("BreakDown", "")
+    for x in ("สำรอง", "รองาน", "วัดน้ำ", "จอดไม่มีคนขับ", "ติดราวกันตก"):
+        assert map_status(x)[0] == "จอด"
+
+
+def _put_grid(fake):
+    sh = fake.book["ข้อมูลรถ"]
+    sh.cols = 30
+    c = 21   # คอลัมน์ V = 1 ก.ย. หัว
+    cells = {(0, c): "สถานะรถซ่อม ประจำเดือน กันยายน 2026", (1, c): "01 - ก.ย.", (1, c + 2): "02 - ก.ย.",
+             (2, c): "หัว", (2, c + 1): "หาง", (2, c + 2): "หัว", (2, c + 3): "หาง",
+             (3, c): "กำลังปฏิบัติงาน", (3, c + 1): "CM ค้าง", (3, c + 2): "PM ชุดใหญ่", (3, c + 3): "สำรอง",
+             (4, c): "คลังKKยืมใช้", (4, c + 1): "สำรอง", (4, c + 2): "", (4, c + 3): ""}
+    for (r, cc), v in cells.items():
+        sh.set(r, cc, FakeSheet.mk(v))
+
+
+def test_grid_import(fake):
+    from app import grid
+    _put_grid(fake)
+    service.save_vehicle_log("admin", "2026-09-02", [{"key": "R01", "status": "ปฏิบัติงาน"}])   # มีในเว็บแล้ว -> ไม่ทับ
+    flush(fake)
+    pv = grid.import_grid("admin", "2026-09-01", "2026-09-30", sh=fake)
+    assert (pv["from"], pv["to"], pv["days"], pv["vehicles"]) == ("2026-09-01", "2026-09-02", 2, 2)
+    assert (pv["new"], pv["skipped"], pv["applied"]) == (2, 1, False)
+    assert ["CM ค้าง", "CM", 1] in pv["map"]
+    assert db.one("select count(*) as n from vehicle_log")["n"] == 1          # ดูตัวอย่างยังไม่บันทึก
+
+    r = grid.import_grid("admin", "2026-09-01", "2026-09-30", apply=True, sh=fake)
+    assert r["applied"] and r["new"] == 2
+    v = service.get_vehicle_log("2026-09-01")
+    assert (v["R01"]["status"], v["R01"]["note"], v["R01"]["tstatus"], v["R01"]["tnote"]) == ("ปฏิบัติงาน", "", "CM", "CM ค้าง")
+    assert (v["R02"]["status"], v["R02"]["note"], v["R02"]["tstatus"]) == ("คลังยืม", "คลังKKยืมใช้", "")   # R02 ไม่มีหาง
+    assert service.get_vehicle_log("2026-09-02")["R01"]["status"] == "ปฏิบัติงาน"                       # ไม่ถูกทับ
+    flush(fake)
+    rows = fake.get("บันทึกสถานะรถ", "A2:H")
+    assert ["2026-09-01", "R01", "70-1111", "ปฏิบัติงาน", "", "70-2222", "CM", "CM ค้าง"] in rows
+    assert len(rows) == 3
+    # นำเข้าซ้ำ = ไม่มีรายการใหม่
+    assert grid.import_grid("admin", "2026-09-01", "2026-09-30", apply=True, sh=fake)["new"] == 0
+    with pytest.raises(service.AppError):
+        grid.import_grid("admin", "2026-10-01", "2026-10-31", sh=fake)
+
+
+def test_apply_log_bulk_sorted(fake):
+    from datetime import date, timedelta
+    service.save_vehicle_log("admin", "2026-11-28", [{"key": "R01", "status": "ปฏิบัติงาน"}])
+    flush(fake)
+    keys = []
+    with db.conn().cursor() as cur:
+        for i in range(260):
+            d = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+            for k in ("R01", "R02"):
+                cur.execute("insert into vehicle_log (date, key, status, by, at) values (%s,%s,'จอด','x','y')", (d, k))
+                keys.append((d, k))
+    sync.apply_log(fake, "veh", keys + keys[:50])      # มีซ้ำได้
+    rows = fake.get("บันทึกสถานะรถ", "A2:B")
+    assert len(rows) == 521
+    assert rows[0] == ["2026-01-01", "R01"] and rows[-1] == ["2026-11-28", "R01"]   # เรียงตามวันที่แล้ว

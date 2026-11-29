@@ -184,12 +184,23 @@ def export_xlsx():
 def admin():
     if not is_admin():
         abort(403)
-    msg, err = "", ""
+    msg, err, grid_res = "", "", None
+    gf, gt = request.form.get("gfrom", "2026-09-01"), request.form.get("gto", "")
     if request.method == "POST":
         check_csrf()
         act = request.form.get("act")
         try:
-            if act == "import":
+            if act in ("grid_preview", "grid_import"):
+                from . import grid
+                grid_res = grid.import_grid(current_user(), gf, gt, apply=act == "grid_import")
+                if grid_res["applied"]:
+                    r = sync.flush(time_budget=30)
+                    left = db_pending()
+                    msg = f"นำเข้าประวัติแล้ว {grid_res['new']} รายการ" + (
+                        f" · ส่งไปชีตบันทึกสถานะรถยังไม่ครบ เหลือ {left} งาน (กด \"ส่งไปชีตตอนนี้\" ด้านบน)" if left
+                        else " · ส่งไปชีตบันทึกสถานะรถครบแล้ว")
+                    err = r.get("error", "")
+            elif act == "import":
                 c = sync.import_all(force=request.form.get("force") == "1")
                 msg = ("ดึงข้อมูลจากชีตแล้ว: คน {people}, รถ {vehicles}, บันทึกวันทำงาน {attendance}, "
                        "บันทึกสถานะรถ {vehicle_log}, เป้า ratio {ratio}, ประวัติแก้ไข {audit}").format(**c)
@@ -203,12 +214,25 @@ def admin():
             traceback.print_exc()
             err = str(e)
     from . import db
+    if not gt:
+        first = db.one("select min(date) as d from vehicle_log where by not like %s", ("%" + "นำเข้าจากตารางรายวัน" + "%",))
+        gt = _day_before(first["d"]) if first and first["d"] else service.now_()[:10]
     pending = db.query("select id, op, created_at, tries, last_error from sync_queue where done_at is null "
                        "order by id limit 50")
     return render_template("admin.html", user=current_user(), status=service.sync_status(), pending=pending,
                            msg=msg, err=err, sheets_on=config.sheets_enabled(),
                            sheet_url="https://docs.google.com/spreadsheets/d/" + config.SPREADSHEET_ID,
-                           sa_email=config.service_account_email())
+                           sa_email=config.service_account_email(), grid=grid_res, gfrom=gf, gto=gt)
+
+
+def db_pending():
+    from . import db
+    return db.one("select count(*) as n from sync_queue where done_at is null")["n"]
+
+
+def _day_before(d):
+    from datetime import date, timedelta
+    return (date.fromisoformat(d) - timedelta(days=1)).isoformat()
 
 
 @app.get("/healthz")

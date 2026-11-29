@@ -46,6 +46,30 @@
     </div>
     {% endif %}
 
+    <div class="card" id="grid">
+      <h3>ดึงประวัติสถานะรถจากตารางรายวัน (ชีตข้อมูลรถ)</h3>
+      <p>อ่านตาราง "สถานะรถซ่อม ประจำเดือน ..." ด้านขวาของชีตข้อมูลรถ แล้วแปลงเป็นสถานะในเว็บ (เก็บข้อความเดิมไว้ในหมายเหตุ)<br>
+      <span class="muted">วันที่ที่มีบันทึกในเว็บอยู่แล้วจะไม่ถูกทับ · กด "ดูตัวอย่าง" ก่อน ยังไม่บันทึกอะไร</span></p>
+      {% if sheets_on %}
+      <form method="post" action="/admin#grid" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label class="muted">ตั้งแต่</label><input type="date" name="gfrom" value="{{ gfrom }}" required>
+        <label class="muted">ถึง</label><input type="date" name="gto" value="{{ gto }}" required>
+        <button class="btn" name="act" value="grid_preview">ดูตัวอย่าง</button>
+        {% if grid and not grid.applied and grid.new %}
+        <button class="btn primary" name="act" value="grid_import" onclick="return confirm('นำเข้า {{ grid.new }} รายการ ({{ grid.from }} ถึง {{ grid.to }}) เข้าเว็บและชีตบันทึกสถานะรถ?')">นำเข้า {{ grid.new }} รายการ</button>
+        {% endif %}
+      </form>
+      {% if grid %}
+      <p style="margin-top:12px">{{ 'นำเข้าแล้ว' if grid.applied else 'ตัวอย่าง' }}: ชีต {{ grid.sheet }} · {{ grid.from }} ถึง {{ grid.to }} ({{ grid.days }} วัน) · รถ {{ grid.vehicles }} คัน ·
+        รายการใหม่ <b>{{ grid.new }}</b> · ข้าม (มีในเว็บแล้ว) {{ grid.skipped }}</p>
+      <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>ข้อความในตาราง</th><th>เป็นสถานะ</th><th class="num">จำนวนช่อง</th></tr></thead><tbody>
+        {% for t, s, n in grid.map %}<tr><td>{{ t }}</td><td><b>{{ s }}</b></td><td class="num">{{ n }}</td></tr>{% endfor %}
+      </tbody></table></div>
+      {% endif %}
+      {% endif %}
+    </div>
+
     <div class="card">
       <h3>ดึงข้อมูลทั้งหมดจาก Google Sheet</h3>
       <p>ใช้ <b>ครั้งแรก</b> เพื่อนำข้อมูลเดิมเข้าระบบ หรือเมื่อมีคนแก้ข้อมูลในชีตโดยตรง (เช่น เรียงแถวใหม่ เพิ่มคอลัมน์)<br>
