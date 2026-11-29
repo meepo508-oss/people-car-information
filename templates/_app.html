@@ -782,6 +782,9 @@ function renderDashVehicles() {
   const vehicles = S.vehicles.filter((v) => !sup || v.sup === sup);
   const allow = new Set(vehicles.map((v) => v.key));
   const rows = data.vehicles.filter((r) => !sup || allow.has(r[1]));
+  // ยอดรวม / % / กราฟ นับเฉพาะรถที่มีหัวหน้างาน (ตารางรายคันยังแสดงทุกคัน)
+  const fleet = new Set(vehicles.filter((v) => String(v.sup || '').trim()).map((v) => v.key));
+  const frows = rows.filter((r) => fleet.has(r[1]));
 
   const dayIdx = {}; days.forEach((d, i) => { dayIdx[d] = i; });
   // แยกสถิติ หัว (h) / หาง (t)
@@ -791,20 +794,21 @@ function renderDashVehicles() {
   // r = [วันที่, เบอร์รถ, สถานะหัว, หมายเหตุหัว, สถานะหาง, หมายเหตุหาง]
   rows.forEach(([d, key, hs, hn, ts, tn]) => {
     const p = per[key] = per[key] || { h: {}, t: {}, lh: null, lt: null };
+    const inFleet = fleet.has(key);
     if (VST.includes(hs)) {
-      H.total[hs]++; if (dayIdx[d] != null) H.perDay[hs][dayIdx[d]]++;
+      if (inFleet) { H.total[hs]++; if (dayIdx[d] != null) H.perDay[hs][dayIdx[d]]++; }
       p.h[hs] = (p.h[hs] || 0) + 1;
       if (!p.lh || d >= p.lh.d) p.lh = { d, s: hs, note: hn };
     }
     if (VST.includes(ts)) {
-      T.total[ts]++; if (dayIdx[d] != null) T.perDay[ts][dayIdx[d]]++;
+      if (inFleet) { T.total[ts]++; if (dayIdx[d] != null) T.perDay[ts][dayIdx[d]]++; }
       p.t[ts] = (p.t[ts] || 0) + 1;
       if (!p.lt || d >= p.lt.d) p.lt = { d, s: ts, note: tn };
     }
-    if (d > lastDay) lastDay = d;
+    if (inFleet && d > lastDay) lastDay = d;
   });
   const repairNow = [], LH = {}, LT = {};   // LH/LT = จำนวนหัว/หาง แต่ละสถานะ ณ วันล่าสุด
-  if (lastDay) rows.filter((r) => r[0] === lastDay).forEach((r) => {
+  if (lastDay) frows.filter((r) => r[0] === lastDay).forEach((r) => {
     const v = S.vByNo[r[1]] || {};
     if (VST.includes(r[2])) LH[r[2]] = (LH[r[2]] || 0) + 1;
     if (VST.includes(r[4])) LT[r[4]] = (LT[r[4]] || 0) + 1;
@@ -836,7 +840,7 @@ function renderDashVehicles() {
     <div class="tiles">
       ${rtile('หัว', LH, true)}${rtile('หัว', LH, false)}${rtile('หาง', LT, true)}${rtile('หาง', LT, false)}
     </div>
-    <div class="card"><h3>สรุปความพร้อมของรถ</h3><div class="sub">% คิดจากจำนวนที่มีบันทึกทั้งหมด (รวม ${V_OTHER.join(' / ')})</div>
+    <div class="card"><h3>สรุปความพร้อมของรถ</h3><div class="sub">นับเฉพาะรถที่มีหัวหน้างาน (${fleet.size} คัน) · % คิดจากจำนวนที่มีบันทึก (รวม ${V_OTHER.join(' / ')})</div>
       <div class="tscroll">${readyHtml}</div></div>
     <div class="grid2">
       <div class="card"><h3>สถานะ หัว รายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนหัว · ${grpNote}</div>
@@ -858,7 +862,8 @@ function renderDashVehicles() {
         <span class="muted cnt-r" id="vsCount"></span>
       </div>
       <div class="tscroll" style="max-height:70vh"><table class="t" id="vsTable"></table></div></div>`;
-  S.vsCtx = { vehicles, per, pct, lastCell, cols: vstUsed(H.total, T.total) };
+  const usedAll = {}; Object.values(per).forEach((p) => [p.h, p.t].forEach((c) => Object.keys(c).forEach((x) => { usedAll[x] = 1; })));
+  S.vsCtx = { vehicles, per, pct, lastCell, cols: vstUsed(usedAll) };
   const F = S.vsF || (S.vsF = { part: '', states: [], types: [], q: '' });
   $('vsPart').value = F.part; $('vsQ').value = F.q;
   $('vsPart').onchange = (e) => { F.part = e.target.value; renderVSummary(); };
