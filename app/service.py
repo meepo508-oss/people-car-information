@@ -96,6 +96,16 @@ def row_key(kind, cfg, cells):
     return str_(cells[cfg["COL"]["VNO"] - 1])
 
 
+def is_vehicle_row(cfg, cells):
+    """แถวรถจริงต้องมีหัวหน้างาน/ทะเบียนหัว/ทะเบียนหาง/ประเภทรถ อย่างน้อย 1 ช่อง
+    (ใต้ตารางรถในชีตมีแถวสรุป เช่น "CM", "สำรอง" อยู่ในคอลัมน์เบอร์รถ แต่ช่องอื่นว่าง - ไม่นับเป็นรถ)"""
+    for k in ("SUPERVISOR", "HEAD", "TAIL", "VTYPE"):
+        c = cfg["COL"].get(k)
+        if c and c - 1 < len(cells) and str_(cells[c - 1]).strip("- "):
+            return True
+    return False
+
+
 def key_col(kind, cfg):
     return cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]
 

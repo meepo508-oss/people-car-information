@@ -510,3 +510,26 @@ def test_apply_log_bulk_sorted(fake):
     rows = fake.get("บันทึกสถานะรถ", "A2:B")
     assert len(rows) == 521
     assert rows[0] == ["2026-01-01", "R01"] and rows[-1] == ["2026-11-28", "R01"]   # เรียงตามวันที่แล้ว
+
+
+def test_vehicle_summary_rows_are_not_vehicles(fake):
+    """แถวสรุปใต้ตารางรถ (คอลัมน์เบอร์รถเป็น CM, สำรอง ...) ต้องไม่ถูกนับเป็นรถ"""
+    from psycopg.types.json import Jsonb
+    from app import grid
+    _put_grid(fake)
+    sh = fake.book["ข้อมูลรถ"]
+    sh.set(7, 0, FakeSheet.mk("สถานะรถใช้งาน (หน่วย : คัน)"))
+    sh.set(8, 0, FakeSheet.mk("     "))
+    sh.set(8, 1, FakeSheet.mk("CM"))
+    sh.set(8, 21, FakeSheet.mk("3"))
+    sh.set(8, 22, FakeSheet.mk("5"))
+    # ฐานข้อมูลเดิมที่เคยดึงแถวสรุปมาเป็นรถ
+    db.execute("insert into master_rows (kind, row_no, key, cells, formula_cols) values ('vehicles', 9, 'CM', %s, %s)",
+               (Jsonb(["", "CM"] + [""] * 17), Jsonb([])))
+    pv = grid.import_grid("admin", "2026-09-01", "2026-09-30", sh=fake)
+    assert pv["vehicles"] == 2 and all(t not in ("3", "5") for t, _, _ in pv["map"])
+    assert sync.reload_master("vehicles", sh=fake) == 2
+    assert [r["key"] for r in service.read_master("vehicles")["rows"]] == ["R01", "R02"]
+    service.save_vehicle_log("admin", "2026-09-05", [{"key": "R01", "status": "จอด"}])
+    with pytest.raises(service.AppError):          # มีรายการค้าง -> ต้องส่งไปชีตก่อน
+        sync.reload_master("vehicles", sh=fake)

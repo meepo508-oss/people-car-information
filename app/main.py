@@ -200,6 +200,9 @@ def admin():
                         f" · ส่งไปชีตบันทึกสถานะรถยังไม่ครบ เหลือ {left} งาน (กด \"ส่งไปชีตตอนนี้\" ด้านบน)" if left
                         else " · ส่งไปชีตบันทึกสถานะรถครบแล้ว")
                     err = r.get("error", "")
+            elif act == "reload_vehicles":
+                n = sync.reload_master("vehicles")
+                msg = f"ดึงรายชื่อรถจากชีตใหม่แล้ว: รถ {n} คัน"
             elif act == "import":
                 c = sync.import_all(force=request.form.get("force") == "1")
                 msg = ("ดึงข้อมูลจากชีตแล้ว: คน {people}, รถ {vehicles}, บันทึกวันทำงาน {attendance}, "

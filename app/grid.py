@@ -9,7 +9,7 @@ import re
 from datetime import date
 
 from . import config, db
-from .service import AppError, enqueue, now_, str_, validate_date
+from .service import AppError, enqueue, is_vehicle_row, now_, str_, validate_date
 from .sheets import Sheets, col_letter
 
 TH_MONTH = {"มกราคม": 1, "กุมภาพันธ์": 2, "มีนาคม": 3, "เมษายน": 4, "พฤษภาคม": 5, "มิถุนายน": 6,
@@ -109,8 +109,10 @@ def import_grid(user, frm, to, apply=False, sh=None):
         if key not in vehicles or key in seen:
             continue
         seen.add(key)
-        matched += 1
         cells = vehicles[key]
+        if not is_vehicle_row({"COL": vc}, cells):
+            continue   # แถวสรุปใต้ตารางรถ (เช่น CM, สำรอง) ที่เคยติดมาในรายชื่อรถ
+        matched += 1
         head = str_(cells[hi]) if hi < len(cells) else ""
         tail = str_(cells[ti]) if ti < len(cells) else ""
         has_tail = bool(tail.strip("-").strip())

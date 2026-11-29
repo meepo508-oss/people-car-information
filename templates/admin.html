@@ -60,6 +60,10 @@
         <button class="btn primary" name="act" value="grid_import" onclick="return confirm('นำเข้า {{ grid.new }} รายการ ({{ grid.from }} ถึง {{ grid.to }}) เข้าเว็บและชีตบันทึกสถานะรถ?')">นำเข้า {{ grid.new }} รายการ</button>
         {% endif %}
       </form>
+      <form method="post" action="/admin#grid" style="margin-top:8px" onsubmit="return confirm('ดึงรายชื่อรถจากชีตข้อมูลรถใหม่? (ไม่แตะบันทึกสถานะรถ)')">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="reload_vehicles">
+        <button class="btn">ดึงรายชื่อรถจากชีตใหม่</button> <span class="muted">ใช้เมื่อรายชื่อรถในเว็บมีแถวสรุปท้ายตาราง (เช่น CM, สำรอง) ติดมา</span>
+      </form>
       {% if grid %}
       <p style="margin-top:12px">{{ 'นำเข้าแล้ว' if grid.applied else 'ตัวอย่าง' }}: ชีต {{ grid.sheet }} · {{ grid.from }} ถึง {{ grid.to }} ({{ grid.days }} วัน) · รถ {{ grid.vehicles }} คัน ·
         รายการใหม่ <b>{{ grid.new }}</b> · ข้าม (มีในเว็บแล้ว) {{ grid.skipped }}</p>

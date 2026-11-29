@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from psycopg.types.json import Jsonb
 
 from . import config, db
-from .service import AppError, cfg_from_headers, master_cfg, row_key, str_
+from .service import AppError, cfg_from_headers, is_vehicle_row, master_cfg, row_key, str_
 from .sheets import Sheets, SheetsError, col_letter
 
 EPOCH = date(1899, 12, 30)
@@ -59,6 +59,8 @@ def read_master_from_sheet(sh, kind):
         d = [str_(x) for x in pad(d, n)]
         if not d[kc]:
             continue  # ข้ามแถวว่าง
+        if kind == "vehicles" and not is_vehicle_row(cfg, d):
+            continue  # แถวสรุปใต้ตารางรถ (เช่น CM, สำรอง) ไม่ใช่รถ
         f = pad(form[i] if i < len(form) else [], n)
         fcols = [c for c in range(n) if isinstance(f[c], str) and f[c].startswith("=")]
         rows.append((config.DATA_START_ROW + i, row_key(kind, cfg, d), d, fcols))
@@ -79,6 +81,14 @@ def import_master(sh, kind):
             cur.executemany("insert into master_rows (kind, row_no, key, cells, formula_cols) values (%s,%s,%s,%s,%s)",
                             [(kind, r, k, Jsonb(c), Jsonb(f)) for r, k, c, f in rows])
     return len(rows)
+
+
+def reload_master(kind, sh=None):
+    """ดึงรายชื่อ (คน/รถ/พขร.ประจำรถ) จากชีตใหม่เฉพาะชนิดเดียว ไม่แตะบันทึกรายวัน"""
+    pending = db.one("select count(*) as n from sync_queue where done_at is null")["n"]
+    if pending:
+        raise AppError(f"ยังมี {pending} รายการที่ยังไม่ได้ส่งไปชีต - กด \"ส่งไปชีตตอนนี้\" ก่อน")
+    return import_master(sh or Sheets(), kind)
 
 
 def _read_log(sh, name, width):
