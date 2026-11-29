@@ -253,6 +253,7 @@ function segHtml(kind, cur, field) {
 
 function renderDay(kind) {
   if (!S.boot || !S[kind].date) return;
+  markDq();
   const all = filtered(kind, false), list = filtered(kind);
   const unit = kind === 'att' ? 'คน' : 'คัน', pk = S[kind].pick;
   const head = `<span class="chip">${thDate(S[kind].date)} (${TH_DOW[dow(S[kind].date)]}) · ${all.length} ${unit}</span>`;
@@ -680,12 +681,26 @@ function bindCm() {
 /* ============================== แดชบอร์ด ============================== */
 function setRange(kind) {
   const t = S.boot.today; let from = t, to = t;
+  if (kind === 'yday') from = to = addDays(t, -1);
   if (kind === '7') from = addDays(t, -6);
   if (kind === 'month') from = t.slice(0, 8) + '01';
   if (kind === 'prev') {
     const first = t.slice(0, 8) + '01'; to = addDays(first, -1); from = to.slice(0, 8) + '01';
   }
   $('dFrom').value = from; $('dTo').value = to;
+  markDq();
+}
+/** ไฮไลต์ปุ่ม วันนี้ / เมื่อวาน ที่ตรงกับวันที่ที่เลือกอยู่ */
+function markDq() {
+  const t = S.boot && S.boot.today; if (!t) return;
+  document.querySelectorAll('[data-day]').forEach((b) => b.classList.toggle('on', S[b.dataset.for].date === addDays(t, +b.dataset.day)));
+  const f = $('dFrom').value, to = $('dTo').value;
+  document.querySelectorAll('[data-range=today],[data-range=yday]').forEach((b) => {
+    const d = addDays(t, b.dataset.range === 'yday' ? -1 : 0); b.classList.toggle('on', f === d && to === d);
+  });
+  document.querySelectorAll('[data-xday]').forEach((b) => {
+    const d = addDays(t, +b.dataset.xday); b.classList.toggle('on', $('xFrom').value === d && $('xTo').value === d);
+  });
 }
 
 async function loadDash() {
@@ -1760,6 +1775,14 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('[data-shift]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.for; changeDate(k, addDays(S[k].date, +b.dataset.shift));
   }));
+  document.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => {
+    if (S.boot) changeDate(b.dataset.for, addDays(S.boot.today, +b.dataset.day));
+  }));
+  document.querySelectorAll('[data-xday]').forEach((b) => b.addEventListener('click', () => {
+    if (!S.boot) return;
+    $('xFrom').value = $('xTo').value = addDays(S.boot.today, +b.dataset.xday); markDq();
+  }));
+  ['dFrom', 'dTo', 'xFrom', 'xTo'].forEach((id) => $(id).addEventListener('change', markDq));
   $('attFillW').addEventListener('click', () => fillEmpty('att', 'W'));
   $('vehFill').addEventListener('click', () => fillEmpty('veh', V_OK));
   $('btnSave').addEventListener('click', saveDay);
@@ -1856,7 +1879,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btnExcel').addEventListener('click', () => {
     const t = (S.boot && S.boot.today) || new Date().toISOString().slice(0, 10);
     if (!$('xFrom').value) { $('xFrom').value = $('dFrom').value || t.slice(0, 8) + '01'; $('xTo').value = $('dTo').value || t; }
-    $('xlsDlg').showModal();
+    markDq(); $('xlsDlg').showModal();
   });
   $('xlsGo').addEventListener('click', () => {
     let f = $('xFrom').value, t = $('xTo').value;
