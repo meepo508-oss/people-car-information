@@ -6,7 +6,7 @@
 import copy
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
@@ -344,7 +344,36 @@ def get_dashboard(frm, to):
         "attendance": [[r["date"], r["key"], r["name"], r["vno"], r["status"]] for r in att],
         "vehicles": [[r["date"], r["key"], config.vst(r["status"]), r["note"], config.vst(r["tstatus"]), r["tnote"]]
                      for r in veh],
+        "streaks": vehicle_streaks(to),
     }
+
+
+STREAK_LOOKBACK_DAYS = 400
+
+
+def vehicle_streaks(to):
+    """แต่ละคัน: กลุ่มสถานะล่าสุด (ok=พร้อม, bad=ไม่พร้อม, park=จอด/อื่นๆ) ถึงวันที่ to และเป็นแบบนี้ติดต่อกันมาตั้งแต่วันไหน
+    (นับเฉพาะวันที่มีบันทึก วันที่ไม่มีบันทึกไม่ตัดช่วง)  -> {key: {"h": [กลุ่ม, ตั้งแต่, วันล่าสุด], "t": [...]}}"""
+    lo = (date.fromisoformat(to) - timedelta(days=STREAK_LOOKBACK_DAYS)).isoformat()
+    alias = {v: [k for k, a in config.VEHICLE_STATUS_ALIASES.items() if a == v] for v in config.VEHICLE_STATUSES}
+    ready = [x for s in config.VEHICLE_READY for x in [s] + alias.get(s, [])]
+    bad = [x for s in config.VEHICLE_NOT_READY for x in [s] + alias.get(s, [])]
+    out = {}
+    for part, col in (("h", "status"), ("t", "tstatus")):
+        rows = db.query(f"""
+            with g as (
+              select key, date, case when {col} = any(%(rd)s) then 'ok' when {col} = any(%(nr)s) then 'bad'
+                                     else 'park' end as grp
+              from vehicle_log where date between %(lo)s and %(to)s and {col} <> ''),
+            l as (select distinct on (key) key, date as ld, grp as lg from g order by key, date desc),
+            b as (select g.key, max(g.date) as brk from g join l on l.key = g.key where g.grp <> l.lg group by g.key)
+            select l.key, l.lg, l.ld, min(g.date) as since
+            from l join g on g.key = l.key left join b on b.key = l.key
+            where g.date > coalesce(b.brk, '') group by l.key, l.lg, l.ld""",
+                        {"rd": ready, "nr": bad, "lo": lo, "to": to})
+        for r in rows:
+            out.setdefault(r["key"], {})[part] = [r["lg"], r["since"], r["ld"]]
+    return out
 
 
 # ===================== แก้ไขข้อมูลคน / รถ =====================

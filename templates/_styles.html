@@ -19,6 +19,10 @@
   --ok:#008a17; --warn:#f2a600; --bad:#dc3c3d; --idle:#8c8c8c; --vs-wh:#257de0;
   --ok-bg:#e6f4e8; --warn-bg:#fff4d6; --bad-bg:#fde7e7;
   --dirty:#fff6dc;
+  /* ตารางรายวันรถ: พื้น / ตัวอักษร ของแต่ละสถานะ */
+  --vg-ok:#dff2e3; --vg-ok-i:#0b5d1e; --vg-wh:#c9ddf7; --vg-wh-i:#123f78; --vg-br:#e1ebfb; --vg-br-i:#123f78;
+  --vg-cm:#dc3c3d; --vg-pm:#e8710a; --vg-acc:#7d1d1d; --vg-bd:#a51d4a; --vg-gps:#9c27b0; --vg-on-i:#ffffff;
+  --vg-park:#e4e4e4; --vg-park-i:#333333; --vg-chk:#fff1b8; --vg-chk-i:#5c4400;
   --shadow:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.05);
 }
 @media (prefers-color-scheme: dark){
@@ -29,6 +33,9 @@
     --st-W:#0aac23; --st-PL:#338ced; --st-WH:#e76624; --st-AL:#9887ef; --st-SL:#d28e05; --st-OFF:#6e6e6e; --st-LWP:#e8618c; --st-CCL:#2bbfae; --st-อบรม:#7986cb;
     --ok:#0aac23; --warn:#d28e05; --bad:#eb6263; --idle:#6e6e6e; --vs-wh:#338ced;
     --ok-bg:#12301a; --warn-bg:#352a0c; --bad-bg:#3a1616; --dirty:#2e2810;
+    --vg-ok:#1d3a24; --vg-ok-i:#9fe0ae; --vg-wh:#1c3150; --vg-wh-i:#a9c8f5; --vg-br:#222f45; --vg-br-i:#b9cdf0;
+    --vg-cm:#c43536; --vg-pm:#b85a0a; --vg-acc:#6b1a1a; --vg-bd:#8f1b42; --vg-gps:#86239a; --vg-on-i:#ffffff;
+    --vg-park:#343a37; --vg-park-i:#d0d6d2; --vg-chk:#4a3f12; --vg-chk-i:#f3e3a0;
     --page-bg:linear-gradient(var(--page),var(--page)); --hdr-bg:var(--surface); --ghead-bg:var(--surface-2);
     --tab-1:#2a2540; --tab-2:#1d2a3a; --tab-3:#3a2a1f; --tab-4:#1d3328; --tab-5:#3a2030; --tab-6:#3a3418;
     --soft-shadow:0 1px 2px rgba(0,0,0,.4);
@@ -41,6 +48,9 @@
   --st-W:#0aac23; --st-PL:#338ced; --st-WH:#e76624; --st-AL:#9887ef; --st-SL:#d28e05; --st-OFF:#6e6e6e; --st-LWP:#e8618c; --st-CCL:#2bbfae; --st-อบรม:#7986cb;
   --ok:#0aac23; --warn:#d28e05; --bad:#eb6263; --idle:#6e6e6e; --vs-wh:#338ced;
   --ok-bg:#12301a; --warn-bg:#352a0c; --bad-bg:#3a1616; --dirty:#2e2810;
+  --vg-ok:#1d3a24; --vg-ok-i:#9fe0ae; --vg-wh:#1c3150; --vg-wh-i:#a9c8f5; --vg-br:#222f45; --vg-br-i:#b9cdf0;
+  --vg-cm:#c43536; --vg-pm:#b85a0a; --vg-acc:#6b1a1a; --vg-bd:#8f1b42; --vg-gps:#86239a; --vg-on-i:#ffffff;
+  --vg-park:#343a37; --vg-park-i:#d0d6d2; --vg-chk:#4a3f12; --vg-chk-i:#f3e3a0;
   --page-bg:linear-gradient(var(--page),var(--page)); --hdr-bg:var(--surface); --ghead-bg:var(--surface-2);
   --tab-1:#2a2540; --tab-2:#1d2a3a; --tab-3:#3a2a1f; --tab-4:#1d3328; --tab-5:#3a2030; --tab-6:#3a3418;
   --soft-shadow:0 1px 2px rgba(0,0,0,.4);
@@ -395,6 +405,42 @@ nav.tabs button[data-tab="assign"].on{background:var(--accent)}
 #vsTable th.grp-h{background:color-mix(in srgb,var(--accent) 14%,var(--surface-2))}
 #vsTable th.grp-t{background:color-mix(in srgb,var(--st-PL) 14%,var(--surface-2))}
 .toolbar.vsf select{min-width:110px}
+/* ตารางรายวันรถ (แบบชีต) */
+.vgwrap{max-height:75vh;overflow:auto}
+table.vg{border-collapse:separate;border-spacing:0;font-size:13px}
+table.vg th,table.vg td{white-space:nowrap;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:3px 7px;height:32px;text-align:center}
+table.vg thead th{position:sticky;top:0;z-index:2;background:var(--surface-2);font-weight:700}
+table.vg thead tr:nth-child(2) th{top:34px}
+table.vg thead th small{font-weight:400;color:var(--ink-2)}
+table.vg th.dh{border-bottom:1px solid var(--line-strong)}
+table.vg .pt{border-right:2px solid var(--line-strong)}
+table.vg td.vc{width:78px;min-width:78px;max-width:78px;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:12px;padding:3px 4px}
+table.vg td.vc.na{background:repeating-linear-gradient(45deg,transparent 0 5px,var(--line) 5px 6px)}
+table.vg .sl0,table.vg .sl1{position:sticky;z-index:1;background:var(--surface);font-weight:700}
+table.vg .sl0{left:0;min-width:110px;max-width:110px;overflow:hidden;text-overflow:ellipsis}
+table.vg .sl1{left:110px;min-width:58px;font-size:15px;box-shadow:inset -2px 0 0 var(--line-strong)}
+table.vg thead th.sl0,table.vg thead th.sl1{z-index:4;background:var(--surface-2)}
+table.vg td.sb{border-left:2px solid var(--line-strong);text-align:left}
+table.vg td.sr{text-align:left;background:var(--surface)}
+table.vg td.num{text-align:right;font-variant-numeric:tabular-nums}
+table.vg td.num .bad{color:var(--bad);font-weight:700}
+table.vg .tl{margin-top:2px;font-size:12px;color:var(--ink-2)}
+table.vg th.gh{border-bottom:1px solid var(--line-strong)}
+table.vg .sk{font-weight:700}
+table.vg .sk.bad{color:var(--bad)} table.vg .sk.ok{color:var(--ok)} table.vg .sk.park{color:var(--ink-2)}
+table.vg .pill{display:inline-block;border-radius:5px;padding:0 6px;font-weight:700;font-size:12px}
+table.vg tbody tr:hover td:not(.vc){background:var(--surface-2)}
+@media (max-width:640px){table.vg .sl0{min-width:70px;max-width:70px}table.vg .sl1{left:70px}}
+@media (min-width:900px){
+  table.vg .sr{position:sticky;right:0;z-index:1;min-width:150px;box-shadow:inset 2px 0 0 var(--line-strong)}
+  table.vg thead th.sr{z-index:3}
+}
+.vgk{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line-strong);flex:none}
+.k-ok{background:var(--vg-ok);color:var(--vg-ok-i)} .k-wh{background:var(--vg-wh);color:var(--vg-wh-i)} .k-br{background:var(--vg-br);color:var(--vg-br-i)}
+.k-cm{background:var(--vg-cm);color:var(--vg-on-i)} .k-pm{background:var(--vg-pm);color:var(--vg-on-i)} .k-acc{background:var(--vg-acc);color:var(--vg-on-i)}
+.k-bd{background:var(--vg-bd);color:var(--vg-on-i)} .k-gps{background:var(--vg-gps);color:var(--vg-on-i)}
+.k-park{background:var(--vg-park);color:var(--vg-park-i)} .k-chk{background:var(--vg-chk);color:var(--vg-chk-i)}
+.fpop .fp-l label .vgk{margin-right:2px}
 /* กล่องยืนยัน */
 dialog.askdlg{max-width:440px;width:calc(100% - 32px)}
 dialog.askdlg .db{display:block}

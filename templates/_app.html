@@ -815,9 +815,9 @@ function renderDashVehicles() {
     if (V_NOTREADY.includes(r[2])) repairNow.push({ vno: r[1], part: 'หัว', plate: v.head, s: r[2], note: r[3] });
     if (V_NOTREADY.includes(r[4])) repairNow.push({ vno: r[1], part: 'หาง', plate: v.tail, s: r[4], note: r[5] });
   });
-  const pct = (c) => pctOf(c, V_READY);
+  const gdays = days.length > VG_MAX_DAYS ? days.slice(-VG_MAX_DAYS) : days;
+  const gNote = gdays.length < days.length ? ` · ตารางแสดง ${VG_MAX_DAYS} วันล่าสุดของช่วง (${thDate(gdays[0])} – ${thDate(to)})` : '';
   const grpNote = `งานคลัง = คลังยืม, ช่วยคลัง · ไม่พร้อมใช้งาน = ${V_NOTREADY.join(', ')}`;
-  const lastCell = (l) => l ? `<span class="dot" style="background:${vColor(l.s)}"></span> ${esc(l.s)}${l.note ? `<br><small class="muted">${esc(l.note)}</small>` : ''}` : '<span class="muted">-</span>';
   const ld = lastDay ? thDate(lastDay) : 'ไม่มีบันทึก';
   const rtile = (part, c, ok) => tile(`${part} ${ok ? 'พร้อมปฏิบัติงาน' : 'ไม่พร้อมใช้งาน'}`, pctOf(c, ok ? V_READY : V_NOTREADY),
     cssVar(ok ? '--ok' : '--bad'), `${sumOf(c, ok ? V_READY : V_NOTREADY)} จาก ${sumOf(c, VST)} คัน · ${ld}`);
@@ -853,64 +853,216 @@ function renderDashVehicles() {
       <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ไม่พร้อมใช้งาน</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
-    <div class="card"><h3>สรุปรายคัน</h3><div class="sub">จำนวนวันในแต่ละสถานะ แยกหัว / หาง</div>
+    <div class="card"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงหมายเหตุ (ถ้ามี) หรือสถานะ · ชี้ที่ช่องเพื่อดูรายละเอียด · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
         <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
         <label class="muted">ประเภท</label>${mselHtml('vsType', [...new Set(vehicles.map((v) => v.vtype).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th')).map((x) => ({ v: x })))}
         <div class="q4"><input type="search" id="vsQ" placeholder="ค้นหา เบอร์รถ / ทะเบียน"></div>
+        <button class="btn sm hidden" id="vsClear">ล้างตัวกรองคอลัมน์</button>
         <span class="muted cnt-r" id="vsCount"></span>
       </div>
-      <div class="tscroll" style="max-height:70vh"><table class="t" id="vsTable"></table></div></div>`;
-  const usedAll = {}; Object.values(per).forEach((p) => [p.h, p.t].forEach((c) => Object.keys(c).forEach((x) => { usedAll[x] = 1; })));
-  S.vsCtx = { vehicles, per, pct, lastCell, cols: vstUsed(usedAll) };
-  const F = S.vsF || (S.vsF = { part: '', states: [], types: [], q: '' });
+      <div class="legend">${VST.map((x) => `<span><i class="vgk k-${VG_KEY[x]}"></i>${esc(x)}</span>`).join('')}</div>
+      <div class="tscroll vgwrap" id="vgWrap"><table class="vg" id="vsTable"></table></div></div>`;
+  S.vsCtx = vgContext(vehicles, per, rows, gdays, data.streaks || {});
+  const F = S.vsF || (S.vsF = { part: '', states: [], types: [], q: '', cf: {}, sort: null });
+  F.cf = F.cf || {};
+  Object.keys(F.cf).forEach((c) => { if (c.startsWith('d|') && !gdays.includes(c.split('|')[1])) delete F.cf[c]; });
   $('vsPart').value = F.part; $('vsQ').value = F.q;
   $('vsPart').onchange = (e) => { F.part = e.target.value; renderVSummary(); };
   bindMsel('vsState', 'ทั้งหมด', () => F.states, (v) => { F.states = v; renderVSummary(); });
   bindMsel('vsType', 'ทุกประเภท', () => F.types, (v) => { F.types = v; renderVSummary(); });
   $('vsQ').oninput = (e) => { F.q = e.target.value; renderVSummary(); };
+  $('vsClear').onclick = () => { F.cf = {}; F.sort = null; renderVSummary(); };
+  $('vsTable').onclick = (e) => {
+    const fb = e.target.closest('.fbtn'); if (!fb) return;
+    e.stopPropagation();
+    const pop = $('fpop'), at = 'vg' + fb.dataset.vgc;
+    const same = !pop.classList.contains('hidden') && pop.dataset.at === at;
+    closeFilter();
+    if (!same) { pop.dataset.at = at; openVgFilter(fb.dataset.vgc, fb); } else pop.dataset.at = '';
+  };
+  $('vgWrap').addEventListener('scroll', () => { if ($('fpop').dataset.at && $('fpop').dataset.at.startsWith('vg')) { closeFilter(); $('fpop').dataset.at = ''; } }, { passive: true });
   renderVSummary();
+  const wrap = $('vgWrap'); wrap.scrollLeft = wrap.scrollWidth;   // เริ่มที่วันล่าสุด (เหมือนเลื่อนชีตไปขวาสุด)
   // กราฟรวมเป็นกลุ่ม (สถานะมีหลายแบบ ถ้าแยกทุกสีจะอ่านยาก) - ตัวเลขรายสถานะดูในตารางสรุปรายคัน
   const gsets = (o) => VGRP.map((g) => ({ label: g.label, data: days.map((_, i) => g.s.reduce((a, x) => a + o.perDay[x][i], 0)), backgroundColor: cssVar(g.v) }));
   drawChart('chVH', days.map(shortDay), gsets(H));
   drawChart('chVT', days.map(shortDay), gsets(T));
 }
 
-/** ตารางสรุปรายคัน (กรองได้: หัว/หาง, สถานะล่าสุด, ประเภท, ค้นหา) */
-function renderVSummary() {
-  const { vehicles, per, pct, lastCell, cols } = S.vsCtx, F = S.vsF;
+/* ---------- ตารางรายวันแบบชีต (สรุปรายคัน) ---------- */
+const VG_KEY = { 'ปฏิบัติงาน': 'ok', 'ช่วยคลัง': 'wh', 'คลังยืม': 'br', CM: 'cm', PM: 'pm', 'ซ่อมอุบัติเหตุ': 'acc', BreakDown: 'bd', 'ซ่อม+เช็ค GPS': 'gps', 'จอด': 'park', 'เช็คสภาพรถ': 'chk' };
+const VG_GRP_LABEL = { ok: 'พร้อม', bad: 'ไม่พร้อม', park: 'จอด' };
+const VG_MAX_DAYS = 62;
+const VG_NUM = { ready: 'พร้อม', park: 'จอด', bad: 'ไม่พร้อม', pct: '% พร้อม' };
+
+/** เตรียมข้อมูลตาราง: ช่องรายวันของแต่ละคัน + สรุปหัว/หาง (คิดครั้งเดียวต่อการโหลด) */
+function vgContext(vehicles, per, rows, gdays, streaks) {
+  const cell = {};
+  rows.forEach(([d, key, hs, hn, ts, tn]) => { (cell[key] = cell[key] || {})[d] = [hs, hn, ts, tn]; });
+  const stats = {};
+  vehicles.forEach((v) => {
+    const p = per[v.key] || { h: {}, t: {} };
+    const one = (part) => {
+      const c = p[part] || {}, l = part === 'h' ? p.lh : p.lt;
+      const ready = sumOf(c, V_READY), bad = sumOf(c, V_NOTREADY), park = sumOf(c, V_OTHER), n = ready + bad + park;
+      const sk = (streaks[v.key] || {})[part] || null;   // [กลุ่ม, ตั้งแต่, วันล่าสุด]
+      return { ready, bad, park, n, pct: n ? Math.round(ready * 1000 / n) / 10 : null, l, sk, days: sk ? daysBetween(sk[1], sk[2]).length : 0 };
+    };
+    stats[v.key] = { h: one('h'), t: one('t') };
+  });
+  return { vehicles, cell, stats, days: gdays };
+}
+const vgPart = () => (S.vsF.part === 't' ? 't' : 'h');
+/** ค่าในคอลัมน์ (ใช้กรอง) */
+function vgVal(v, col) {
+  if (col === 'sup') return v.sup || '';
+  if (col === 'vno') return v.vno || '';
+  if (col === 'type') return v.vtype || '';
+  const st = S.vsCtx.stats[v.key][vgPart()];
+  if (col === 'last') return st.l ? st.l.s : '';
+  if (col === 'streak') return st.sk ? (st.sk[0] === 'park' ? 'จอด / เช็คสภาพรถ' : VG_GRP_LABEL[st.sk[0]]) : '';
+  if (col in VG_NUM) return col === 'pct' ? (st.pct == null ? -1 : st.pct) : st[col];
+  const [, d, part] = col.split('|');
+  const r = (S.vsCtx.cell[v.key] || {})[d];
+  return r ? (part === 'h' ? r[0] : r[2]) || '' : '';
+}
+function vgCmp(a, b, col) {
+  if (col === 'streak') {   // ไม่พร้อม -> จอด -> พร้อม แล้วนานสุดก่อน
+    const k = (v) => { const st = S.vsCtx.stats[v.key][vgPart()]; return st.sk ? { bad: 0, park: 1, ok: 2 }[st.sk[0]] * 100000 - st.days : 1e9; };
+    return k(a) - k(b);
+  }
+  const x = vgVal(a, col), y = vgVal(b, col);
+  if (typeof x === 'number') return x - y;
+  if (x === '' && y !== '') return 1;
+  if (y === '' && x !== '') return -1;
+  if (VG_KEY[x] && VG_KEY[y]) return VST.indexOf(x) - VST.indexOf(y);
+  return String(x).localeCompare(String(y), 'th', { numeric: true });
+}
+/** แถวที่ผ่านตัวกรองทั้งหมด (ยกเว้นคอลัมน์ except) */
+function vgRows(except) {
+  const { vehicles, stats } = S.vsCtx, F = S.vsF;
   const q = F.q.trim().toLowerCase();
-  const showH = F.part !== 't', showT = F.part !== 'h';
-  const list = vehicles.filter((v) => {
-    const p = per[v.key] || {};
+  return vehicles.filter((v) => {
     if (F.types.length && !F.types.includes(v.vtype)) return false;
     if (q && ![v.vno, v.head, v.tail, v.sup].some((x) => String(x || '').toLowerCase().includes(q))) return false;
     if (F.part === 't' && !hasTail(v)) return false;
     if (F.states.length) {
-      const hs = F.states.includes(p.lh && p.lh.s), ts = hasTail(v) && F.states.includes(p.lt && p.lt.s);
-      if (F.part === 'h') return hs;
-      if (F.part === 't') return ts;
-      return hs || ts;
+      const st = stats[v.key];
+      const hs = F.states.includes(st.h.l && st.h.l.s), ts = hasTail(v) && F.states.includes(st.t.l && st.t.l.s);
+      if (F.part === 'h' ? !hs : F.part === 't' ? !ts : !(hs || ts)) return false;
     }
-    return true;
+    return Object.keys(F.cf).every((c) => c === except || F.cf[c].has(vgVal(v, c)));
   });
-  const n = cols.length + 3;
-  const side = (plate, c, l, show) => show
-    ? `<td>${esc(plate)}</td>${cols.map((s) => `<td class="num">${c[s] || ''}</td>`).join('')}<td class="num">${pct(c)}</td><td>${lastCell(l)}</td>`
-    : `<td colspan="${n}" class="muted">ไม่มีหาง</td>`;
-  const sub = () => `<th>ทะเบียน</th>${cols.map((s) => `<th class="num">${s}</th>`).join('')}<th class="num" title="วันที่ ${V_READY.join(' / ')} ÷ วันที่มีบันทึก">% พร้อม</th><th>ล่าสุด</th>`;
-  $('vsTable').innerHTML = `<thead class="two">
-      <tr><th rowspan="2" class="sl">รถ</th><th rowspan="2">ประเภท</th><th rowspan="2">หัวหน้างาน</th>
-        ${showH ? `<th colspan="${n}" class="grp-h">หัว</th>` : ''}${showT ? `<th colspan="${n}" class="grp-t">หาง</th>` : ''}</tr>
-      <tr>${showH ? sub() : ''}${showT ? sub() : ''}</tr>
-    </thead><tbody>
-    ${list.map((v) => {
-      const p = per[v.key] || { h: {}, t: {}, lh: null, lt: null };
-      return `<tr><td class="sl"><b>${esc(v.vno)}</b></td><td>${esc(v.vtype)}</td><td>${esc(v.sup)}</td>
-        ${showH ? side(v.head, p.h, p.lh, true) : ''}${showT ? side(v.tail, p.t, p.lt, hasTail(v)) : ''}</tr>`;
-    }).join('') || `<tr><td colspan="${3 + (showH ? n : 0) + (showT ? n : 0)}" class="muted">ไม่พบรายการ</td></tr>`}</tbody>`;
-  $('vsCount').textContent = `${list.length} / ${vehicles.length} คัน`;
+}
+
+function renderVSummary() {
+  const ctx = S.vsCtx, F = S.vsF;
+  const parts = F.part === 'h' ? ['h'] : F.part === 't' ? ['t'] : ['h', 't'];
+  const both = parts.length === 2;
+  let list = vgRows(null);
+  if (F.sort) list = list.slice().sort((a, b) => vgCmp(a, b, F.sort.c) * F.sort.dir || 0);
+  const nf = Object.keys(F.cf).length;
+  $('vsClear').classList.toggle('hidden', !nf && !F.sort);
+  const th = (col, label, cls, extra) => {
+    const on = !!F.cf[col], s = F.sort && F.sort.c === col ? (F.sort.dir === 1 ? ' ↑' : ' ↓') : '';
+    return `<th class="${cls || ''}"${extra || ''}><span class="th-in">${label}${s}<button class="fbtn${on ? ' on' : ''}" data-vgc="${esc(col)}" title="ตัวกรอง / เรียง" aria-label="ตัวกรอง">${on ? FUNNEL : '▾'}</button></span></th>`;
+  };
+  const PL = { h: 'หัว', t: 'หาง' };
+  const dayHead = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${dd} - ${TH_MONTH[m - 1]} <small>(${TH_DOW[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()]})</small>`; };
+  const two = (v, f) => both && hasTail(v) ? `${f('h')}<div class="tl">${f('t')}</div>` : f(both ? 'h' : parts[0]);
+  const lastTxt = (st, part, v) => {
+    if (!st.l) return '<span class="muted">-</span>';
+    return `${both ? `<small class="muted">${PL[part]}</small> ` : ''}<span class="pill k-${VG_KEY[st.l.s]}">${esc(st.l.s)}</span>${st.l.note ? ` <small>${esc(st.l.note)}</small>` : ''}`;
+  };
+  const skTxt = (st) => st.sk ? `<b class="sk ${st.sk[0]}">${st.sk[0] === 'park' && st.l && st.l.s === 'เช็คสภาพรถ' ? 'เช็คสภาพรถ' : VG_GRP_LABEL[st.sk[0]]} ${st.days} วัน</b> <small class="muted">ตั้งแต่ ${thDate(st.sk[1]).replace(/ \d{4}$/, '')}</small>` : '<span class="muted">-</span>';
+  const num = (v, col) => two(v, (p) => { const st = ctx.stats[v.key][p]; const x = col === 'pct' ? (st.pct == null ? '-' : st.pct + '%') : (st[col] || (st.n ? 0 : '')); return `<span${col === 'bad' && st.bad ? ' class="bad"' : ''}>${x}</span>`; });
+
+  $('vsTable').innerHTML = `<thead>
+    <tr>${th('sup', 'หัวหน้างาน', 'sl0', ' rowspan="2"')}${th('vno', 'เบอร์รถ', 'sl1', ' rowspan="2"')}<th rowspan="2">หัว</th><th rowspan="2">หาง</th>${th('type', 'ประเภท', '', ' rowspan="2"')}
+      ${ctx.days.map((d) => `<th class="dh" colspan="${parts.length}">${dayHead(d)}</th>`).join('')}
+      ${th('last', 'ล่าสุด', 'sb', ' rowspan="2"')}${th('streak', 'ติดต่อกัน', 'sr', ' rowspan="2"')}<th colspan="4" class="gh">จำนวนวันในช่วงที่เลือก${both ? ' <small>(บรรทัดล่าง = หาง)</small>' : ''}</th></tr>
+    <tr>${ctx.days.map((d) => parts.map((p) => th(`d|${d}|${p}`, PL[p], 'dp' + (p === 't' ? ' pt' : ''))).join('')).join('')}
+      ${Object.keys(VG_NUM).map((c) => th(c, VG_NUM[c], 'num')).join('')}</tr>
+  </thead><tbody>${list.map((v) => {
+    const cells = ctx.cell[v.key] || {};
+    return `<tr><td class="sl0">${esc(v.sup)}</td><td class="sl1">${esc(v.vno)}</td><td>${esc(v.head)}</td><td>${esc(v.tail)}</td><td>${esc(v.vtype)}</td>
+      ${ctx.days.map((d) => parts.map((p) => {
+        if (p === 't' && !hasTail(v)) return '<td class="vc na"></td>';
+        const r = cells[d]; const st = r && (p === 'h' ? r[0] : r[2]), nt = r && (p === 'h' ? r[1] : r[3]);
+        if (!st) return `<td class="vc${p === 't' ? ' pt' : ''}"></td>`;
+        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}" title="${esc(thDate(d) + ' ' + PL[p] + ': ' + st + (nt ? ' · ' + nt : ''))}">${esc(nt || st)}</td>`;
+      }).join('')).join('')}
+      <td class="sb">${two(v, (p) => lastTxt(ctx.stats[v.key][p], p, v))}</td><td class="sr">${two(v, (p) => skTxt(ctx.stats[v.key][p]))}</td>
+      ${Object.keys(VG_NUM).map((c) => `<td class="num">${num(v, c)}</td>`).join('')}</tr>`;
+  }).join('') || `<tr><td colspan="${11 + ctx.days.length * parts.length}" class="muted" style="text-align:left">ไม่พบรายการ</td></tr>`}</tbody>`;
+  $('vsCount').textContent = `${list.length} / ${ctx.vehicles.length} คัน` + (nf ? ` · กรอง ${nf} คอลัมน์` : '');
+}
+
+/** ตัวกรอง/เรียงที่หัวคอลัมน์ของตารางรายวัน (หน้าตาเดียวกับหน้าข้อมูลรถ) */
+function openVgFilter(col, btn) {
+  const F = S.vsF;
+  const numeric = col in VG_NUM;
+  const counts = new Map();
+  if (!numeric) {
+    vgRows(col).forEach((v) => { const t = vgVal(v, col); counts.set(t, (counts.get(t) || 0) + 1); });
+    if (F.cf[col]) F.cf[col].forEach((t) => { if (!counts.has(t)) counts.set(t, 0); });
+  }
+  const order = (x) => (VG_KEY[x] ? VST.indexOf(x) : col === 'streak' ? ['ไม่พร้อม', 'จอด', 'พร้อม'].indexOf(x) : null);
+  const opts = [...counts.keys()].sort((a, b) => {
+    if (a === '') return 1; if (b === '') return -1;
+    const oa = order(a), ob = order(b);
+    return oa != null && ob != null && oa >= 0 && ob >= 0 ? oa - ob : String(a).localeCompare(String(b), 'th', { numeric: true });
+  }).map((v) => ({ v, label: v === '' ? '(ว่าง)' : v, n: counts.get(v) }));
+  const cur = F.cf[col], sort = F.sort;
+  const title = col.startsWith('d|') ? thDate(col.split('|')[1]) + ' · ' + (col.endsWith('|t') ? 'หาง' : 'หัว')
+    : { sup: 'หัวหน้างาน', vno: 'เบอร์รถ', type: 'ประเภท', last: 'สถานะล่าสุด', streak: 'ติดต่อกัน' }[col] || VG_NUM[col];
+  const [l1, l2] = col === 'streak' ? ['ไม่พร้อมนานสุดก่อน', 'กลับด้าน'] : numeric ? ['น้อย → มาก', 'มาก → น้อย'] : ['เรียง ก→ฮ / 0→9', 'เรียง ฮ→ก / 9→0'];
+  const pop = $('fpop');
+  pop.innerHTML = `
+    <div class="fp-h">${esc(title)}</div>
+    <div class="fp-sort">
+      <button class="btn sm${sort && sort.c === col && sort.dir === 1 ? ' on' : ''}" data-sort="1">${l1}</button>
+      <button class="btn sm${sort && sort.c === col && sort.dir === -1 ? ' on' : ''}" data-sort="-1">${l2}</button>
+    </div>
+    ${numeric ? '<div style="height:8px"></div>' : `${opts.length > 8 ? '<div class="fp-s"><input type="search" placeholder="ค้นหาค่าในคอลัมน์"></div>' : '<div style="height:8px"></div>'}
+    <div class="fp-a"><a data-all="1">เลือกทั้งหมด</a><a data-all="0">ล้าง</a></div>
+    <div class="fp-l">${opts.map((o, i) => `<label data-txt="${esc(String(o.label).toLowerCase())}"><input type="checkbox" data-i="${i}" ${!cur || cur.has(o.v) ? 'checked' : ''}>${VG_KEY[o.v] ? `<i class="vgk k-${VG_KEY[o.v]}"></i>` : ''}<span class="v">${esc(o.label)}</span><span class="n">${o.n}</span></label>`).join('') || '<div class="muted" style="padding:8px">ไม่มีข้อมูล</div>'}</div>
+    <div class="fp-f"><button class="btn sm" data-act="cancel">ยกเลิก</button><button class="btn sm primary" data-act="ok">ตกลง</button></div>`}`;
+  pop.classList.remove('hidden');
+  const r = btn.getBoundingClientRect();
+  const w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+  pop.style.top = (r.bottom + 4 + h > window.innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+  const boxes = () => [...pop.querySelectorAll('.fp-l label:not(.hidden) input')];
+  const search = pop.querySelector('.fp-s input');
+  if (search) {
+    search.focus();
+    search.addEventListener('input', () => {
+      const q = search.value.trim().toLowerCase();
+      pop.querySelectorAll('.fp-l label').forEach((l) => l.classList.toggle('hidden', !!q && !l.dataset.txt.includes(q)));
+    });
+  }
+  pop.onclick = (e) => {
+    const a = e.target.closest('[data-all]');
+    if (a) { boxes().forEach((b) => { b.checked = a.dataset.all === '1'; }); return; }
+    const so = e.target.closest('[data-sort]');
+    if (so) {
+      const dir = +so.dataset.sort;
+      F.sort = sort && sort.c === col && sort.dir === dir ? null : { c: col, dir };
+      closeFilter(); $('fpop').dataset.at = ''; renderVSummary(); return;
+    }
+    const act = e.target.closest('[data-act]');
+    if (!act) return;
+    if (act.dataset.act === 'ok') {
+      const all = [...pop.querySelectorAll('.fp-l input')];
+      const picked = all.filter((b) => b.checked).map((b) => opts[+b.dataset.i].v);
+      if (picked.length === all.length) delete F.cf[col]; else F.cf[col] = new Set(picked);
+      renderVSummary();
+    }
+    closeFilter(); $('fpop').dataset.at = '';
+  };
 }
 
 /* ---------- Driver ratio ---------- */

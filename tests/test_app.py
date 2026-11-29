@@ -533,3 +533,22 @@ def test_vehicle_summary_rows_are_not_vehicles(fake):
     service.save_vehicle_log("admin", "2026-09-05", [{"key": "R01", "status": "จอด"}])
     with pytest.raises(service.AppError):          # มีรายการค้าง -> ต้องส่งไปชีตก่อน
         sync.reload_master("vehicles", sh=fake)
+
+
+def test_vehicle_streaks(fake):
+    """ติดต่อกันกี่วัน: นับเฉพาะวันที่มีบันทึก วันว่างไม่ตัดช่วง และนับข้ามช่วงที่เลือกได้"""
+    save = lambda d, s, t="": service.save_vehicle_log("admin", d, [{"key": "R01", "status": s, "tstatus": t or s}])  # noqa: E731
+    save("2026-10-20", "ปฏิบัติงาน")
+    save("2026-10-25", "จอด")
+    save("2026-10-28", "CM", "ปฏิบัติงาน")
+    save("2026-11-01", "PM", "ปฏิบัติงาน")      # CM -> PM ยังเป็นกลุ่มไม่พร้อม
+    save("2026-11-05", "ซ่อมอุบัติเหตุ", "จอด")   # 2-4 พ.ย. ไม่มีบันทึก ไม่ตัดช่วง
+    service.save_vehicle_log("admin", "2026-11-05", [{"key": "R02", "status": "ช่วยคลัง"}])
+    d = service.get_dashboard("2026-11-01", "2026-11-05")
+    st = d["streaks"]
+    assert st["R01"]["h"] == ["bad", "2026-10-28", "2026-11-05"]
+    assert st["R01"]["t"] == ["park", "2026-11-05", "2026-11-05"]
+    assert st["R02"]["h"] == ["ok", "2026-11-05", "2026-11-05"]
+    assert "t" not in st["R02"]
+    # ดูถึงวันที่ 30 ต.ค. -> ยังเป็น CM ตั้งแต่ 28 ต.ค.
+    assert service.get_dashboard("2026-10-01", "2026-10-30")["streaks"]["R01"]["h"] == ["bad", "2026-10-28", "2026-10-28"]
