@@ -789,20 +789,21 @@ function renderDashPeople() {
 }
 
 /* ---------- ตัวเลือกหลายรายการ (กดแล้วมีช่องติ๊ก) ---------- */
-/** opts = [{ v, dot? }]  quick = [[ป้าย, [ค่า...]]] ปุ่มเลือกด่วน */
+/** opts = [{ v, l?, dot? }] (l = ข้อความที่แสดง ถ้าไม่ใส่ใช้ v)  quick = [[ป้าย, [ค่า...]]] ปุ่มเลือกด่วน */
 function mselHtml(id, opts, quick) {
   const qk = [...(quick || []).map(([l, list]) => `<button type="button" class="chip" data-qk="${esc(list.join('|'))}">${esc(l)}</button>`),
     '<button type="button" class="chip" data-qk="">ล้าง</button>'].join('');
   return `<details class="msel" id="${id}"><summary></summary><div class="pop"><div class="qk">${qk}</div>` +
-    opts.map((o) => `<label><input type="checkbox" value="${esc(o.v)}">${o.dot ? `<span class="dot" style="background:${o.dot}"></span>` : ''}${esc(o.v)}</label>`).join('') + '</div></details>';
+    opts.map((o) => `<label><input type="checkbox" value="${esc(o.v)}">${o.dot ? `<span class="dot" style="background:${o.dot}"></span>` : ''}${esc(o.l || o.v)}</label>`).join('') + '</div></details>';
 }
 function bindMsel(id, allLabel, get, set) {
   const el = $(id);
   const sync = () => {
     const cur = get();
     el.querySelectorAll('input').forEach((i) => { i.checked = cur.includes(i.value); });
-    el.querySelector('summary').textContent = !cur.length ? allLabel : cur.length <= 2 ? cur.join(', ') : `เลือก ${cur.length} รายการ`;
-    el.classList.toggle('on', cur.length > 0);
+    const lbl = [...el.querySelectorAll('input:checked')].map((i) => i.parentElement.textContent.trim());
+    el.querySelector('summary').textContent = !lbl.length ? allLabel : lbl.length <= 2 ? lbl.join(', ') : `เลือก ${lbl.length} รายการ`;
+    el.classList.toggle('on', lbl.length > 0);
   };
   el.addEventListener('change', () => { set([...el.querySelectorAll('input:checked')].map((i) => i.value)); sync(); });
   el.addEventListener('click', (e) => {
@@ -1627,6 +1628,7 @@ function assignSlots() {
   return a.rows.map((r) => ({ row: r.row, key: r.key, vno: r.cells[c.VNO], seq: r.cells[c.SEQ], name: r.cells[c.NAME],
     plate: r.cells[c.PLATE], vtype: r.cells[c.VTYPE] }));
 }
+const A_CNT = [['two', 'ขับ 2 คน'], ['one', 'ขับ 1 คน'], ['none', 'ไม่มีคนขับ']];
 function renderAssign() {
   const a = S.boot && S.boot.assign;
   if (!a || !a.loaded) {
@@ -1643,14 +1645,24 @@ function renderAssign() {
   const groups = new Map();
   slots.forEach((x) => { if (!groups.has(x.vno)) groups.set(x.vno, []); groups.get(x.vno).push(x); });
   groups.forEach((ss) => ss.sort((x, y) => (parseFloat(x.seq) || 0) - (parseFloat(y.seq) || 0)));
-  const q = $('aSearch').value.trim().toLowerCase(), fl = $('aFilter').value;
+  const q = $('aSearch').value.trim().toLowerCase();
   const types = [...new Set(slots.map((x) => x.vtype).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
-  const tcur = $('aType').value;
-  $('aType').innerHTML = '<option value="">ทุกประเภทรถ</option>' + types.map((t) => `<option${t === tcur ? ' selected' : ''}>${esc(t)}</option>`).join('');
-  const ty = types.includes(tcur) ? tcur : '';
-  const tslots = ty ? slots.filter((x) => x.vtype === ty) : slots;   // ตัวเลขด้านบนนับตามประเภทรถที่เลือก
+  const AF = S.aF || (S.aF = { cnt: [], types: [] });
+  if (!$('aFilter')) {   // ตัวกรองจำนวนคนขับ (เลือกได้หลายข้อ)
+    $('aFilterBox').innerHTML = mselHtml('aFilter', A_CNT.map(([v, l]) => ({ v, l })));
+    bindMsel('aFilter', 'ทุกคัน', () => AF.cnt, (v) => { AF.cnt = v; renderAssign(); });
+  }
+  if (S.aTypesKey !== types.join('|')) {   // สร้างใหม่เฉพาะตอนรายการประเภทเปลี่ยน (ไม่ให้กล่องปิดเองระหว่างติ๊ก)
+    S.aTypesKey = types.join('|');
+    AF.types = AF.types.filter((t) => types.includes(t));
+    $('aTypeBox').innerHTML = mselHtml('aType', types.map((v) => ({ v })));
+    bindMsel('aType', 'ทุกประเภทรถ', () => AF.types, (v) => { AF.types = v; renderAssign(); });
+  }
+  const tsel = AF.types, cf = AF.cnt;
+  const tslots = tsel.length ? slots.filter((x) => tsel.includes(x.vtype)) : slots;   // ตัวเลขด้านบนนับตามประเภทรถที่เลือก
   const filled = tslots.filter((x) => x.name).length;
-  $('aChips').innerHTML = `<span class="chip">${ty ? esc(ty) + ' · ' : ''}รถ <b>${new Set(tslots.map((x) => x.vno)).size}</b> คัน</span><span class="chip">ช่อง พขร. <b>${tslots.length}</b></span>` +
+  const tyLbl = tsel.length === 1 ? esc(tsel[0]) + ' · ' : tsel.length ? `${tsel.length} ประเภท · ` : '';
+  $('aChips').innerHTML = `<span class="chip"${tsel.length > 1 ? ` title="${esc(tsel.join(', '))}"` : ''}>${tyLbl}รถ <b>${new Set(tslots.map((x) => x.vno)).size}</b> คัน</span><span class="chip">ช่อง พขร. <b>${tslots.length}</b></span>` +
     `<span class="chip"><span class="dot" style="background:var(--st-W)"></span>มีคนแล้ว <b>${filled}</b></span>` +
     `<span class="chip"><span class="dot" style="background:var(--st-OFF)"></span>ช่องว่าง <b>${tslots.length - filled}</b></span>` +
     `<span class="chip" title="${esc(free.join(', '))}"><span class="dot" style="background:var(--st-SL)"></span>คนที่ยังไม่มีรถ <b>${free.length}</b></span>`;
@@ -1661,10 +1673,8 @@ function renderAssign() {
   }
   const html = ents.filter(([vno, ss]) => {
     const n = ss.filter((x) => x.name).length;
-    if (fl === 'one' && n !== 1) return false;
-    if (fl === 'two' && n !== 2) return false;
-    if (fl === 'none' && n !== 0) return false;
-    if (ty && ss[0].vtype !== ty) return false;
+    if (cf.length && !cf.includes(n === 0 ? 'none' : n === 1 ? 'one' : 'two')) return false;
+    if (tsel.length && !tsel.includes(ss[0].vtype)) return false;
     if (!q) return true;
     return [vno, ss[0].plate, ...ss.map((x) => x.name)].some((v) => String(v || '').toLowerCase().includes(q));
   }).map(([vno, ss]) => {
@@ -1719,9 +1729,7 @@ async function deleteAssignVehicle(vno) {
 }
 function bindAssign() {
   $('aSearch').addEventListener('input', renderAssign);
-  $('aFilter').addEventListener('change', renderAssign);
   $('aSort').addEventListener('change', renderAssign);
-  $('aType').addEventListener('change', renderAssign);
   $('aAdd').addEventListener('click', () => { if (S.boot && S.boot.assign && S.boot.assign.loaded) { renderAssign(); openEditor('assign', 0, true); } });
   $('aList').addEventListener('change', (e) => { const i = e.target.closest('input[data-asg]'); if (i) assignSet(+i.dataset.asg, i.value); });
   $('aList').addEventListener('keydown', (e) => { const i = e.target.closest('input[data-asg]'); if (i && e.key === 'Enter') i.blur(); });

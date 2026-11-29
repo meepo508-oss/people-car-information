@@ -145,13 +145,8 @@
     <section id="tab-assign" class="hidden">
       <div class="toolbar">
         <div class="q4"><input type="search" id="aSearch" placeholder="ค้นหา เบอร์รถ / ทะเบียน / ชื่อ"></div>
-        <select id="aFilter" aria-label="แสดง">
-          <option value="">ทุกคัน</option>
-          <option value="one">ขับ 1 คน</option>
-          <option value="two">ขับ 2 คน</option>
-          <option value="none">ไม่มีคนขับ</option>
-        </select>
-        <select id="aType" aria-label="ประเภทรถ"><option value="">ทุกประเภทรถ</option></select>
+        <span id="aFilterBox"></span>
+        <span id="aTypeBox"></span>
         <select id="aSort" aria-label="เรียง">
           <option value="vno">เรียงเบอร์รถ น้อย → มาก</option>
           <option value="sheet">เรียงตามลำดับในชีต</option>
