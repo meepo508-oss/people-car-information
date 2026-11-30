@@ -428,7 +428,13 @@ table.vg td.vc.vsel{box-shadow:inset 0 0 0 2px var(--accent),inset 0 0 0 999px c
 .vged .vb button:hover{filter:brightness(.95)}
 .vged .vb button.on{outline:3px solid var(--ink);outline-offset:1px}
 .vged input{width:100%;border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px;font-size:15px;background:var(--surface);color:var(--ink)}
-.vged .vf{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
+.vged .vf{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vged .vf .sp{flex:1}
+.vged .vf .btn.primary{min-width:84px}
+.vged .vstep,.vged .vtip{font-size:12px}
+.vged .vb button.on::before{content:'✓ '}
+table.vg td.vc.hn{position:relative}
+table.vg td.vc.hn::after{content:'';position:absolute;top:0;right:0;border-style:solid;border-width:0 7px 7px 0;border-color:transparent currentColor transparent transparent;opacity:.7}
 .vgcard.vgfull{position:fixed;inset:0;z-index:35;margin:0;border-radius:0;display:flex;flex-direction:column;overflow:hidden;padding:12px 16px}
 .vgcard.vgfull .vgwrap{flex:1 1 auto;min-height:0;max-height:none}
 body.noscroll{overflow:hidden}

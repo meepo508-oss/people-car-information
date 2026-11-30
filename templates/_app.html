@@ -909,7 +909,7 @@ function renderDashVehicles() {
       <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ไม่พร้อมใช้งาน</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
-    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงหมายเหตุ (ถ้ามี) หรือสถานะ · <b>คลิกหรือลากเลือกหลายช่อง แล้วกดสถานะเพื่อบันทึก</b> · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
+    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงสถานะ (ช่องที่มีมุมสามเหลี่ยม = มีหมายเหตุ ชี้ค้างไว้เพื่อดู) · <b>คลิกหรือลากเลือกหลายช่อง → เลือกสถานะ → กดบันทึก</b> · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
         <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
@@ -1077,11 +1077,11 @@ document.addEventListener('pointerup', (e) => {
 document.addEventListener('pointercancel', () => { if (VG_ED.tap) { VG_ED.tap = null; closeVgEd(); } });
 document.addEventListener('pointerdown', (e) => {   // กดที่อื่น = ปิด
   const ed = $('vgEd');
-  if (ed && !ed.classList.contains('hidden') && !ed.contains(e.target) && !e.target.closest('#vsTable td.vc[data-k]')) closeVgEd();
+  if (ed && !ed.classList.contains('hidden') && !ed.contains(e.target) && !e.target.closest('#vsTable td.vc[data-k], #askDlg')) closeVgEd();
 });
 document.addEventListener('keydown', (e) => {
   const ed = $('vgEd');
-  if (e.key === 'Escape' && ed && !ed.classList.contains('hidden')) { e.stopImmediatePropagation(); closeVgEd(); }
+  if (e.key === 'Escape' && ed && !ed.classList.contains('hidden') && !$('askDlg').open) { e.stopImmediatePropagation(); closeVgEd(); }
 }, true);
 const vgCells = () => VG_ED.els.map((td) => ({ k: td.dataset.k, d: td.dataset.d, p: td.dataset.p }));
 function vgRecMap() {
@@ -1094,15 +1094,20 @@ function openVgEd(e) {
   let ed = $('vgEd');
   if (!ed) { ed = document.createElement('div'); ed.id = 'vgEd'; ed.className = 'vged hidden'; document.body.appendChild(ed); bindVgEd(ed); }
   const keys = new Set(cells.map((c) => c.k)), ds = [...new Set(cells.map((c) => c.d))].sort();
-  const one = cells.length === 1 ? cells[0] : null;
-  const cur = one ? vgRecMap()[one.d + '|' + one.k] : null, i = one && one.p === 't' ? 2 : 0;
-  const curS = cur ? cur[i] : '', curN = cur ? cur[i + 1] : '';
+  const one = cells.length === 1 ? cells[0] : null, recs = vgRecMap();
+  const cur = cells.map(({ k, d, p }) => { const r = recs[d + '|' + k] || ['', '', '', '']; return p === 't' ? [r[2], r[3]] : [r[0], r[1]]; });
+  const sameS = cur.every((x) => x[0] === cur[0][0]), sameN = sameS && cur.every((x) => x[1] === cur[0][1]);
+  VG_ED.pick = sameS ? cur[0][0] : '';   // ทุกช่องสถานะเดียวกัน = เลือกไว้ให้
+  VG_ED.common = sameN;                   // หมายเหตุเหมือนกันทุกช่อง = ใส่ไว้ในช่องให้แก้ได้
   ed.innerHTML = `<div class="vh"><b>${one ? `รถ ${esc(one.k)} · ${thDate(one.d)} · ${one.p === 'h' ? 'หัว' : 'หาง'}`
       : `${cells.length} ช่อง · รถ ${keys.size} คัน · ${shortDay(ds[0])}${ds.length > 1 ? ' – ' + shortDay(ds[ds.length - 1]) : ''}`}</b>
       <button type="button" class="x" data-vx aria-label="ปิด">✕</button></div>
-    <div class="vb">${VST.map((x) => `<button type="button" data-vs="${esc(x)}" class="k-${VG_KEY[x]}${x === curS ? ' on' : ''}">${esc(x)}</button>`).join('')}</div>
-    <input type="text" id="vgEdNote" placeholder="หมายเหตุ (ถ้ามี) แล้วกดสถานะ" value="${esc(curN)}" autocomplete="off">
-    <div class="vf"><button type="button" class="btn sm" data-vclr>ล้างช่องที่เลือก</button><span class="muted">กดสถานะ = บันทึกทันที${e && e.pointerType === 'mouse' ? ' · Shift+คลิก = เลือกถึงช่องนั้น' : ''}</span></div>`;
+    <div class="muted vstep">1. เลือกสถานะ &nbsp;2. พิมพ์หมายเหตุ (ถ้ามี) &nbsp;3. กดบันทึก</div>
+    <div class="vb">${VST.map((x) => `<button type="button" data-vs="${esc(x)}" class="k-${VG_KEY[x]}${x === VG_ED.pick ? ' on' : ''}">${esc(x)}</button>`).join('')}</div>
+    <input type="text" id="vgEdNote" placeholder="${sameN ? 'หมายเหตุ (ถ้ามี)' : 'หมายเหตุ (เว้นว่าง = คงหมายเหตุเดิมแต่ละช่อง)'}" value="${esc(sameN ? cur[0][1] : '')}" autocomplete="off" enterkeyhint="done">
+    <div class="vf"><button type="button" class="btn sm" data-vclr>ล้างช่องที่เลือก</button>
+      <span class="sp"></span><button type="button" class="btn" data-vx>ยกเลิก</button><button type="button" class="btn primary" data-vsave${VG_ED.pick ? '' : ' disabled'}>บันทึก</button></div>
+    ${e && e.pointerType === 'mouse' ? '<div class="muted vtip">Shift+คลิก = เลือกถึงช่องนั้น · Enter = บันทึก · Esc = ยกเลิก</div>' : ''}`;
   ed.classList.remove('hidden');
   const W = ed.offsetWidth, H = ed.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
   if (vw < 640) { ed.style.left = '8px'; ed.style.top = Math.max(8, vh - H - 8) + 'px'; }
@@ -1117,19 +1122,32 @@ function closeVgEd() {
   VG_ED.sel = null; vgPaint();
 }
 function bindVgEd(ed) {
-  ed.addEventListener('click', (e) => {
+  ed.addEventListener('click', async (e) => {
     if (e.target.closest('[data-vx]')) { closeVgEd(); return; }
-    if (e.target.closest('[data-vclr]')) { vgApply(''); return; }
-    const b = e.target.closest('button[data-vs]'); if (b) vgApply(b.dataset.vs);
+    if (e.target.closest('[data-vsave]')) { if (VG_ED.pick) vgApply(VG_ED.pick); return; }
+    if (e.target.closest('[data-vclr]')) {
+      const n = VG_ED.els.length;
+      if (n && await askConfirm(`ล้างสถานะและหมายเหตุของ ${n} ช่องที่เลือก?`, 'ล้างข้อมูล', true)) vgApply('');
+      return;
+    }
+    const b = e.target.closest('button[data-vs]'); if (!b) return;
+    VG_ED.pick = b.dataset.vs;
+    ed.querySelectorAll('button[data-vs]').forEach((x) => x.classList.toggle('on', x === b));
+    ed.querySelector('[data-vsave]').disabled = false;
+    if (window.innerWidth >= 640) $('vgEdNote').focus();   // มือถือไม่เด้งคีย์บอร์ดเอง
+  });
+  ed.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.id === 'vgEdNote' && !e.isComposing) { e.preventDefault(); if (VG_ED.pick) vgApply(VG_ED.pick); }
   });
 }
 async function vgApply(status) {
   const cells = vgCells(); if (!cells.length || VG_ED.busy) return;
-  const note = (($('vgEdNote') || {}).value || '').trim();
+  const note = (($('vgEdNote') || {}).value || '').trim(), common = VG_ED.common;
   const recs = vgRecMap(), ent = {};
   cells.forEach(({ k, d, p }) => {
     const id = d + '|' + k, r = ent[id] || (ent[id] = (recs[id] || ['', '', '', '']).slice()), i = p === 't' ? 2 : 0;
-    const keepNote = status && r[i] === status && !note;   // สถานะเดิม ไม่ได้พิมพ์หมายเหตุ = คงหมายเหตุเดิม
+    // หมายเหตุไม่เหมือนกันทุกช่อง + ไม่ได้พิมพ์ + สถานะเดิม = คงหมายเหตุเดิมของช่องนั้น
+    const keepNote = status && !common && !note && r[i] === status;
     r[i + 1] = status ? (keepNote ? r[i + 1] : note) : '';
     r[i] = status;
   });
@@ -1206,7 +1224,7 @@ function renderVSummary() {
         const r = cells[d]; const st = r && (p === 'h' ? r[0] : r[2]), nt = r && (p === 'h' ? r[1] : r[3]);
         const at = `data-k="${esc(v.key)}" data-d="${d}" data-p="${p}" data-ci="${di * parts.length + pi}"`;
         if (!st) return `<td class="vc${p === 't' ? ' pt' : ''}" ${at}></td>`;
-        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}" ${at} title="${esc(thDate(d) + ' ' + PL[p] + ': ' + st + (nt ? ' · ' + nt : ''))}">${esc(nt || st)}</td>`;
+        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}${nt ? ' hn' : ''}" ${at} title="${esc(thDate(d) + ' ' + PL[p] + ': ' + st + (nt ? ' · หมายเหตุ: ' + nt : ''))}">${esc(st)}</td>`;
       }).join('')).join('')}
       <td class="sr sb">${two(v, (p) => skTxt(ctx.stats[v.key][p]))}</td>
       ${Object.keys(VG_NUM).map((c) => `<td class="num">${num(v, c)}</td>`).join('')}</tr>`;
