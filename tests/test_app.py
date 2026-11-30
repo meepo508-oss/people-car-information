@@ -114,6 +114,10 @@ def test_attendance_roundtrip(fake):
     assert sorted(x[:6] for x in rows) == [["2026-11-28", "E001", "", "", "SL", "ไข้"], ["2026-11-29", "E001", "", "", "W"]]
     assert service.get_attendance("2026-11-28") == {"E001": {"status": "SL", "note": "ไข้", "by": "admin",
                                                              "at": service.get_attendance("2026-11-28")["E001"]["at"]}}
+    # แถบวันที่ทั้งเดือน (ทุกคน)
+    assert service.get_att_month("2026-11-01", "2026-11-30") == [["E001", "2026-11-28", "SL", "ไข้"],
+                                                                  ["E001", "2026-11-29", "W", ""]]
+    assert service.get_att_month("2026-12-01", "2026-12-31") == []
     # ลบรายการสุดท้ายจนหมด ก็ยังไม่พัง
     service.save_attendance_multi("admin", [{"date": "2026-11-28", "key": "E001", "status": ""},
                                             {"date": "2026-11-29", "key": "E001", "status": ""}])

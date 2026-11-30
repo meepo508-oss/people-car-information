@@ -333,6 +333,15 @@ def get_log_range(kind, frm, to, key=""):
     return out
 
 
+def get_att_month(frm, to):
+    """วันทำงานของทุกคนในช่วงวันที่ (แถบวันที่ใต้ พขร.) แบบกะทัดรัด: [key, date, status, note]"""
+    validate_date(frm)
+    validate_date(to)
+    return [[r["key"], r["date"], r["status"], r["note"] or ""]
+            for r in db.query("select key, date, status, note from attendance where date between %s and %s "
+                              "order by key, date", (frm, to))]
+
+
 # ===================== แดชบอร์ด =====================
 def get_dashboard(frm, to):
     validate_date(frm)
