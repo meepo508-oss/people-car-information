@@ -521,7 +521,7 @@ function openAsEd(ev, keep) {
   const label = sel.length === 1 ? `${thDate(sel[0])} (${TH_DOW[dow(sel[0])]})`
     : `เลือก ${sel.length} วัน: ${sel.map((d) => +d.slice(8)).join(', ')} ${TH_MONTH[+sel[0].slice(5, 7) - 1]}`;
   ed.innerHTML = `<div class="vh"><b>${esc(p.name)} · ${esc(label)}</b><button type="button" class="x" data-ax aria-label="ปิด">✕</button></div>
-    <div class="muted vstep">1. เลือกสถานะ &nbsp;2. พิมพ์หมายเหตุ (ถ้ามี) &nbsp;3. กดบันทึก · แตะวันอื่นในแถบเพื่อเลือกเพิ่ม</div>
+    <div class="muted vstep">1. เลือกสถานะ &nbsp;2. พิมพ์หมายเหตุ (ถ้ามี) &nbsp;3. กดบันทึก · แตะวันอื่นเพื่อเลือกเพิ่ม หรือลากเมาส์เลือกต่อกัน</div>
     ${segHtml('att', AS.pick, 'status')}
     <input type="text" id="asNote" placeholder="${sameN ? 'หมายเหตุ (ถ้ามี)' : 'หมายเหตุ (เว้นว่าง = คงหมายเหตุเดิมแต่ละวัน)'}" value="${esc(typed !== null ? typed : sameN ? vals[0][1] : '')}" autocomplete="off" enterkeyhint="done">
     <div class="vf"><button type="button" class="btn sm" data-aclr>ล้างวันที่เลือก</button>
@@ -612,6 +612,51 @@ function bindAsStrip() {
     const g = AS.drag; AS.drag = null;
     if (g && AS.dragged) { AS.pick = null; openAsEd(e, false); setTimeout(() => { AS.dragged = false; }, 0); }
   });
+  // มือถือ: แตะค้างแล้วรูด = เลือกหลายวัน (รูดทันทีโดยไม่ค้าง = เลื่อนแถบ/หน้าตามปกติ)
+  const T = { st: null, on: null, pt: null, timer: null, scroll: null, dx: 0 };
+  const tExtend = () => {
+    if (!T.on || !T.pt) return;
+    const sp = asItem(T.on.key) && asItem(T.on.key).querySelector('.mdays'); if (!sp) return;
+    const r = sp.getBoundingClientRect();
+    const x = Math.min(Math.max(T.pt[0], r.left + 6), r.right - 6), y = Math.min(Math.max(T.pt[1], r.top + 8), r.bottom - 8);
+    const el = document.elementFromPoint(x, y), md = el && el.closest && el.closest('[data-md]');
+    if (md && md.closest('.item').dataset.key === T.on.key && md.dataset.md !== AS.last) {
+      AS.sel = new Set(asRange(T.on.d0, md.dataset.md)); AS.last = md.dataset.md; asPaint();
+    }
+    T.dx = T.pt[0] > r.right - 36 ? 14 : T.pt[0] < r.left + 36 ? -14 : 0;   // ชิดขอบ = แถบเลื่อนตาม
+  };
+  list.addEventListener('touchstart', (e) => {
+    clearTimeout(T.timer); T.st = null;
+    const md = e.target.closest('[data-md]'); if (!md || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    T.st = { key: md.closest('.item').dataset.key, d0: md.dataset.md, x: t.clientX, y: t.clientY };
+    T.timer = setTimeout(() => {
+      const g = T.st; if (!g) return;
+      closeAsEd(); T.on = g; T.pt = [g.x, g.y]; AS.dragged = true;
+      AS.key = g.key; AS.sel = new Set([g.d0]); AS.last = g.d0; asPaint();
+      try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) { /* ไม่มีก็ได้ */ }
+      clearInterval(T.scroll);
+      T.scroll = setInterval(() => {
+        if (!T.on || !T.dx) return;
+        const sp = asItem(T.on.key) && asItem(T.on.key).querySelector('.mdays'); if (sp) { sp.scrollLeft += T.dx; AS.last = null; tExtend(); }
+      }, 50);
+    }, 300);
+  }, { passive: true });
+  list.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (T.on) { e.preventDefault(); T.pt = [t.clientX, t.clientY]; tExtend(); return; }
+    if (T.st && Math.abs(t.clientX - T.st.x) + Math.abs(t.clientY - T.st.y) > 10) { clearTimeout(T.timer); T.st = null; }
+  }, { passive: false });
+  const tEnd = () => {
+    clearTimeout(T.timer); clearInterval(T.scroll); T.st = null;
+    if (!T.on) return;
+    T.on = null; AS.pick = null;
+    openAsEd(T.pt ? { clientX: T.pt[0], clientY: T.pt[1] } : null, false);
+    setTimeout(() => { AS.dragged = false; }, 400);
+  };
+  list.addEventListener('touchend', tEnd);
+  list.addEventListener('touchcancel', tEnd);
+  list.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-md]')) e.preventDefault(); });
   document.addEventListener('pointerdown', (e) => {   // กดที่อื่น = ปิด
     const ed = $('asEd');
     if (ed && !ed.classList.contains('hidden') && !ed.contains(e.target) && !e.target.closest('#attList [data-md], #askDlg')) closeAsEd();

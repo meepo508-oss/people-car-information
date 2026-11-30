@@ -87,6 +87,7 @@ nav.tabs button.on{background:var(--accent);color:var(--accent-ink);border-color
 .stick{position:sticky;top:var(--hdr-h,96px);z-index:10;background:var(--page);margin:0 -16px;padding:0 16px 2px;border-bottom:1px solid transparent}
 .stick.shadow{border-bottom-color:var(--line);box-shadow:0 4px 8px -6px rgba(0,0,0,.25)}
 @media (max-width:640px){
+  header.top,.stick{position:static}   /* มือถือ: หัว+แถบเครื่องมือสูงเกือบทั้งจอ ถ้าค้างไว้จะเหลือที่ให้รายการนิดเดียว */
   .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .chips::-webkit-scrollbar{display:none}
   .chip{flex:none}
@@ -441,7 +442,7 @@ table.vg td.vc.hn{position:relative}
 .mstrip .mh span b{color:var(--ink)}
 .mstrip .miss,.mstrip .miss b{color:#d6336c}
 .mdays{position:relative;display:grid;grid-template-columns:repeat(var(--n),minmax(34px,1fr));gap:3px;overflow-x:auto;padding:4px 4px 6px;user-select:none;-webkit-user-select:none;scrollbar-width:thin}
-.md{border:1px solid var(--line-strong);border-radius:7px;background-color:var(--surface);font:inherit;font-size:13px;font-weight:700;padding:2px 0 3px;cursor:pointer;display:flex;flex-direction:column;align-items:center;line-height:1.15;min-width:0;color:var(--ink)}
+.md{border:1px solid var(--line-strong);border-radius:7px;background-color:var(--surface);font:inherit;font-size:13px;font-weight:700;padding:2px 0 3px;cursor:pointer;display:flex;flex-direction:column;align-items:center;line-height:1.15;min-width:0;color:var(--ink);-webkit-touch-callout:none}
 .md::before{content:attr(data-w);font-size:10px;font-weight:400;color:var(--ink-2)}
 .md::after{content:attr(data-v);font-size:11px;font-weight:700;margin-top:2px;padding:0 3px;border-radius:4px;min-height:15px;color:#fff;background:var(--c);max-width:100%;overflow:hidden;white-space:nowrap}
 .md.dk::after{color:#111}
