@@ -29,6 +29,11 @@ def is_admin():
     return current_user() in config.admins()
 
 
+def is_dash_only():
+    """ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ (ดูอย่างเดียว)"""
+    return current_user() in config.dash_only_users()
+
+
 def login_required(fn):
     @wraps(fn)
     def wrap(*a, **kw):
@@ -85,7 +90,7 @@ def logout():
 @app.route("/")
 @login_required
 def index():
-    return render_template("index.html", user=current_user(), admin=is_admin())
+    return render_template("index.html", user=current_user(), admin=is_admin(), dash_only=is_dash_only())
 
 
 # ===================== API (เดิมคือ google.script.run) =====================
@@ -114,6 +119,21 @@ API = {
 }
 
 
+# ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ เรียกได้แค่คำสั่งเหล่านี้ และไม่ได้รับข้อมูลคน
+DASH_ONLY_API = {"getBootstrap", "getDashboard", "getSyncStatus"}
+
+
+def _dash_only_view(fn, res):
+    if fn == "getBootstrap":
+        res["people"] = {**res["people"], "rows": []}
+        res["assign"] = {**res["assign"], "rows": []}
+        res["day"]["att"]["saved"] = {}
+        res["dashOnly"] = True
+    elif fn == "getDashboard":
+        res["attendance"] = []
+    return res
+
+
 def _admin_only(fn, *a):
     if not is_admin():
         raise service.AppError("เฉพาะผู้ดูแลเท่านั้นที่ลบข้อมูลได้")
@@ -125,13 +145,17 @@ def _admin_only(fn, *a):
 def api_call(fn):
     if fn not in API:
         return jsonify(ok=False, error="ไม่รู้จักคำสั่ง: " + fn), 404
+    dash_only = is_dash_only()
+    if dash_only and fn not in DASH_ONLY_API:
+        return jsonify(ok=False, error="บัญชีนี้ดูได้แค่หน้าแดชบอร์ดรถ"), 403
     if not request.is_json:
         return jsonify(ok=False, error="ต้องส่งเป็น JSON"), 400
     args = request.get_json(silent=True) or []
     if not isinstance(args, list):
         return jsonify(ok=False, error="รูปแบบข้อมูลไม่ถูกต้อง"), 400
     try:
-        return jsonify(ok=True, result=API[fn](*args))
+        res = API[fn](*args)
+        return jsonify(ok=True, result=_dash_only_view(fn, res) if dash_only else res)
     except AppError as e:
         return jsonify(ok=False, error=str(e)), 400
     except TypeError as e:
@@ -167,6 +191,8 @@ def api_cron_sync():
 @app.get("/api/export.xlsx")
 @login_required
 def export_xlsx():
+    if is_dash_only():
+        abort(403)
     from .excel import build_xlsx
     frm = request.args.get("from") or service.today_()[:8] + "01"
     to = request.args.get("to") or service.today_()

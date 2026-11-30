@@ -65,15 +65,17 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
 # ผู้ใช้: "ชื่อ:รหัสผ่าน,ชื่อ2:รหัสผ่าน2"
 APP_USERS = os.environ.get("APP_USERS", "")
+# ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ (ดูอย่างเดียว): "ชื่อ:รหัสผ่าน,ชื่อ2:รหัสผ่าน2"
+DASH_USERS = os.environ.get("DASH_USERS", "")
 # ผู้ดูแล (เข้าหน้า /admin ได้): "ชื่อ,ชื่อ2"  ถ้าไม่ตั้ง = ผู้ใช้คนแรกใน APP_USERS
 ADMIN_USERS = os.environ.get("ADMIN_USERS", "")
 # กุญแจบัญชีบริการ Google (ข้อความ JSON ทั้งไฟล์)  ถ้าไม่ตั้ง = ไม่ส่งข้อมูลไปชีต
 GOOGLE_SERVICE_ACCOUNT_JSON = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
 
 
-def users():
+def _parse_users(text):
     out = {}
-    for part in APP_USERS.split(","):
+    for part in (text or "").split(","):
         if ":" in part:
             name, pw = part.split(":", 1)
             if name.strip():
@@ -81,11 +83,21 @@ def users():
     return out
 
 
+def users():
+    """ผู้ใช้ทั้งหมดที่ล็อกอินได้ (ถ้าชื่อซ้ำ ใช้ของ APP_USERS)"""
+    return {**_parse_users(DASH_USERS), **_parse_users(APP_USERS)}
+
+
+def dash_only_users():
+    """ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ"""
+    return set(_parse_users(DASH_USERS)) - set(_parse_users(APP_USERS))
+
+
 def admins():
     names = [x.strip() for x in ADMIN_USERS.split(",") if x.strip()]
     if names:
         return set(names)
-    u = list(users().keys())
+    u = list(_parse_users(APP_USERS).keys())
     return {u[0]} if u else set()
 
 

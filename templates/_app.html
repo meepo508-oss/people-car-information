@@ -25,7 +25,7 @@ const S = {
   boot: null, people: [], vehicles: [], vByNo: {}, sups: [],
   att: { date: '', saved: {}, edit: {}, pick: null },
   veh: { date: '', saved: {}, edit: {}, pick: null },
-  tab: 'att', dash: null, dashSub: 'p', charts: {}, editing: null
+  tab: 'att', dash: null, dashSub: window.APP_DASH_ONLY ? 'v' : 'p', charts: {}, editing: null
 };
 
 /* ============================== utils ============================== */
@@ -160,7 +160,7 @@ async function reloadAll() {
     });
     $('attDate').value = S.att.date; $('vehDate').value = S.veh.date;
     if (!$('dFrom').value) setRange('month');
-    loadAttMonth(true).then(() => { amSyncDay(); renderDay('att'); }).catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true));
+    if (!window.APP_DASH_ONLY) loadAttMonth(true).then(() => { amSyncDay(); renderDay('att'); }).catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true));
     S.masterDirty = true;
     if (S.tab === 'people' || S.tab === 'vehicles') renderMasterTables();
     if (S.tab === 'assign') renderAssign();
@@ -1172,7 +1172,7 @@ function renderDashVehicles() {
       <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ไม่พร้อมใช้งาน</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
-    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงสถานะ (ช่องที่มีมุมสามเหลี่ยม = มีหมายเหตุ ชี้ค้างไว้เพื่อดู) · <b>คลิกหรือลากเลือกหลายช่อง → เลือกสถานะ → กดบันทึก</b> · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
+    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงสถานะ (ช่องที่มีมุมสามเหลี่ยม = มีหมายเหตุ ชี้ค้างไว้เพื่อดู) ${window.APP_DASH_ONLY ? '' : '· <b>คลิกหรือลากเลือกหลายช่อง → เลือกสถานะ → กดบันทึก</b> '}· กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
         <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
@@ -1316,6 +1316,7 @@ function vgAutoScroll() {   // ลากไปชิดขอบตาราง 
 }
 function bindVgEdit() {
   const t = $('vsTable');
+  if (window.APP_DASH_ONLY) return;   // บัญชีดูแดชบอร์ดอย่างเดียว
   t.onpointerdown = (e) => {
     const td = e.target.closest('td.vc[data-k]'); if (!td || e.button !== 0) return;
     if (e.shiftKey && VG_ED.sel) { vgExtendTo(td); openVgEd(e); e.preventDefault(); return; }
@@ -2332,6 +2333,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('xlsClose').addEventListener('click', () => $('xlsDlg').close());
   $('syncBadge').addEventListener('click', syncNow);
 
+  if (window.APP_DASH_ONLY) showTab('dash');   // บัญชีนี้เห็นแค่แดชบอร์ดรถ
   reloadAll().then(() => syncNow());
   setInterval(() => { if (!document.hidden) syncNow(); }, 120000);
 });

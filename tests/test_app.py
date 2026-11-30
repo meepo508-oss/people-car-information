@@ -324,6 +324,30 @@ def test_web_login_and_api(client):
     assert j["status"]["pending"] == 1 and not j["ok"]
 
 
+def test_dash_only_user(client, monkeypatch):
+    monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,admin:other")
+    assert config.dash_only_users() == {"Maintenance"} and config.admins() == {"admin"}
+    assert login(client, "admin", "other").status_code == 200      # ชื่อซ้ำ ใช้รหัสของ APP_USERS
+    login(client)
+    call(client, "saveAttendance", "2026-11-28", [{"key": "E001", "name": "สมชาย", "status": "W"}])
+    call(client, "saveVehicleLog", "2026-11-28", [{"key": "R01", "status": "PM", "note": ""}])
+    client.get("/logout")
+    assert login(client, "Maintenance", "m1").status_code == 302
+    assert 'class="dashonly"' in client.get("/").get_data(as_text=True)
+    b = call(client, "getBootstrap", "", "").get_json()["result"]
+    assert b["dashOnly"] and b["people"]["rows"] == [] and b["assign"]["rows"] == [] and b["day"]["att"]["saved"] == {}
+    assert len(b["vehicles"]["rows"]) == 2
+    d = call(client, "getDashboard", "2026-11-01", "2026-11-30").get_json()["result"]
+    assert d["attendance"] == [] and [r[1:3] for r in d["vehicles"]] == [["R01", "PM"]]
+    for fn, args in (("getAttendance", ["2026-11-28"]), ("getAttMonth", ["2026-11-01", "2026-11-30"]),
+                     ("saveVehicleLogMulti", [[]]), ("getLogRange", ["att", "2026-11-01", "2026-11-30", ""])):
+        r = call(client, fn, *args)
+        assert r.status_code == 403 and "แดชบอร์ดรถ" in r.get_json()["error"], fn
+    assert client.get("/api/export.xlsx").status_code == 403
+    assert client.get("/admin").status_code == 403
+    assert call(client, "getSyncStatus").get_json()["ok"]
+
+
 def test_excel(client):
     login(client)
     call(client, "saveAttendance", "2026-11-28", [{"key": "E001", "name": "สมชาย", "status": "W"}])
