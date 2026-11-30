@@ -909,7 +909,7 @@ function renderDashVehicles() {
       <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ไม่พร้อมใช้งาน</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
-    <div class="card"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงหมายเหตุ (ถ้ามี) หรือสถานะ · ชี้ที่ช่องเพื่อดูรายละเอียด · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
+    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงหมายเหตุ (ถ้ามี) หรือสถานะ · ชี้ที่ช่องเพื่อดูรายละเอียด · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
         <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
@@ -917,12 +917,14 @@ function renderDashVehicles() {
         <div class="q4"><input type="search" id="vsQ" placeholder="ค้นหา เบอร์รถ / ทะเบียน"></div>
         <button class="btn sm hidden" id="vsClear">ล้างตัวกรองคอลัมน์</button>
         <span class="muted cnt-r" id="vsCount"></span>
+        <button class="btn sm" id="vgFullBtn">${S.vgFull ? '✕ ย่อกลับ' : '⛶ ขยายเต็มจอ'}</button>
       </div>
       <div class="legend">${VST.map((x) => `<span><i class="vgk k-${VG_KEY[x]}"></i>${esc(x)}</span>`).join('')}</div>
       <div class="tscroll vgwrap" id="vgWrap"><table class="vg" id="vsTable"></table></div></div>`;
   S.vsCtx = vgContext(vehicles, per, rows, gdays, data.streaks || {});
   const F = S.vsF || (S.vsF = { part: '', states: [], types: [], q: '', cf: {}, sort: null });
-  F.cf = F.cf || {};
+  F.cf = F.cf || {}; delete F.cf.last;
+  if (F.sort && F.sort.col === 'last') F.sort = null;
   Object.keys(F.cf).forEach((c) => { if (c.startsWith('d|') && !gdays.includes(c.split('|')[1])) delete F.cf[c]; });
   $('vsPart').value = F.part; $('vsQ').value = F.q;
   $('vsPart').onchange = (e) => { F.part = e.target.value; renderVSummary(); };
@@ -930,6 +932,7 @@ function renderDashVehicles() {
   bindMsel('vsType', 'ทุกประเภท', () => F.types, (v) => { F.types = v; renderVSummary(); });
   $('vsQ').oninput = (e) => { F.q = e.target.value; renderVSummary(); };
   $('vsClear').onclick = () => { F.cf = {}; F.sort = null; renderVSummary(); };
+  $('vgFullBtn').onclick = () => setVgFull(!S.vgFull);
   $('vsTable').onclick = (e) => {
     const fb = e.target.closest('.fbtn'); if (!fb) return;
     e.stopPropagation();
@@ -1013,6 +1016,22 @@ function vgRows(except) {
   });
 }
 
+/** ขยายตารางรายวันเต็มจอ (ทั้งหน้าต่าง + โหมดเต็มจอของเบราว์เซอร์ ถ้าทำได้) */
+function setVgFull(on) {
+  S.vgFull = on;
+  const card = $('vgCard'); if (!card) return;
+  card.classList.toggle('vgfull', on);
+  document.body.classList.toggle('noscroll', on);
+  $('vgFullBtn').textContent = on ? '✕ ย่อกลับ' : '⛶ ขยายเต็มจอ';
+  $('fpop').classList.add('hidden');
+  try {
+    if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+    if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  } catch (e) { /* บางเครื่อง (เช่น iPhone) ไม่รองรับ ใช้แบบเต็มหน้าต่างแทน */ }
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && S.vgFull) setVgFull(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.vgFull && !document.fullscreenElement && $('fpop').classList.contains('hidden')) setVgFull(false); });
+
 function renderVSummary() {
   const ctx = S.vsCtx, F = S.vsF;
   const parts = F.part === 'h' ? ['h'] : F.part === 't' ? ['t'] : ['h', 't'];
@@ -1028,17 +1047,13 @@ function renderVSummary() {
   const PL = { h: 'หัว', t: 'หาง' };
   const dayHead = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${dd} - ${TH_MONTH[m - 1]} <small>(${TH_DOW[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()]})</small>`; };
   const two = (v, f) => both && hasTail(v) ? `${f('h')}<div class="tl">${f('t')}</div>` : f(both ? 'h' : parts[0]);
-  const lastTxt = (st, part, v) => {
-    if (!st.l) return '<span class="muted">-</span>';
-    return `${both ? `<small class="muted">${PL[part]}</small> ` : ''}<span class="pill k-${VG_KEY[st.l.s]}">${esc(st.l.s)}</span>${st.l.note ? ` <small>${esc(st.l.note)}</small>` : ''}`;
-  };
   const skTxt = (st) => st.sk ? `<b class="sk ${st.sk[0]}">${st.sk[0] === 'park' && st.l && st.l.s === 'เช็คสภาพรถ' ? 'เช็คสภาพรถ' : VG_GRP_LABEL[st.sk[0]]} ${st.days} วัน</b> <small class="muted">ตั้งแต่ ${thDate(st.sk[1]).replace(/ \d{4}$/, '')}</small>` : '<span class="muted">-</span>';
   const num = (v, col) => two(v, (p) => { const st = ctx.stats[v.key][p]; const x = col === 'pct' ? (st.pct == null ? '-' : st.pct + '%') : (st[col] || (st.n ? 0 : '')); return `<span${col === 'bad' && st.bad ? ' class="bad"' : ''}>${x}</span>`; });
 
   $('vsTable').innerHTML = `<thead>
     <tr>${th('sup', 'หัวหน้างาน', 'sl0', ' rowspan="2"')}${th('vno', 'เบอร์รถ', 'sl1', ' rowspan="2"')}<th rowspan="2">หัว</th><th rowspan="2">หาง</th>${th('type', 'ประเภท', '', ' rowspan="2"')}
       ${ctx.days.map((d) => `<th class="dh" colspan="${parts.length}">${dayHead(d)}</th>`).join('')}
-      ${th('last', 'ล่าสุด', 'sb', ' rowspan="2"')}${th('streak', 'ติดต่อกัน', 'sr', ' rowspan="2"')}<th colspan="4" class="gh">จำนวนวันในช่วงที่เลือก${both ? ' <small>(บรรทัดล่าง = หาง)</small>' : ''}</th></tr>
+      ${th('streak', 'ติดต่อกัน', 'sr sb', ' rowspan="2"')}<th colspan="4" class="gh">จำนวนวันในช่วงที่เลือก${both ? ' <small>(บรรทัดล่าง = หาง)</small>' : ''}</th></tr>
     <tr>${ctx.days.map((d) => parts.map((p) => th(`d|${d}|${p}`, PL[p], 'dp' + (p === 't' ? ' pt' : ''))).join('')).join('')}
       ${Object.keys(VG_NUM).map((c) => th(c, VG_NUM[c], 'num')).join('')}</tr>
   </thead><tbody>${list.map((v) => {
@@ -1050,9 +1065,9 @@ function renderVSummary() {
         if (!st) return `<td class="vc${p === 't' ? ' pt' : ''}"></td>`;
         return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}" title="${esc(thDate(d) + ' ' + PL[p] + ': ' + st + (nt ? ' · ' + nt : ''))}">${esc(nt || st)}</td>`;
       }).join('')).join('')}
-      <td class="sb">${two(v, (p) => lastTxt(ctx.stats[v.key][p], p, v))}</td><td class="sr">${two(v, (p) => skTxt(ctx.stats[v.key][p]))}</td>
+      <td class="sr sb">${two(v, (p) => skTxt(ctx.stats[v.key][p]))}</td>
       ${Object.keys(VG_NUM).map((c) => `<td class="num">${num(v, c)}</td>`).join('')}</tr>`;
-  }).join('') || `<tr><td colspan="${11 + ctx.days.length * parts.length}" class="muted" style="text-align:left">ไม่พบรายการ</td></tr>`}</tbody>`;
+  }).join('') || `<tr><td colspan="${10 + ctx.days.length * parts.length}" class="muted" style="text-align:left">ไม่พบรายการ</td></tr>`}</tbody>`;
   $('vsCount').textContent = `${list.length} / ${ctx.vehicles.length} คัน` + (nf ? ` · กรอง ${nf} คอลัมน์` : '');
 }
 
@@ -1756,6 +1771,7 @@ function bindAssign() {
 
 /* ============================== tabs & events ============================== */
 function showTab(t) {
+  if (S.vgFull && t !== 'dash') setVgFull(false);
   S.tab = t;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
   ['att', 'veh', 'cal', 'dash', 'people', 'vehicles', 'assign'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== t));

@@ -49,13 +49,15 @@
     <div class="card" id="grid">
       <h3>ดึงประวัติสถานะรถจากตารางรายวัน (ชีตข้อมูลรถ)</h3>
       <p>อ่านตาราง "สถานะรถซ่อม ประจำเดือน ..." ด้านขวาของชีตข้อมูลรถ แล้วแปลงเป็นสถานะในเว็บ (เก็บข้อความเดิมไว้ในหมายเหตุ)<br>
-      <span class="muted">วันที่ที่มีบันทึกในเว็บอยู่แล้วจะไม่ถูกทับ · กด "ดูตัวอย่าง" ก่อน ยังไม่บันทึกอะไร</span></p>
+      <span class="muted">วันที่ที่มีบันทึกในเว็บอยู่แล้วจะไม่ถูกทับ · กด "ดูตัวอย่าง" ก่อน ยังไม่บันทึกอะไร</span><br>
+      <span class="muted">ทุกครั้งที่บันทึกสถานะรถในเว็บ ระบบจะเขียนลงตารางนี้ให้เอง (เฉพาะรถที่มีหัวหน้างาน) · ปุ่ม "ส่งจากเว็บลงตารางนี้" ใช้ส่งย้อนหลัง เช่น หลังสร้างตารางเดือนใหม่</span></p>
       {% if sheets_on %}
       <form method="post" action="/admin#grid" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
         <label class="muted">ตั้งแต่</label><input type="date" name="gfrom" value="{{ gfrom }}" required>
         <label class="muted">ถึง</label><input type="date" name="gto" value="{{ gto }}" required>
         <button class="btn" name="act" value="grid_preview">ดูตัวอย่าง</button>
+        <button class="btn" name="act" value="grid_push" onclick="return confirm('ส่งสถานะรถจากเว็บช่วงวันที่นี้ ลงตารางรายวันในชีตข้อมูลรถ? (ช่องที่สถานะต่างจากเว็บจะถูกเขียนทับ)')">ส่งจากเว็บลงตารางนี้</button>
         {% if grid and not grid.applied and grid.new %}
         <button class="btn primary" name="act" value="grid_import" onclick="return confirm('นำเข้า {{ grid.new }} รายการ ({{ grid.from }} ถึง {{ grid.to }}) เข้าเว็บและชีตบันทึกสถานะรถ?')">นำเข้า {{ grid.new }} รายการ</button>
         {% endif %}

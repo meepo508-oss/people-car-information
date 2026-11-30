@@ -308,6 +308,7 @@ def save_vehicle_log_multi(user, entries):
             saved += 1
         if touched:
             enqueue("log", {"kind": "veh", "keys": touched})
+            enqueue("grid", {"keys": touched})   # ตารางรายวันในชีตข้อมูลรถ
     return {"saved": saved, "deleted": deleted, "at": at}
 
 

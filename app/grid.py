@@ -148,3 +148,132 @@ def import_grid(user, frm, to, apply=False, sh=None):
         "new": len(recs), "skipped": skipped, "applied": bool(apply and recs),
         "map": sorted(([k, v[0], v[1]] for k, v in texts.items()), key=lambda x: (-x[2], x[0])),
     }
+
+
+# ---------------------------------------------------------------- เว็บ -> ตารางรายวันในชีต
+# ข้อความที่ใช้เขียนลงตาราง เมื่อหาคำที่ตรงกว่านี้ไม่ได้ (ต้องเป็นตัวเลือกในดรอปดาวน์ของตาราง ถ้ามีดรอปดาวน์)
+GRID_DEFAULT = {"ปฏิบัติงาน": "กำลังปฏิบัติงาน", "ช่วยคลัง": "ช่วยคลัง", "คลังยืม": "สังกัดอื่นใช้งาน",
+                "CM": "CM", "PM": "PM ชุดเล็ก", "ซ่อมอุบัติเหตุ": "ซ่อมอุบัติเหตุ", "BreakDown": "BreakDown",
+                "ซ่อม+เช็ค GPS": "ซ่อม GPS", "เช็คสภาพรถ": "เช็คสภาพรถ", "จอด": "สำรอง"}
+GRID_LOOKBACK_DAYS = 7
+
+
+def _same(text, status):
+    m = map_status(text)
+    return bool(m) and m[0] == status
+
+
+def grid_text(status, note, existing, prev, opts):
+    """ข้อความที่จะเขียนลงช่องของตาราง  None = ไม่ต้องเขียน
+    ลำดับ: หมายเหตุที่เป็นคำในดรอปดาวน์ (เช่น CM ค้าง) > ของเดิมในช่องที่ตรงกันอยู่แล้ว (ไม่ต้องเขียน)
+           > คำของวันก่อนหน้าที่เป็นสถานะเดียวกัน (เช่น รถช่วยคลังSU) > คำมาตรฐาน"""
+    def ok(t):
+        return bool(t) and (opts is None or t in opts) and _same(t, status)
+    if ok(note):
+        return None if note == existing else note
+    if existing and _same(existing, status):
+        return None
+    if ok(prev):
+        return prev
+    d = GRID_DEFAULT.get(status)
+    return d if d and (opts is None or d in opts) else None
+
+
+def apply_grid(sh, keys):
+    """เขียนสถานะรถจากเว็บลงตาราง "สถานะรถซ่อม ประจำเดือน ..." ในชีตข้อมูลรถ
+    - เขียนเฉพาะรถที่มีหัวหน้างาน (รถอื่นในตารางเว้นว่างไว้ ไม่ให้ยอด Fleet ในชีตเพี้ยน)
+    - วันที่ยังไม่มีคอลัมน์ในตาราง (เช่น เดือนใหม่ที่ยังไม่ได้สร้างตาราง) ข้ามไป
+    - ไม่ลบข้อความในชีต ถ้าในเว็บไม่มีบันทึก"""
+    from datetime import timedelta
+    res = {"written": 0, "same": 0, "nocol": [], "noopt": 0}
+    pairs = sorted({(str_(d), str_(k)) for d, k in keys})
+    if not pairs:
+        return res
+    p = sh.sheet_by_gid(config.MASTER["vehicles"]["GID"])
+    title = p["title"]
+    cols = grid_dates(sh.get(title, "1:3"))
+    res["nocol"] = sorted({d for d, _ in pairs if d not in cols})
+    pairs = [(d, k) for d, k in pairs if d in cols]
+    if not pairs:
+        return res
+
+    meta = db.one("select col from master_meta where kind='vehicles'")
+    vc = (meta or {}).get("col") or config.MASTER["vehicles"]["COL"]
+    si, ti = vc["SUPERVISOR"] - 1, vc["TAIL"] - 1
+    vehicles = {r["key"]: r["cells"] for r in db.query("select key, cells from master_rows where kind='vehicles'")}
+
+    def back(d, n):
+        return (date.fromisoformat(d) - timedelta(days=n)).isoformat()
+    dates = sorted({d for d, _ in pairs})
+    look = {b for d in dates for n in range(1, GRID_LOOKBACK_DAYS + 1) for b in [back(d, n)] if b in cols}
+    c1 = min(cols[d] for d in set(dates) | look)
+    c2 = max(cols[d] for d in dates) + 1
+    start, last = config.DATA_START_ROW, p["gridProperties"].get("rowCount", 1000)
+    vno_col, vals = sh.batch_get([sh.a1(title, f"B{start}:B{last}"),
+                                  sh.a1(title, f"{col_letter(c1 + 1)}{start}:{col_letter(c2 + 1)}{last}")])
+    rows = {}
+    for i, r in enumerate(vno_col):
+        k = str_(r[0]).strip() if r else ""
+        if k and k not in rows:
+            rows[k] = i
+    grid = {}   # (แถว, คอลัมน์) -> ข้อความปัจจุบัน (อัปเดตตามที่เขียน เพื่อให้วันถัดไปใช้ต่อได้)
+
+    def cell(i, c):
+        if (i, c) in grid:
+            return grid[(i, c)]
+        line = vals[i] if i < len(vals) else []
+        return str_(_cell(line, c - c1)).strip()
+
+    probe = next((rows[k] for _, k in pairs if k in rows), 0)
+    v = sh.cell_validation(title, f"{col_letter(cols[dates[-1]] + 1)}{start + probe}")
+    opts = set(v) if v else None
+    recs = {(r["date"], r["key"]): r for r in db.query(
+        "select date, key, status, note, tstatus, tnote from vehicle_log where date = any(%s) and key = any(%s)",
+        (dates, sorted({k for _, k in pairs})))}
+    data = []
+    for d, k in sorted(pairs):
+        r, cells, i = recs.get((d, k)), vehicles.get(k), rows.get(k)
+        if not r or cells is None or i is None:
+            continue
+        if not str_(cells[si] if si < len(cells) else "").strip("- "):
+            continue   # รถที่ไม่มีหัวหน้างาน
+        has_tail = bool(str_(cells[ti] if ti < len(cells) else "").strip("- "))
+        for off, st, note in ((0, r["status"], r["note"]), (1, r["tstatus"], r["tnote"])):
+            st = config.vst(str_(st))
+            if not st or (off and not has_tail):
+                continue
+            c = cols[d] + off
+            prev = ""
+            for n in range(1, GRID_LOOKBACK_DAYS + 1):
+                b = back(d, n)
+                if b in cols and cols[b] >= c1:
+                    prev = cell(i, cols[b] + off)
+                    if prev:
+                        break
+            existing = cell(i, c)
+            t = grid_text(st, str_(note).strip(), existing, prev, opts)
+            if t is None:
+                if existing and _same(existing, st):
+                    res["same"] += 1
+                else:
+                    res["noopt"] += 1
+                continue
+            grid[(i, c)] = t
+            data.append((sh.a1(title, f"{col_letter(c + 1)}{start + i}"), [[t]]))
+    for n in range(0, len(data), 2000):
+        sh.update_values(data[n:n + 2000])
+    res["written"] = len(data)
+    return res
+
+
+def push_grid(frm, to, sh=None):
+    """ผู้ดูแลกดส่งสถานะรถช่วงวันที่ที่เลือกลงตารางรายวัน"""
+    validate_date(frm)
+    validate_date(to)
+    if frm > to:
+        raise AppError("วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด")
+    if not config.sheets_enabled() and sh is None:
+        raise AppError("ยังไม่ได้ตั้งค่าการเชื่อมต่อ Google Sheet")
+    keys = [(r["date"], r["key"]) for r in
+            db.query("select date, key from vehicle_log where date between %s and %s", (frm, to))]
+    return apply_grid(sh or Sheets(), keys)

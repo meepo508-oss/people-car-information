@@ -107,6 +107,19 @@ class Sheets:
             vals = []
         return (vals + [{}] * last_col)[:last_col]
 
+    def cell_validation(self, title, a1cell):
+        """ตัวเลือกในดรอปดาวน์ของเซลล์ (None = ไม่มีดรอปดาวน์แบบรายการ)"""
+        r = self._req("GET", "", params={"ranges": self.a1(title, a1cell), "includeGridData": "true",
+                                         "fields": "sheets.data.rowData.values.dataValidation"})
+        try:
+            dv = r["sheets"][0]["data"][0]["rowData"][0]["values"][0]["dataValidation"]
+        except (KeyError, IndexError):
+            return None
+        cond = dv.get("condition", {})
+        if cond.get("type") != "ONE_OF_LIST":
+            return None
+        return [str(x.get("userEnteredValue", "")) for x in cond.get("values", [])]
+
     def ensure_sheet(self, name, headers):
         """สร้างชีตบันทึก (ถ้ายังไม่มี) พร้อมหัวตาราง"""
         p = self.sheet_by_name(name)

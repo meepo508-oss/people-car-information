@@ -15,7 +15,7 @@ os.environ["APP_USERS"] = "admin:pw1,สาขา1:pw2"
 os.environ["SECRET_KEY"] = "test"
 
 from app import config, db, service, sync  # noqa: E402
-from tests.fake_sheets import FakeSheet, FakeSheets  # noqa: E402
+from tests.fake_sheets import FakeSheet, FakeSheets, render  # noqa: E402
 
 config.DATABASE_URL = TEST_DB or ""
 config.APP_USERS = os.environ["APP_USERS"]
@@ -552,3 +552,42 @@ def test_vehicle_streaks(fake):
     assert "t" not in st["R02"]
     # ดูถึงวันที่ 30 ต.ค. -> ยังเป็น CM ตั้งแต่ 28 ต.ค.
     assert service.get_dashboard("2026-10-01", "2026-10-30")["streaks"]["R01"]["h"] == ["bad", "2026-10-28", "2026-10-28"]
+
+
+def test_grid_push_from_web(fake):
+    """บันทึกสถานะรถในเว็บ -> เขียนลงตารางรายวันในชีตข้อมูลรถ"""
+    from app import grid
+    _put_grid(fake)
+    sh = fake.book["ข้อมูลรถ"]
+    c = 21
+    sh.set(1, c + 4, FakeSheet.mk("03 - ก.ย."))
+    sh.set(1, c + 6, FakeSheet.mk("04 - ก.ย."))
+    fake.validation = ["กำลังปฏิบัติงาน", "สำรอง", "PM ชุดเล็ก", "PM ชุดใหญ่", "CM", "CM ค้าง", "สังกัดอื่นใช้งาน",
+                       "คลังKKยืมใช้", "เช็คสภาพรถ", "รถช่วยคลังSU", "ซ่อม GPS"]
+    cell = lambda r, cc: render(sh.cell(r, cc), "FORMATTED_VALUE")  # noqa: E731
+    # 03 ก.ย.: หัว CM (วันก่อนเป็น "PM ชุดใหญ่" คนละสถานะ -> คำมาตรฐาน CM), หาง จอด (วันก่อน "สำรอง" -> ใช้ต่อ)
+    #          R02 คลังยืม (วันก่อนเป็น "คลังKKยืมใช้" ย้อนไป 2 วัน -> ใช้ต่อ), หางของ R02 ไม่มี -> ไม่เขียน
+    service.save_vehicle_log("admin", "2026-09-03", [
+        {"key": "R01", "status": "CM", "note": "ระบบลม", "tstatus": "จอด"},
+        {"key": "R02", "status": "คลังยืม", "tstatus": "จอด"}])
+    flush(fake)
+    assert (cell(3, c + 4), cell(3, c + 5)) == ("CM", "สำรอง")
+    assert (cell(4, c + 4), cell(4, c + 5)) == ("คลังKKยืมใช้", "")
+    # 04 ก.ย.: หมายเหตุเป็นคำในดรอปดาวน์ -> ใช้หมายเหตุ / ช่วยคลังไม่มีคำที่ตรง -> ไม่เขียน
+    sh.set(4, c + 6, FakeSheet.mk("กำลังปฏิบัติงาน"))
+    service.save_vehicle_log("admin", "2026-09-04", [
+        {"key": "R01", "status": "CM", "note": "CM ค้าง", "tstatus": "ปฏิบัติงาน"},
+        {"key": "R02", "status": "ช่วยคลัง"}])
+    flush(fake)
+    assert (cell(3, c + 6), cell(3, c + 7)) == ("CM ค้าง", "กำลังปฏิบัติงาน")
+    assert cell(4, c + 6) == "กำลังปฏิบัติงาน"           # ไม่มีคำในดรอปดาวน์ -> ไม่ทับ
+    # ส่งซ้ำทั้งช่วง: ของเดิมตรงกันแล้ว ไม่เขียนซ้ำ / วันที่ไม่มีคอลัมน์ บอกไว้
+    service.save_vehicle_log("admin", "2026-10-01", [{"key": "R01", "status": "จอด"}])
+    flush(fake)
+    r = grid.push_grid("2026-09-01", "2026-10-01", sh=fake)
+    assert r["written"] == 0 and r["nocol"] == ["2026-10-01"] and r["noopt"] == 1
+    # รถไม่มีหัวหน้างาน -> ไม่เขียน
+    db.execute("update master_rows set cells = jsonb_set(cells, '{0}', '\"\"') where kind='vehicles' and key='R01'")
+    service.save_vehicle_log("admin", "2026-09-04", [{"key": "R01", "status": "PM", "tstatus": "PM"}])
+    flush(fake)
+    assert cell(3, c + 6) == "CM ค้าง"

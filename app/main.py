@@ -200,6 +200,13 @@ def admin():
                         f" · ส่งไปชีตบันทึกสถานะรถยังไม่ครบ เหลือ {left} งาน (กด \"ส่งไปชีตตอนนี้\" ด้านบน)" if left
                         else " · ส่งไปชีตบันทึกสถานะรถครบแล้ว")
                     err = r.get("error", "")
+            elif act == "grid_push":
+                from . import grid
+                r = grid.push_grid(gf, gt)
+                msg = (f"ส่งสถานะรถ {gf} ถึง {gt} ลงตารางรายวันแล้ว: เขียน {r['written']} ช่อง · "
+                       f"ตรงกันอยู่แล้ว {r['same']} ช่อง") + (f" · ไม่มีคำที่ตรงในดรอปดาวน์ {r['noopt']} ช่อง" if r["noopt"] else "") + (
+                       f" · ยังไม่มีคอลัมน์ของวันที่ {', '.join(r['nocol'][:5])}{' ...' if len(r['nocol']) > 5 else ''}"
+                       if r["nocol"] else "")
             elif act == "reload_vehicles":
                 n = sync.reload_master("vehicles")
                 msg = f"ดึงรายชื่อรถจากชีตใหม่แล้ว: รถ {n} คัน"

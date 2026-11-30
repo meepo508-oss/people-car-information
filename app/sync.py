@@ -439,11 +439,11 @@ def flush(time_budget=40, sh=None):
                 break
             first = items[0]
             batch = [first]
-            if first["op"] == "log":   # รวมงานบันทึกรายวันที่ติดกัน (ชนิดเดียวกัน) ส่งทีเดียว
+            if first["op"] in ("log", "grid"):   # รวมงานบันทึกรายวันที่ติดกัน (ชนิดเดียวกัน) ส่งทีเดียว
                 n = len(first["payload"]["keys"])
                 for it in items[1:]:
                     n += len(it["payload"].get("keys", []))
-                    if it["op"] != "log" or it["payload"]["kind"] != first["payload"]["kind"] or n > 6000:
+                    if it["op"] != first["op"] or it["payload"].get("kind") != first["payload"].get("kind") or n > 6000:
                         break
                     batch.append(it)
             ids = [it["id"] for it in batch]
@@ -451,6 +451,9 @@ def flush(time_budget=40, sh=None):
                 if first["op"] == "log":
                     keys = [tuple(k) for it in batch for k in it["payload"]["keys"]]
                     apply_log(sh, first["payload"]["kind"], keys)
+                elif first["op"] == "grid":
+                    from .grid import apply_grid
+                    apply_grid(sh, [tuple(k) for it in batch for k in it["payload"]["keys"]])
                 elif first["op"] == "ratio":
                     apply_ratio(sh)
                 elif first["op"] == "master_update":
@@ -465,6 +468,12 @@ def flush(time_budget=40, sh=None):
                     raise SyncConflict("ไม่รู้จักงาน: " + first["op"])
             except (SheetsError, SyncConflict, Exception) as e:  # noqa: BLE001
                 err = str(e) or e.__class__.__name__
+                if first["op"] == "grid" and (first.get("tries") or 0) >= 2:
+                    # ตารางรายวันเป็นงานเสริม ลองแล้ว 3 ครั้งไม่ผ่าน ข้ามไป ไม่ให้บันทึกอื่นค้าง
+                    db.execute("update sync_queue set done_at=now(), tries = tries + 1, last_error=%s "
+                               "where id = any(%s)", ("ตารางรายวัน: " + err + " (ข้าม)", ids))
+                    err = ""
+                    continue
                 db.execute("update sync_queue set tries = tries + 1, last_error=%s where id = any(%s)", (err, ids))
                 break
             db.execute("update sync_queue set done_at=now(), last_error=null where id = any(%s)", (ids,))

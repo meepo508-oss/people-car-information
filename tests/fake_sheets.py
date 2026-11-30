@@ -151,6 +151,16 @@ class FakeSheets(Sheets):
                 if c < len(sh.rows[r]):
                     sh.rows[r][c] = {}
 
+    def batch_get(self, ranges, render="FORMATTED_VALUE"):
+        out = []
+        for a1 in ranges:
+            t, rng = a1.rsplit("!", 1)
+            out.append(self.get(t.strip("'").replace("''", "'"), rng, render))
+        return out
+
+    def cell_validation(self, title, a1cell):
+        return getattr(self, "validation", None)
+
     def grid_row(self, title, row, last_col):
         sh = self.book[title]
         out = []
