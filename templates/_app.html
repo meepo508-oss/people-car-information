@@ -1143,13 +1143,13 @@ function renderDashVehicles() {
   const ld = asOf ? thDate(asOf) : 'ไม่มีบันทึก';
   const rtile = (part, c, ok) => tile(`${part} ${ok ? 'พร้อมปฏิบัติงาน' : 'ไม่พร้อมใช้งาน'}`, pctOf(c, ok ? V_READY : V_NOTREADY),
     cssVar(ok ? '--ok' : '--bad'), `${sumOf(c, ok ? V_READY : V_NOTREADY)} จาก ${sumOf(c, VST)} คัน · ${ld}`);
-  // ตารางสรุปความพร้อม: คอลัมน์ = หัว/หาง ณ วันล่าสุด, หัว/หาง ทั้งช่วง
-  const RC = [LH, LT, H.total, T.total];
+  // ตารางสรุปความพร้อม: คอลัมน์ = หัว/หาง ณ วันที่ asOf (Got 2026-11-30: ตัดคอลัมน์ "ทั้งช่วงที่เลือก" ออก)
+  const RC = [LH, LT];
   const rrow = (cls, label, f) => `<tr class="${cls}"><td>${label}</td>${RC.map((c) => `<td class="num">${f(c)}</td>`).join('')}</tr>`;
   const rgrp = (label, color, list) => rrow('g', `<span class="dot" style="background:${color}"></span>${label}`, (c) => sumOf(c, list)) +
     list.map((s) => rrow('s', esc(s), (c) => c[s] || '')).join('');
-  const readyHtml = `<table class="t rsum"><thead class="two"><tr><th rowspan="2">สถานะ</th><th colspan="2" class="asof"><label>ณ <input type="date" id="vAsOf" value="${asOf || to}" min="${from}" max="${to}" title="เลือกวันที่ที่จะดูจำนวนรถ"></label>${picked && lastDay && asOf !== lastDay ? ' <button type="button" class="linkbtn" id="vAsOfReset">วันล่าสุด</button>' : ''}<br><small class="muted">(คัน)</small></th><th colspan="2">ทั้งช่วงที่เลือก<br><small class="muted">(คัน·วัน)</small></th></tr>
-      <tr><th class="num">หัว</th><th class="num">หาง</th><th class="num">หัว</th><th class="num">หาง</th></tr></thead><tbody>
+  const readyHtml = `<table class="t rsum"><thead class="two"><tr><th rowspan="2">สถานะ</th><th colspan="2" class="asof"><label>ณ <input type="date" id="vAsOf" value="${asOf || to}" min="${from}" max="${to}" title="เลือกวันที่ที่จะดูจำนวนรถ"></label>${picked && lastDay && asOf !== lastDay ? ' <button type="button" class="linkbtn" id="vAsOfReset">วันล่าสุด</button>' : ''}<br><small class="muted">(คัน)</small></th></tr>
+      <tr><th class="num">หัว</th><th class="num">หาง</th></tr></thead><tbody>
       ${rgrp('รถพร้อมปฏิบัติงาน', cssVar('--ok'), V_READY)}
       ${rgrp('รถไม่พร้อมใช้งาน', cssVar('--bad'), V_NOTREADY)}
       ${rgrp('อื่นๆ (ไม่นับเป็นพร้อม/ไม่พร้อม)', cssVar('--idle'), V_OTHER)}
