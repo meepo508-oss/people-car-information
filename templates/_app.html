@@ -909,7 +909,7 @@ function renderDashVehicles() {
       <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ไม่พร้อมใช้งาน</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
-    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงหมายเหตุ (ถ้ามี) หรือสถานะ · ชี้ที่ช่องเพื่อดูรายละเอียด · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
+    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงหมายเหตุ (ถ้ามี) หรือสถานะ · <b>คลิกหรือลากเลือกหลายช่อง แล้วกดสถานะเพื่อบันทึก</b> · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
         <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
@@ -942,8 +942,11 @@ function renderDashVehicles() {
     if (!same) { pop.dataset.at = at; openVgFilter(fb.dataset.vgc, fb); } else pop.dataset.at = '';
   };
   $('vgWrap').addEventListener('scroll', () => { if ($('fpop').dataset.at && $('fpop').dataset.at.startsWith('vg')) { closeFilter(); $('fpop').dataset.at = ''; } }, { passive: true });
+  bindVgEdit();
   renderVSummary();
-  const wrap = $('vgWrap'); wrap.scrollLeft = wrap.scrollWidth;   // เริ่มที่วันล่าสุด (เหมือนเลื่อนชีตไปขวาสุด)
+  const wrap = $('vgWrap');
+  if (S.vgScroll) { [wrap.scrollLeft, wrap.scrollTop] = S.vgScroll; S.vgScroll = null; }   // หลังบันทึก กลับไปที่เดิม
+  else wrap.scrollLeft = wrap.scrollWidth;   // เริ่มที่วันล่าสุด (เหมือนเลื่อนชีตไปขวาสุด)
   // กราฟรวมเป็นกลุ่ม (สถานะมีหลายแบบ ถ้าแยกทุกสีจะอ่านยาก) - ตัวเลขรายสถานะดูในตารางสรุปรายคัน
   const gsets = (o) => VGRP.map((g) => ({ label: g.label, data: days.map((_, i) => g.s.reduce((a, x) => a + o.perDay[x][i], 0)), backgroundColor: cssVar(g.v) }));
   drawChart('chVH', days.map(shortDay), gsets(H));
@@ -1016,6 +1019,144 @@ function vgRows(except) {
   });
 }
 
+/* ---------- กรอกสถานะในตารางรายวัน: คลิก/ลากเลือกหลายช่อง แล้วกดสถานะ = บันทึกทันที ---------- */
+const VG_ED = { sel: null, drag: false, els: [], pt: null, timer: null, tap: null };
+const vgPos = (td) => [td.parentElement.sectionRowIndex, +td.dataset.ci];
+function vgPaint() {
+  VG_ED.els.forEach((el) => el.classList.remove('vsel'));
+  VG_ED.els = [];
+  const s = VG_ED.sel, t = $('vsTable'); if (!s || !t || !t.tBodies[0]) return;
+  const r0 = Math.min(s.r0, s.r1), r1 = Math.max(s.r0, s.r1), c0 = Math.min(s.c0, s.c1), c1 = Math.max(s.c0, s.c1);
+  const rows = t.tBodies[0].rows;
+  for (let r = r0; r <= r1 && r < rows.length; r++) {
+    rows[r].querySelectorAll('td.vc[data-k]').forEach((td) => {
+      const c = +td.dataset.ci; if (c >= c0 && c <= c1) { td.classList.add('vsel'); VG_ED.els.push(td); }
+    });
+  }
+}
+function vgExtendTo(td) {
+  if (!td || !VG_ED.sel) return;
+  const [r, c] = vgPos(td);
+  if (r !== VG_ED.sel.r1 || c !== VG_ED.sel.c1) { VG_ED.sel.r1 = r; VG_ED.sel.c1 = c; vgPaint(); }
+}
+function vgAutoScroll() {   // ลากไปชิดขอบตาราง = เลื่อนตารางตาม
+  const w = $('vgWrap'), p = VG_ED.pt; if (!w || !p || !VG_ED.drag) return;
+  const r = w.getBoundingClientRect(), m = 36, sp = 24;
+  const sl = w.querySelector('thead th.sl1'), sr = w.querySelector('thead th.sr'), hd = w.querySelector('thead');
+  const left = sl ? sl.getBoundingClientRect().right : r.left, top = hd ? hd.getBoundingClientRect().bottom : r.top;
+  const right = sr ? Math.min(r.right, sr.getBoundingClientRect().left) : r.right;
+  const dx = p[0] > right - m ? sp : p[0] < left + m ? -sp : 0, dy = p[1] > r.bottom - m ? sp : p[1] < top + m ? -sp : 0;
+  if (!dx && !dy) return;
+  w.scrollLeft += dx; w.scrollTop += dy;
+  const el = document.elementFromPoint(Math.min(Math.max(p[0], left + 2), right - 2), Math.min(Math.max(p[1], top + 2), r.bottom - 2));
+  vgExtendTo(el && el.closest && el.closest('td.vc[data-k]'));
+}
+function bindVgEdit() {
+  const t = $('vsTable');
+  t.onpointerdown = (e) => {
+    const td = e.target.closest('td.vc[data-k]'); if (!td || e.button !== 0) return;
+    if (e.shiftKey && VG_ED.sel) { vgExtendTo(td); openVgEd(e); e.preventDefault(); return; }
+    closeVgEd();
+    const [r, c] = vgPos(td);
+    VG_ED.sel = { r0: r, c0: c, r1: r, c1: c }; vgPaint();
+    if (e.pointerType === 'mouse') {
+      e.preventDefault(); VG_ED.drag = true; VG_ED.pt = [e.clientX, e.clientY];
+      clearInterval(VG_ED.timer); VG_ED.timer = setInterval(vgAutoScroll, 60);
+    } else VG_ED.tap = [e.clientX, e.clientY];   // นิ้ว: แตะ = เลือก 1 ช่อง, ลาก = เลื่อนตารางตามปกติ
+  };
+  t.onpointerover = (e) => { if (VG_ED.drag) vgExtendTo(e.target.closest('td.vc[data-k]')); };
+}
+document.addEventListener('pointermove', (e) => { if (VG_ED.drag) VG_ED.pt = [e.clientX, e.clientY]; });
+document.addEventListener('pointerup', (e) => {
+  if (VG_ED.drag) { VG_ED.drag = false; clearInterval(VG_ED.timer); openVgEd(e); return; }
+  if (VG_ED.tap) {
+    const moved = Math.abs(e.clientX - VG_ED.tap[0]) + Math.abs(e.clientY - VG_ED.tap[1]) > 12; VG_ED.tap = null;
+    if (moved) closeVgEd(); else openVgEd(e);
+  }
+});
+document.addEventListener('pointercancel', () => { if (VG_ED.tap) { VG_ED.tap = null; closeVgEd(); } });
+document.addEventListener('pointerdown', (e) => {   // กดที่อื่น = ปิด
+  const ed = $('vgEd');
+  if (ed && !ed.classList.contains('hidden') && !ed.contains(e.target) && !e.target.closest('#vsTable td.vc[data-k]')) closeVgEd();
+});
+document.addEventListener('keydown', (e) => {
+  const ed = $('vgEd');
+  if (e.key === 'Escape' && ed && !ed.classList.contains('hidden')) { e.stopImmediatePropagation(); closeVgEd(); }
+}, true);
+const vgCells = () => VG_ED.els.map((td) => ({ k: td.dataset.k, d: td.dataset.d, p: td.dataset.p }));
+function vgRecMap() {
+  const m = {};
+  ((S.dash && S.dash.data && S.dash.data.vehicles) || []).forEach(([d, k, hs, hn, ts, tn]) => { m[d + '|' + k] = [hs || '', hn || '', ts || '', tn || '']; });
+  return m;
+}
+function openVgEd(e) {
+  const cells = vgCells(); if (!cells.length) return;
+  let ed = $('vgEd');
+  if (!ed) { ed = document.createElement('div'); ed.id = 'vgEd'; ed.className = 'vged hidden'; document.body.appendChild(ed); bindVgEd(ed); }
+  const keys = new Set(cells.map((c) => c.k)), ds = [...new Set(cells.map((c) => c.d))].sort();
+  const one = cells.length === 1 ? cells[0] : null;
+  const cur = one ? vgRecMap()[one.d + '|' + one.k] : null, i = one && one.p === 't' ? 2 : 0;
+  const curS = cur ? cur[i] : '', curN = cur ? cur[i + 1] : '';
+  ed.innerHTML = `<div class="vh"><b>${one ? `รถ ${esc(one.k)} · ${thDate(one.d)} · ${one.p === 'h' ? 'หัว' : 'หาง'}`
+      : `${cells.length} ช่อง · รถ ${keys.size} คัน · ${shortDay(ds[0])}${ds.length > 1 ? ' – ' + shortDay(ds[ds.length - 1]) : ''}`}</b>
+      <button type="button" class="x" data-vx aria-label="ปิด">✕</button></div>
+    <div class="vb">${VST.map((x) => `<button type="button" data-vs="${esc(x)}" class="k-${VG_KEY[x]}${x === curS ? ' on' : ''}">${esc(x)}</button>`).join('')}</div>
+    <input type="text" id="vgEdNote" placeholder="หมายเหตุ (ถ้ามี) แล้วกดสถานะ" value="${esc(curN)}" autocomplete="off">
+    <div class="vf"><button type="button" class="btn sm" data-vclr>ล้างช่องที่เลือก</button><span class="muted">กดสถานะ = บันทึกทันที${e && e.pointerType === 'mouse' ? ' · Shift+คลิก = เลือกถึงช่องนั้น' : ''}</span></div>`;
+  ed.classList.remove('hidden');
+  const W = ed.offsetWidth, H = ed.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+  if (vw < 640) { ed.style.left = '8px'; ed.style.top = Math.max(8, vh - H - 8) + 'px'; }
+  else {
+    const x = (e && e.clientX) || vw / 2, y = (e && e.clientY) || vh / 2;
+    ed.style.left = Math.min(Math.max(8, x + 12), vw - W - 8) + 'px';
+    ed.style.top = (y + 12 + H < vh - 8 ? y + 12 : Math.max(8, y - H - 12)) + 'px';
+  }
+}
+function closeVgEd() {
+  const ed = $('vgEd'); if (ed) ed.classList.add('hidden');
+  VG_ED.sel = null; vgPaint();
+}
+function bindVgEd(ed) {
+  ed.addEventListener('click', (e) => {
+    if (e.target.closest('[data-vx]')) { closeVgEd(); return; }
+    if (e.target.closest('[data-vclr]')) { vgApply(''); return; }
+    const b = e.target.closest('button[data-vs]'); if (b) vgApply(b.dataset.vs);
+  });
+}
+async function vgApply(status) {
+  const cells = vgCells(); if (!cells.length || VG_ED.busy) return;
+  const note = (($('vgEdNote') || {}).value || '').trim();
+  const recs = vgRecMap(), ent = {};
+  cells.forEach(({ k, d, p }) => {
+    const id = d + '|' + k, r = ent[id] || (ent[id] = (recs[id] || ['', '', '', '']).slice()), i = p === 't' ? 2 : 0;
+    const keepNote = status && r[i] === status && !note;   // สถานะเดิม ไม่ได้พิมพ์หมายเหตุ = คงหมายเหตุเดิม
+    r[i + 1] = status ? (keepNote ? r[i + 1] : note) : '';
+    r[i] = status;
+  });
+  const byKey = {}; S.vehicles.forEach((v) => { byKey[v.key] = v; });
+  const entries = Object.entries(ent).map(([id, r]) => {
+    const j = id.indexOf('|'), d = id.slice(0, j), k = id.slice(j + 1), v = byKey[k] || {};
+    return { date: d, key: k, head: v.head || '', tail: v.tail || '', status: r[0], note: r[1], tstatus: r[2], tnote: r[3] };
+  });
+  VG_ED.busy = true; $('vgEd').classList.add('busy');
+  try {
+    const res = await call('saveVehicleLogMulti', entries);
+    toast(status ? `บันทึก ${status} แล้ว ${cells.length} ช่อง` : `ล้างแล้ว ${cells.length} ช่อง` + (res.deleted ? ` (ลบ ${res.deleted} รายการ)` : ''));
+    const st = S.veh;   // หน้าบันทึกสถานะรถ ถ้าเปิดวันเดียวกันอยู่ (ไม่ทับที่กำลังแก้ค้าง)
+    let touched = false;
+    entries.filter((x) => x.date === st.date && !isDirty('veh', x.key)).forEach((x) => {
+      if (!x.status && !x.tstatus) delete st.saved[x.key]; else st.saved[x.key] = { ...(st.saved[x.key] || {}), ...x };
+      delete st.edit[x.key]; touched = true;
+    });
+    if (touched) renderDay('veh');
+    S.cm.cache = {};
+    const w = $('vgWrap'); if (w) S.vgScroll = [w.scrollLeft, w.scrollTop];
+    closeVgEd();
+    await loadDash();
+  } catch (err) { toast('บันทึกไม่สำเร็จ: ' + errMsg(err), true); }
+  finally { VG_ED.busy = false; const ed = $('vgEd'); if (ed) ed.classList.remove('busy'); }
+}
+
 /** ขยายตารางรายวันเต็มจอ (ทั้งหน้าต่าง + โหมดเต็มจอของเบราว์เซอร์ ถ้าทำได้) */
 function setVgFull(on) {
   S.vgFull = on;
@@ -1033,6 +1174,7 @@ document.addEventListener('fullscreenchange', () => { if (!document.fullscreenEl
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.vgFull && !document.fullscreenElement && $('fpop').classList.contains('hidden')) setVgFull(false); });
 
 function renderVSummary() {
+  closeVgEd();
   const ctx = S.vsCtx, F = S.vsF;
   const parts = F.part === 'h' ? ['h'] : F.part === 't' ? ['t'] : ['h', 't'];
   const both = parts.length === 2;
@@ -1059,11 +1201,12 @@ function renderVSummary() {
   </thead><tbody>${list.map((v) => {
     const cells = ctx.cell[v.key] || {};
     return `<tr><td class="sl0">${esc(v.sup)}</td><td class="sl1">${esc(v.vno)}</td><td>${esc(v.head)}</td><td>${esc(v.tail)}</td><td>${esc(v.vtype)}</td>
-      ${ctx.days.map((d) => parts.map((p) => {
+      ${ctx.days.map((d, di) => parts.map((p, pi) => {
         if (p === 't' && !hasTail(v)) return '<td class="vc na"></td>';
         const r = cells[d]; const st = r && (p === 'h' ? r[0] : r[2]), nt = r && (p === 'h' ? r[1] : r[3]);
-        if (!st) return `<td class="vc${p === 't' ? ' pt' : ''}"></td>`;
-        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}" title="${esc(thDate(d) + ' ' + PL[p] + ': ' + st + (nt ? ' · ' + nt : ''))}">${esc(nt || st)}</td>`;
+        const at = `data-k="${esc(v.key)}" data-d="${d}" data-p="${p}" data-ci="${di * parts.length + pi}"`;
+        if (!st) return `<td class="vc${p === 't' ? ' pt' : ''}" ${at}></td>`;
+        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}" ${at} title="${esc(thDate(d) + ' ' + PL[p] + ': ' + st + (nt ? ' · ' + nt : ''))}">${esc(nt || st)}</td>`;
       }).join('')).join('')}
       <td class="sr sb">${two(v, (p) => skTxt(ctx.stats[v.key][p]))}</td>
       ${Object.keys(VG_NUM).map((c) => `<td class="num">${num(v, c)}</td>`).join('')}</tr>`;
