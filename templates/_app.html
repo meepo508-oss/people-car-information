@@ -1126,8 +1126,11 @@ function renderDashVehicles() {
     }
     if (inFleet && d > lastDay) lastDay = d;
   });
-  const repairNow = [], LH = {}, LT = {};   // LH/LT = จำนวนหัว/หาง แต่ละสถานะ ณ วันล่าสุด
-  if (lastDay) frows.filter((r) => r[0] === lastDay).forEach((r) => {
+  // วันที่ของคอลัมน์ "ณ ..." : เลือกเองได้ (ในช่วงที่โหลด) ถ้าไม่เลือก = วันล่าสุดที่มีบันทึก
+  const picked = !!S.vAsOf && S.vAsOf >= from && S.vAsOf <= to;
+  const asOf = picked ? S.vAsOf : lastDay;
+  const repairNow = [], LH = {}, LT = {};   // LH/LT = จำนวนหัว/หาง แต่ละสถานะ ณ วันที่ asOf
+  if (asOf) frows.filter((r) => r[0] === asOf).forEach((r) => {
     const v = S.vByNo[r[1]] || {};
     if (VST.includes(r[2])) LH[r[2]] = (LH[r[2]] || 0) + 1;
     if (VST.includes(r[4])) LT[r[4]] = (LT[r[4]] || 0) + 1;
@@ -1137,7 +1140,7 @@ function renderDashVehicles() {
   const gdays = days.length > VG_MAX_DAYS ? days.slice(-VG_MAX_DAYS) : days;
   const gNote = gdays.length < days.length ? ` · ตารางแสดง ${VG_MAX_DAYS} วันล่าสุดของช่วง (${thDate(gdays[0])} – ${thDate(to)})` : '';
   const grpNote = `งานคลัง = คลังยืม, ช่วยคลัง · ไม่พร้อมใช้งาน = ${V_NOTREADY.join(', ')}`;
-  const ld = lastDay ? thDate(lastDay) : 'ไม่มีบันทึก';
+  const ld = asOf ? thDate(asOf) : 'ไม่มีบันทึก';
   const rtile = (part, c, ok) => tile(`${part} ${ok ? 'พร้อมปฏิบัติงาน' : 'ไม่พร้อมใช้งาน'}`, pctOf(c, ok ? V_READY : V_NOTREADY),
     cssVar(ok ? '--ok' : '--bad'), `${sumOf(c, ok ? V_READY : V_NOTREADY)} จาก ${sumOf(c, VST)} คัน · ${ld}`);
   // ตารางสรุปความพร้อม: คอลัมน์ = หัว/หาง ณ วันล่าสุด, หัว/หาง ทั้งช่วง
@@ -1145,7 +1148,7 @@ function renderDashVehicles() {
   const rrow = (cls, label, f) => `<tr class="${cls}"><td>${label}</td>${RC.map((c) => `<td class="num">${f(c)}</td>`).join('')}</tr>`;
   const rgrp = (label, color, list) => rrow('g', `<span class="dot" style="background:${color}"></span>${label}`, (c) => sumOf(c, list)) +
     list.map((s) => rrow('s', esc(s), (c) => c[s] || '')).join('');
-  const readyHtml = `<table class="t rsum"><thead class="two"><tr><th rowspan="2">สถานะ</th><th colspan="2">ณ ${ld}<br><small class="muted">(คัน)</small></th><th colspan="2">ทั้งช่วงที่เลือก<br><small class="muted">(คัน·วัน)</small></th></tr>
+  const readyHtml = `<table class="t rsum"><thead class="two"><tr><th rowspan="2">สถานะ</th><th colspan="2" class="asof"><label>ณ <input type="date" id="vAsOf" value="${asOf || to}" min="${from}" max="${to}" title="เลือกวันที่ที่จะดูจำนวนรถ"></label>${picked && lastDay && asOf !== lastDay ? ' <button type="button" class="linkbtn" id="vAsOfReset">วันล่าสุด</button>' : ''}<br><small class="muted">(คัน)</small></th><th colspan="2">ทั้งช่วงที่เลือก<br><small class="muted">(คัน·วัน)</small></th></tr>
       <tr><th class="num">หัว</th><th class="num">หาง</th><th class="num">หัว</th><th class="num">หาง</th></tr></thead><tbody>
       ${rgrp('รถพร้อมปฏิบัติงาน', cssVar('--ok'), V_READY)}
       ${rgrp('รถไม่พร้อมใช้งาน', cssVar('--bad'), V_NOTREADY)}
@@ -1168,11 +1171,11 @@ function renderDashVehicles() {
         <div class="chartbox"><canvas id="chVT"></canvas></div></div>
     </div>
     <div class="grid2">${['หัว', 'หาง'].map((part) => { const rs = repairNow.filter((x) => x.part === part); return `
-      <div class="card"><h3>${part}ที่ไม่พร้อมใช้งาน ณ ${lastDay ? thDate(lastDay) : '-'} <span class="muted">(${rs.length})</span></h3><div class="sub">จากบันทึกวันล่าสุดในช่วงที่เลือก</div>
+      <div class="card"><h3>${part}ที่ไม่พร้อมใช้งาน ณ ${asOf ? thDate(asOf) : '-'} <span class="muted">(${rs.length})</span></h3><div class="sub">${picked ? 'ตามวันที่เลือกในตารางสรุปความพร้อม' : 'จากบันทึกวันล่าสุดในช่วงที่เลือก'}</div>
       <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ไม่พร้อมใช้งาน</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
-    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงสถานะ (ช่องที่มีมุมสามเหลี่ยม = มีหมายเหตุ ชี้ค้างไว้เพื่อดู) ${window.APP_DASH_ONLY ? '' : '· <b>คลิกหรือลากเลือกหลายช่อง → เลือกสถานะ → กดบันทึก</b> '}· กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
+    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงสถานะ (ช่องที่มีมุมสามเหลี่ยม = มีหมายเหตุ ชี้ค้างไว้เพื่อดู) · <b>คลิกหรือลากเลือกหลายช่อง → เลือกสถานะ → กดบันทึก</b> · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
         <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
@@ -1196,6 +1199,9 @@ function renderDashVehicles() {
   $('vsQ').oninput = (e) => { F.q = e.target.value; renderVSummary(); };
   $('vsClear').onclick = () => { F.cf = {}; F.sort = null; renderVSummary(); };
   $('vgFullBtn').onclick = () => setVgFull(!S.vgFull);
+  const setAsOf = (d) => { S.vAsOf = d; const w = $('vgWrap'); if (w) S.vgScroll = [w.scrollLeft, w.scrollTop]; renderDashVehicles(); };
+  $('vAsOf').onchange = (e) => { const d = e.target.value; if (d && (d < from || d > to)) { toast('เลือกวันที่ในช่วง ' + thDate(from) + ' – ' + thDate(to), true); e.target.value = asOf || to; return; } setAsOf(d); };
+  if ($('vAsOfReset')) $('vAsOfReset').onclick = () => setAsOf('');
   $('vsTable').onclick = (e) => {
     const fb = e.target.closest('.fbtn'); if (!fb) return;
     e.stopPropagation();
@@ -1316,7 +1322,6 @@ function vgAutoScroll() {   // ลากไปชิดขอบตาราง 
 }
 function bindVgEdit() {
   const t = $('vsTable');
-  if (window.APP_DASH_ONLY) return;   // บัญชีดูแดชบอร์ดอย่างเดียว
   t.onpointerdown = (e) => {
     const td = e.target.closest('td.vc[data-k]'); if (!td || e.button !== 0) return;
     if (e.shiftKey && VG_ED.sel) { vgExtendTo(td); openVgEd(e); e.preventDefault(); return; }

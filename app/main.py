@@ -119,8 +119,8 @@ API = {
 }
 
 
-# ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ เรียกได้แค่คำสั่งเหล่านี้ และไม่ได้รับข้อมูลคน
-DASH_ONLY_API = {"getBootstrap", "getDashboard", "getSyncStatus"}
+# ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ เรียกได้แค่คำสั่งเหล่านี้ (ดู + แก้สถานะรถในตารางรายวัน) และไม่ได้รับข้อมูลคน
+DASH_ONLY_API = {"getBootstrap", "getDashboard", "getSyncStatus", "saveVehicleLogMulti"}
 
 
 def _dash_only_view(fn, res):

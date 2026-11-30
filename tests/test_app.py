@@ -340,12 +340,14 @@ def test_dash_only_user(client, monkeypatch):
     d = call(client, "getDashboard", "2026-11-01", "2026-11-30").get_json()["result"]
     assert d["attendance"] == [] and [r[1:3] for r in d["vehicles"]] == [["R01", "PM"]]
     for fn, args in (("getAttendance", ["2026-11-28"]), ("getAttMonth", ["2026-11-01", "2026-11-30"]),
-                     ("saveVehicleLogMulti", [[]]), ("getLogRange", ["att", "2026-11-01", "2026-11-30", ""])):
+                     ("saveAttendanceMulti", [[]]), ("getLogRange", ["att", "2026-11-01", "2026-11-30", ""])):
         r = call(client, fn, *args)
         assert r.status_code == 403 and "แดชบอร์ดรถ" in r.get_json()["error"], fn
     assert client.get("/api/export.xlsx").status_code == 403
     assert client.get("/admin").status_code == 403
     assert call(client, "getSyncStatus").get_json()["ok"]
+    j = call(client, "saveVehicleLogMulti", [{"date": "2026-11-29", "key": "R02", "status": "CM", "note": ""}]).get_json()
+    assert j["ok"] and service.get_vehicle_log("2026-11-29")["R02"]["by"] == "Maintenance"
 
 
 def test_excel(client):
