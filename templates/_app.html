@@ -244,14 +244,24 @@ function filtered(kind, usePick = true) {
   });
 }
 
-/** ปุ่มเลือกสถานะ 1 ชุด  field = 'status' | 'tstatus' */
-function segHtml(kind, cur, field) {
+/* วันอาทิตย์ใส่ได้แค่ OFF / WH (W -> WH, วันลาในช่วงหลายวัน -> OFF หรือคงค่าเดิมถ้าเป็น OFF/WH อยู่แล้ว) */
+const SUN_OK = ['OFF', 'WH'];
+const isSun = (d) => !!d && dow(d) === 0;
+function sunFix(d, s, old) {
+  if (!s || !isSun(d) || SUN_OK.includes(s)) return s;
+  if (s === 'W') return 'WH';
+  return SUN_OK.includes(old) ? old : 'OFF';
+}
+
+/** ปุ่มเลือกสถานะ 1 ชุด  field = 'status' | 'tstatus'  only = ใช้ได้เฉพาะสถานะเหล่านี้ (เช่นวันอาทิตย์) */
+function segHtml(kind, cur, field, only) {
   const statuses = kind === 'att' ? ST_BTN : VST;
   return `<div class="seg${kind === 'att' ? '' : ' v'}" data-field="${field}">` + statuses.map((s) => {
     const on = cur === s;
     const col = kind === 'att' ? stColor(s) : vColor(s);
     const st = (kind === 'att' ? '' : `--c:var(${VST_VAR[s]});`) + (on ? 'background:' + col : '');
-    return `<button data-s="${esc(s)}" class="${on ? 'on' : ''}${on && kind === 'att' && DARK_INK[s] ? ' dark-ink' : ''}" style="${st}" title="${esc(kind === 'att' ? ST_LABEL[s] : s)}">${esc(s)}</button>`;
+    const dis = only && !only.includes(s);
+    return `<button data-s="${esc(s)}" class="${on ? 'on' : ''}${on && kind === 'att' && DARK_INK[s] ? ' dark-ink' : ''}${dis ? ' nos' : ''}" style="${st}" title="${dis ? 'วันอาทิตย์ใส่ได้แค่ OFF หรือ WH' : esc(kind === 'att' ? ST_LABEL[s] : s)}"${dis ? ' disabled' : ''}>${esc(s)}</button>`;
   }).join('') + '</div>';
 }
 
@@ -261,7 +271,7 @@ function attItemHtml(x) {
   const by = sv ? `บันทึกโดย ${esc(sv.by || '-')} ${esc(sv.at || '')}` : '';
   return `<div class="item att${isDirty('att', x.key) ? ' dirty' : ''}" data-key="${esc(x.key)}">
     <div class="who"><b>${esc(x.name)}</b>${x.seq ? `<small>พขร.${esc(x.seq)}</small>` : ''}</div>
-    ${segHtml('att', e.status, 'status')}
+    ${segHtml('att', e.status, 'status', isSun(S.att.date) ? SUN_OK : null)}
     <div class="note"><input type="text" data-note="note" placeholder="หมายเหตุ" value="${esc(e.note)}" title="${by}"></div>
     ${stripHtml(x)}
   </div>`;
@@ -279,6 +289,9 @@ function renderDay(kind, onlyKey) {
   const tip = 'กดเพื่อแสดงเฉพาะรายการนี้ (กดอีกครั้งเพื่อแสดงทั้งหมด)';
 
   if (kind === 'att') {
+    const sun = isSun(S.att.date), fb = $('attFillW');
+    fb.textContent = sun ? 'ที่ยังว่าง = WH' : 'ที่ยังว่าง = W';
+    fb.title = sun ? 'วันอาทิตย์: ตั้ง WH (ทำงานวันหยุด) ให้คนที่ยังไม่ได้บันทึก (ตามตัวกรอง)' : 'ตั้งสถานะ W ให้คนที่ยังไม่ได้บันทึก (ตามตัวกรอง)';
     const counts = {}; let none = 0;
     all.forEach((x) => { const s = eff(kind, x.key).status; if (s) counts[s] = (counts[s] || 0) + 1; else none++; });
     $('attChips').innerHTML = head +
@@ -369,7 +382,7 @@ function bindDayList(kind) {
     }
     const md = ev.target.closest('[data-md]');
     if (md) { asClick(md.closest('.item').dataset.key, md.dataset.md, ev); return; }
-    const b = ev.target.closest('button[data-s]'); if (!b) return;
+    const b = ev.target.closest('button[data-s]'); if (!b || b.disabled) return;
     const key = b.closest('.item').dataset.key;
     const field = b.closest('.seg').dataset.field || 'status';
     const s = b.dataset.s;
@@ -403,6 +416,7 @@ async function changeDate(kind, date) {
 }
 
 function fillEmpty(kind, status) {
+  if (kind === 'att') status = sunFix(S.att.date, status, '');
   let n = 0;
   filtered(kind).forEach((x) => {
     const e = eff(kind, x.key), patch = {};
@@ -518,11 +532,14 @@ function openAsEd(ev, keep) {
   const typed = keep && $('asNote') ? $('asNote').value : null;
   if (!keep || AS.pick === null) AS.pick = sameS ? vals[0][0] : '';
   AS.common = sameN;
+  const allSun = sel.every(isSun), anySun = !allSun && sel.some(isSun);
+  if (allSun && AS.pick && !SUN_OK.includes(AS.pick)) AS.pick = '';
   const label = sel.length === 1 ? `${thDate(sel[0])} (${TH_DOW[dow(sel[0])]})`
     : `เลือก ${sel.length} วัน: ${sel.map((d) => +d.slice(8)).join(', ')} ${TH_MONTH[+sel[0].slice(5, 7) - 1]}`;
   ed.innerHTML = `<div class="vh"><b>${esc(p.name)} · ${esc(label)}</b><button type="button" class="x" data-ax aria-label="ปิด">✕</button></div>
     <div class="muted vstep">1. เลือกสถานะ &nbsp;2. พิมพ์หมายเหตุ (ถ้ามี) &nbsp;3. กดบันทึก · แตะวันอื่นเพื่อเลือกเพิ่ม หรือลากเมาส์เลือกต่อกัน</div>
-    ${segHtml('att', AS.pick, 'status')}
+    ${segHtml('att', AS.pick, 'status', allSun ? SUN_OK : null)}
+    ${allSun ? '<div class="sunnote">วันอาทิตย์ใส่ได้แค่ OFF หรือ WH</div>' : anySun ? '<div class="sunnote">มีวันอาทิตย์ด้วย: W จะบันทึกเป็น WH, วันลาจะเป็น OFF</div>' : ''}
     <input type="text" id="asNote" placeholder="${sameN ? 'หมายเหตุ (ถ้ามี)' : 'หมายเหตุ (เว้นว่าง = คงหมายเหตุเดิมแต่ละวัน)'}" value="${esc(typed !== null ? typed : sameN ? vals[0][1] : '')}" autocomplete="off" enterkeyhint="done">
     <div class="vf"><button type="button" class="btn sm" data-aclr>ล้างวันที่เลือก</button>
       <span class="sp"></span><button type="button" class="btn" data-ax>ยกเลิก</button><button type="button" class="btn primary" data-asave${AS.pick ? '' : ' disabled'}>บันทึก</button></div>`;
@@ -555,7 +572,7 @@ function bindAsEd(ed) {
       if (n && await askConfirm(`ล้างสถานะและหมายเหตุของ ${n} วันที่เลือก?`, 'ล้างข้อมูล', true)) asSave('');
       return;
     }
-    const b = e.target.closest('button[data-s]'); if (!b) return;
+    const b = e.target.closest('button[data-s]'); if (!b || b.disabled) return;
     AS.pick = b.dataset.s;
     ed.querySelectorAll('.seg button[data-s]').forEach((x) => {
       const on = x === b; x.classList.toggle('on', on); x.classList.toggle('dark-ink', on && !!DARK_INK[x.dataset.s]);
@@ -572,8 +589,9 @@ async function asSave(status) {
   const key = AS.key; if (!key || !AS.sel || !AS.sel.size || AS.busy) return;
   const p = S.people.find((x) => x.key === key) || {}, note = (($('asNote') || {}).value || '').trim(), common = AS.common;
   const entries = [...AS.sel].sort().map((d) => {
-    const [os, on] = amVal(key, d), keep = status && !common && !note && os === status;   // หมายเหตุไม่เหมือนกัน + ไม่ได้พิมพ์ = คงของเดิม
-    return { date: d, key, name: p.name || '', vno: p.vno || '', status, note: status ? (keep ? on : note) : '' };
+    const [os, on] = amVal(key, d), st = sunFix(d, status, os);   // วันอาทิตย์: W -> WH, วันลา -> OFF
+    const keep = st && !common && !note && os === st;   // หมายเหตุไม่เหมือนกัน + ไม่ได้พิมพ์ = คงของเดิม
+    return { date: d, key, name: p.name || '', vno: p.vno || '', status: st, note: st ? (keep ? on : note) : '' };
   });
   AS.busy = true; $('asEd').classList.add('busy');
   try {
@@ -587,7 +605,8 @@ async function asSave(status) {
         delete S.att.edit[key];
       }
     });
-    toast(status ? `บันทึก ${status} แล้ว ${entries.length} วัน` : `ล้างแล้ว ${entries.length} วัน`);
+    const conv = entries.filter((x) => x.status !== status);
+    toast(status ? `บันทึก ${status} แล้ว ${entries.length} วัน${conv.length ? ` (วันอาทิตย์ ${conv.length} วัน เป็น ${[...new Set(conv.map((x) => x.status))].join('/')})` : ''}` : `ล้างแล้ว ${entries.length} วัน`);
     S.dash = null; S.cm.cache = {};
     closeAsEd();
     renderDay('att', key);

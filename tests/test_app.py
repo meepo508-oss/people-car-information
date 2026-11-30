@@ -107,16 +107,16 @@ def test_attendance_roundtrip(fake):
     # แก้ + ลบ + เพิ่มวันอื่น
     service.save_attendance("admin", "2026-11-28", [{"key": "E001", "status": "SL", "note": "ไข้"},
                                                      {"key": "E002", "status": ""}])
-    service.save_attendance_multi("admin", [{"date": "2026-11-29", "key": "E001", "status": "W"}])
+    service.save_attendance_multi("admin", [{"date": "2026-11-29", "key": "E001", "status": "W"}])   # อาทิตย์ -> WH
     assert service.sync_status()["pending"] == 2
     flush(fake)
     rows = fake.get("บันทึกวันทำงาน", "A2:F")
-    assert sorted(x[:6] for x in rows) == [["2026-11-28", "E001", "", "", "SL", "ไข้"], ["2026-11-29", "E001", "", "", "W"]]
+    assert sorted(x[:6] for x in rows) == [["2026-11-28", "E001", "", "", "SL", "ไข้"], ["2026-11-29", "E001", "", "", "WH"]]
     assert service.get_attendance("2026-11-28") == {"E001": {"status": "SL", "note": "ไข้", "by": "admin",
                                                              "at": service.get_attendance("2026-11-28")["E001"]["at"]}}
     # แถบวันที่ทั้งเดือน (ทุกคน)
     assert service.get_att_month("2026-11-01", "2026-11-30") == [["E001", "2026-11-28", "SL", "ไข้"],
-                                                                  ["E001", "2026-11-29", "W", ""]]
+                                                                  ["E001", "2026-11-29", "WH", ""]]
     assert service.get_att_month("2026-12-01", "2026-12-31") == []
     # ลบรายการสุดท้ายจนหมด ก็ยังไม่พัง
     service.save_attendance_multi("admin", [{"date": "2026-11-28", "key": "E001", "status": ""},
@@ -124,6 +124,20 @@ def test_attendance_roundtrip(fake):
     flush(fake)
     assert fake.get("บันทึกวันทำงาน", "A2:F") == []
     assert service.sync_status() == {"enabled": False, "pending": 0, "failed": 0, "error": ""}
+
+
+def test_sunday_only_off_or_wh(fake):
+    # 2026-11-29 = อาทิตย์, 2026-11-30 = จันทร์
+    service.save_attendance("admin", "2026-11-29", [{"key": "E001", "status": "W"}, {"key": "E002", "status": "OFF"}])
+    assert {k: v["status"] for k, v in service.get_attendance("2026-11-29").items()} == {"E001": "WH", "E002": "OFF"}
+    service.save_attendance_multi("admin", [{"date": "2026-11-30", "key": "E001", "status": "W"}])
+    assert service.get_attendance("2026-11-30")["E001"]["status"] == "W"
+    for st in ("AL", "SL", "อบรม"):
+        with pytest.raises(service.AppError):
+            service.save_attendance_multi("admin", [{"date": "2026-11-29", "key": "E001", "status": st}])
+    assert service.get_attendance("2026-11-29")["E001"]["status"] == "WH"
+    service.save_attendance_multi("admin", [{"date": "2026-11-29", "key": "E001", "status": ""}])   # ล้างได้
+    assert "E001" not in service.get_attendance("2026-11-29")
 
 
 def test_new_leave_types(fake):

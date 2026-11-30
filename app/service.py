@@ -241,11 +241,26 @@ def save_attendance(user, date, entries):
     return save_attendance_multi(user, entries)
 
 
+SUNDAY_STATUSES = ("OFF", "WH")
+
+
+def sunday_status(d, status):
+    """วันอาทิตย์ใส่ได้แค่ OFF / WH (W = ทำงานวันอาทิตย์ -> WH)"""
+    if not status or date.fromisoformat(d).weekday() != 6:
+        return status
+    if status == "W":
+        return "WH"
+    if status not in SUNDAY_STATUSES:
+        raise AppError(f"วันอาทิตย์ ({d}) ใส่ได้แค่ OFF หรือ WH")
+    return status
+
+
 def save_attendance_multi(user, entries):
     for e in entries:
         validate_date(e.get("date"))
         if e.get("status") and e["status"] not in config.ATTENDANCE_STATUSES:
             raise AppError("สถานะไม่ถูกต้อง: " + str(e["status"]))
+        e["status"] = sunday_status(e["date"], e.get("status") or "")
     at = now_()
     saved = deleted = 0
     touched = []
