@@ -254,15 +254,14 @@ function sunFix(d, s, old) {
 }
 
 /** ปุ่มเลือกสถานะ 1 ชุด  field = 'status' | 'tstatus'  only = ใช้ได้เฉพาะสถานะเหล่านี้ (เช่นวันอาทิตย์) */
-function segHtml(kind, cur, field, only, was) {
+function segHtml(kind, cur, field, only) {
   const statuses = kind === 'att' ? ST_BTN : VST;
   return `<div class="seg${kind === 'att' ? '' : ' v'}" data-field="${field}">` + statuses.map((s) => {
     const on = cur === s;
     const col = kind === 'att' ? stColor(s) : vColor(s);
     const st = (kind === 'att' ? '' : `--c:var(${VST_VAR[s]});`) + (on ? 'background:' + col : '');
     const dis = only && !only.includes(s);
-    const nw = on && was !== undefined && s !== was;   // เลือกใหม่ ยังไม่บันทึก = กรอบแดง
-    return `<button data-s="${esc(s)}" class="${on ? 'on' : ''}${nw ? ' new' : ''}${on && kind === 'att' && DARK_INK[s] ? ' dark-ink' : ''}${dis ? ' nos' : ''}" style="${st}" title="${dis ? 'วันอาทิตย์ใส่ได้แค่ OFF หรือ WH' : esc(kind === 'att' ? ST_LABEL[s] : s)}"${dis ? ' disabled' : ''}>${esc(s)}</button>`;
+    return `<button data-s="${esc(s)}" class="${on ? 'on' : ''}${on && kind === 'att' && DARK_INK[s] ? ' dark-ink' : ''}${dis ? ' nos' : ''}" style="${st}" title="${dis ? 'วันอาทิตย์ใส่ได้แค่ OFF หรือ WH' : esc(kind === 'att' ? ST_LABEL[s] : s)}"${dis ? ' disabled' : ''}>${esc(s)}</button>`;
   }).join('') + '</div>';
 }
 
@@ -351,7 +350,7 @@ function renderDay(kind, onlyKey) {
     const drivers = S.people.filter((p) => p.vno === x.vno).map((p) => p.name).join(', ') || '-';
     const part = (label, plate, st, note, sf, nf) => `<div class="part">
         <div class="plabel">${label} <b>${esc(plate || '-')}</b></div>
-        ${segHtml(kind, st, sf, null, (sv && sv[sf]) || '')}
+        ${segHtml(kind, st, sf)}
         <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}" title="${by}">
       </div>`;
     return `<div class="item veh${dirty}" data-key="${esc(x.key)}">
