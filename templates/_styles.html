@@ -317,6 +317,17 @@ dialog.caldlg .dh h3 small{display:block;font-size:14px;margin-top:2px}
 .toast{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:9px 16px;border-radius:10px;z-index:60;max-width:calc(100vw - 32px);font-size:13px}
 .toast.err{background:var(--bad);color:#fff}
 .hidden{display:none!important}
+/* กล่องข้อความตอนชี้เมาส์: ตัวใหญ่ อ่านง่าย + คนบันทึก */
+#tip{position:fixed;z-index:80;pointer-events:none;max-width:min(440px,calc(100vw - 16px));background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.28);padding:10px 14px;font-size:17px;line-height:1.45}
+#tip .tt-h{font-size:15px;color:var(--ink-2);font-weight:600;margin-bottom:4px}
+#tip .tt-s{font-size:21px;font-weight:700;display:flex;align-items:center;gap:8px}
+#tip .tt-s small{font-size:15px;color:var(--ink-2);font-weight:600;min-width:30px}
+#tip .tt-s i{width:14px;height:14px;border-radius:4px;flex:none}
+#tip .tt-n{font-size:18px;margin-top:2px;white-space:pre-wrap;word-break:break-word}
+#tip .tt-i+.tt-i{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
+#tip .tt-w{margin-top:6px;font-size:15px;color:#e53935;font-weight:700}
+#tip .tt-by{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);font-size:16px;color:var(--ink-2)}
+#tip .tt-by b{color:var(--ink)}
 .rsum th.asof input[type=date]{font:inherit;font-weight:700;padding:2px 6px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--ink)}
 .rsum th.asof .linkbtn{border:0;background:none;color:var(--accent);font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;padding:0 2px}
 /* บัญชีที่เห็นแค่แดชบอร์ดรถ */

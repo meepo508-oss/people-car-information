@@ -121,6 +121,68 @@ function cardBadge(v) {
   return `<span class="badge ${c.state}" title="${esc(title)}">${ic ? `<span class="ic">${ic}</span>` : ''}${esc(c.text)}</span>`;
 }
 
+/* ============================== กล่องข้อความตอนชี้เมาส์ (ตัวใหญ่ อ่านง่าย + คนบันทึก) ============================== */
+// ใส่ data-tip='{"h":หัวเรื่อง,"s":สถานะ,"c":สี,"n":หมายเหตุ,"items":[{l,s,c,n}],"by":คนบันทึก,"at":เวลา}' ที่ element ไหนก็ได้
+// ตารางใหญ่ (ตารางรายวันแดชบอร์ด / แถบวันที่ พขร.) คำนวณตอนชี้ ไม่ฝังไว้ทุกช่อง
+const tipAttr = (o) => ` data-tip="${esc(JSON.stringify(o))}"`;
+const atTxt = (at) => (/^\d{4}-\d\d-\d\d/.test(at || '') ? `${thDate(at.slice(0, 10))} ${at.slice(11, 16)}${at.length > 11 ? ' น.' : ''}` : at || '');
+const TT = { el: null };
+function tipHtml(o) {
+  const items = o.items || (o.s || o.n ? [{ s: o.s, c: o.c, n: o.n }] : []);
+  return (o.h ? `<div class="tt-h">${esc(o.h)}</div>` : '') +
+    items.map((it) => `<div class="tt-i">${it.s ? `<div class="tt-s">${it.l ? `<small>${esc(it.l)}</small>` : ''}<i style="background:${it.c || 'var(--ink-2)'}"></i>${esc(it.s)}</div>` : ''}${it.n ? `<div class="tt-n">หมายเหตุ: ${esc(it.n)}</div>` : ''}</div>`).join('') +
+    (o.warn ? `<div class="tt-w">${esc(o.warn)}</div>` : '') +
+    (o.by ? `<div class="tt-by">บันทึกโดย <b>${esc(o.by)}</b>${o.at ? ' · ' + esc(atTxt(o.at)) : ''}</div>` : '');
+}
+function vgTip(td) {   // ช่องในตารางรายวัน (แดชบอร์ด)
+  const { k, d, p } = td.dataset, r = ((S.vsCtx && S.vsCtx.cell[k]) || {})[d];
+  const st = r && (p === 'h' ? r[0] : r[2]), nt = r && (p === 'h' ? r[1] : r[3]);
+  if (!st && !nt) return null;
+  const v = S.vByNo[k] || S.vehicles.find((x) => x.key === k) || {}, plate = p === 'h' ? v.head : v.tail;
+  return { h: `รถ ${k} · ${p === 'h' ? 'หัว' : 'หาง'}${plate ? ' ' + plate : ''} · ${thDate(d)} (${TH_DOW[dow(d)]})`, s: st, c: st ? vColor(st) : '', n: nt, by: r[4], at: r[5] };
+}
+function amTip(b) {   // ช่องในแถบวันที่ใต้ พขร.
+  const it = b.closest('.item'); if (!it) return null;
+  const key = it.dataset.key, d = b.dataset.md, [st, n] = amVal(key, d);
+  if (!st && !n) return null;
+  const p = S.people.find((x) => x.key === key) || {}, dirty = d === S.att.date && isDirty('att', key);
+  let by = '', at = '';
+  if (d === S.att.date) { const sv = S.att.saved[key]; if (sv && !dirty) { by = sv.by; at = sv.at; } }
+  else { const r = (S.am.map[key] || {})[d]; if (r) { by = r[2]; at = r[3]; } }
+  return { h: `${p.name || key} · ${thDate(d)} (${TH_DOW[dow(d)]})`, s: st ? stName(st) : '', c: st ? stColor(st) : '', n, by, at, warn: dirty ? 'ยังไม่ได้กดบันทึก' : '' };
+}
+function tipData(el) {
+  if (el.dataset.tip) { try { return JSON.parse(el.dataset.tip); } catch (e) { return null; } }
+  if (el.matches('td.vc[data-k]')) return vgTip(el);
+  if (el.matches('.md[data-md]')) return amTip(el);
+  return null;
+}
+function hideTip() { TT.el = null; const t = $('tip'); if (t) t.classList.add('hidden'); }
+function placeTip(x, y) {
+  const t = $('tip'); if (!t) return;
+  const w = t.offsetWidth, h = t.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+  t.style.left = (x + 16 + w < vw - 8 ? x + 16 : Math.max(8, x - w - 12)) + 'px';
+  t.style.top = (y + 20 + h < vh - 8 ? y + 20 : Math.max(8, y - h - 12)) + 'px';
+}
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const el = e.target.closest && e.target.closest('[data-tip], #vsTable td.vc[data-k], #attList .md[data-md]');
+  if (el === TT.el) return;
+  hideTip();
+  if (!el || VG_ED.drag || AS.drag || e.buttons) return;
+  const o = tipData(el); if (!o) return;
+  let t = $('tip');
+  if (!t) { t = document.createElement('div'); t.id = 'tip'; t.className = 'hidden'; t.setAttribute('role', 'tooltip'); document.body.appendChild(t); }
+  t.innerHTML = tipHtml(o); t.classList.remove('hidden');
+  TT.el = el; placeTip(e.clientX, e.clientY);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!TT.el || e.pointerType !== 'mouse') return;
+  if (VG_ED.drag || AS.drag || e.buttons) hideTip(); else placeTip(e.clientX, e.clientY);
+}, { passive: true });
+['pointerdown', 'scroll', 'wheel', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { if (TT.el) hideTip(); }, { capture: true, passive: true }));
+document.documentElement.addEventListener('mouseleave', hideTip);
+
 /* ============================== โหลดข้อมูลหลัก ============================== */
 function buildMaster(boot) {
   S.boot = boot;
@@ -268,11 +330,11 @@ function segHtml(kind, cur, field, only) {
 function attItemHtml(x) {
   const e = eff('att', x.key);
   const sv = S.att.saved[x.key];
-  const by = sv ? `บันทึกโดย ${esc(sv.by || '-')} ${esc(sv.at || '')}` : '';
+  const by = sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at }) : '';
   return `<div class="item att${isDirty('att', x.key) ? ' dirty' : ''}" data-key="${esc(x.key)}">
     <div class="who"><b>${esc(x.name)}</b>${x.seq ? `<small>พขร.${esc(x.seq)}</small>` : ''}</div>
     ${segHtml('att', e.status, 'status', isSun(S.att.date) ? SUN_OK : null)}
-    <div class="note"><input type="text" data-note="note" placeholder="หมายเหตุ" value="${esc(e.note)}" title="${by}"></div>
+    <div class="note"><input type="text" data-note="note" placeholder="หมายเหตุ" value="${esc(e.note)}"${by}></div>
     ${stripHtml(x)}
   </div>`;
 }
@@ -345,13 +407,13 @@ function renderDay(kind, onlyKey) {
   $(kind + 'List').innerHTML = list.map((x) => {
     const e = eff(kind, x.key);
     const sv = S[kind].saved[x.key];
-    const by = sv ? `บันทึกโดย ${esc(sv.by || '-')} ${esc(sv.at || '')}` : '';
+    const by = sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at }) : '';
     const dirty = isDirty(kind, x.key) ? ' dirty' : '';
     const drivers = S.people.filter((p) => p.vno === x.vno).map((p) => p.name).join(', ') || '-';
     const part = (label, plate, st, note, sf, nf) => `<div class="part">
         <div class="plabel">${label} <b>${esc(plate || '-')}</b></div>
         ${segHtml(kind, st, sf)}
-        <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}" title="${by}">
+        <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}"${by}>
       </div>`;
     return `<div class="item veh${dirty}" data-key="${esc(x.key)}">
       <div class="who"><b>รถ ${esc(x.vno)}</b><small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small><small><a class="lnk calbtn" data-cal title="ดู/กรอกเป็นปฏิทิน">📅 ปฏิทิน</a></small>
@@ -463,13 +525,13 @@ async function loadAttMonth(force) {
   if (!force && S.am.ym === ym) return;
   const { from, to } = ymRange(ym);
   const rows = await call('getAttMonth', from, to);
-  const map = {}; rows.forEach(([k, d, st, n]) => { (map[k] || (map[k] = {}))[d] = [st || '', n || '']; });
+  const map = {}; rows.forEach(([k, d, st, n, by, at]) => { (map[k] || (map[k] = {}))[d] = [st || '', n || '', by || '', at || '']; });
   S.am = { ym, map };
 }
 function amSyncDay() {   // ข้อมูลวันที่เปิดอยู่ในหน้านี้ = ล่าสุด
   const d = S.att.date; if (!d || d.slice(0, 7) !== S.am.ym) return;
   Object.values(S.am.map).forEach((m) => { delete m[d]; });
-  Object.entries(S.att.saved || {}).forEach(([k, r]) => { if (r.status) (S.am.map[k] || (S.am.map[k] = {}))[d] = [r.status, r.note || '']; });
+  Object.entries(S.att.saved || {}).forEach(([k, r]) => { if (r.status) (S.am.map[k] || (S.am.map[k] = {}))[d] = [r.status, r.note || '', r.by || '', r.at || '']; });
 }
 /** สถานะ/หมายเหตุของ 1 ช่อง: วันที่เปิดอยู่ใช้ค่าบนหน้า (รวมที่ยังไม่บันทึก) */
 function amVal(key, d) {
@@ -485,9 +547,8 @@ function stripHtml(x) {
     const [st, n] = amVal(x.key, d), w = dow(d);
     if (st) cnt[st] = (cnt[st] || 0) + 1; else if (d <= today) miss++;
     const cls = ['md', (w === 0 || w === 6) && 'we', d === cur && 'cur', d === today && 'td', sel && sel.has(d) && 'sel', n && 'hn'].filter(Boolean).join(' ');
-    const tip = `${thDate(d)} (${TH_DOW[w]}): ${st ? stName(st) : d <= today ? 'ยังไม่กรอก' : '-'}${n ? ' · ' + n : ''}`;
     // ช่องละ 1 element (วัน/สถานะวาดด้วย CSS) ให้หน้าที่มี พขร. หลายร้อยคนยังลื่น
-    return `<button type="button" class="${cls}${st ? (DARK_INK[st] ? ' dk' : '') : ' e'}" data-md="${d}" data-w="${TH_DOW[w]}" data-v="${st ? esc(st) : d <= today ? '–' : ''}"${st ? ` style="--c:var(--st-${esc(st)})"` : ''} title="${esc(tip)}">${+d.slice(8)}</button>`;
+    return `<button type="button" class="${cls}${st ? (DARK_INK[st] ? ' dk' : '') : ' e'}" data-md="${d}" data-w="${TH_DOW[w]}" data-v="${st ? esc(st) : d <= today ? '–' : ''}"${st ? ` style="--c:var(--st-${esc(st)})"` : ''}>${+d.slice(8)}</button>`;
   }).join('');
   const sum = ST_BTN.filter((st) => cnt[st]).map((st) => `${esc(st)} <b>${cnt[st]}</b>`).join(' · ');
   return `<div class="mstrip"><div class="mh"><b>${ymLabel(S.am.ym)}</b><span>${sum || 'ยังไม่มีข้อมูล'}${miss ? `${sum ? ' · ' : ' · '}<span class="miss">ยังไม่กรอก <b>${miss}</b> วัน</span>` : ''}</span></div>
@@ -597,7 +658,7 @@ async function asSave(status) {
     const r = await call('saveAttendanceMulti', entries);
     entries.forEach((x) => {
       const m = S.am.map[key] || (S.am.map[key] = {});
-      if (x.status) m[x.date] = [x.status, x.note]; else delete m[x.date];
+      if (x.status) m[x.date] = [x.status, x.note, S.boot.user || '', r.at || '']; else delete m[x.date];
       if (x.date === S.att.date) {   // วันที่เปิดอยู่ในหน้านี้
         if (x.status) S.att.saved[key] = { ...(S.att.saved[key] || {}), status: x.status, note: x.note, by: S.boot.user || '', at: r.at || '' };
         else delete S.att.saved[key];
@@ -760,19 +821,23 @@ function renderC1(gridOnly) {
   const today = S.boot.today;
   $('calGrid').innerHTML = dowHead() + ymCells(c.ym).map((d) => {
     if (!d) return '<div class="cell blank"></div>';
-    const e = c1Eff(d), w = dow(d);
-    let body = '';
+    const e = c1Eff(d), w = dow(d), sv = c.saved[d] || {}, dirty = c1Dirty(d);
+    let body = '', tip = '';
+    const tbase = { h: `${thDate(d)} (${TH_DOW[w]})`, by: dirty ? '' : sv.by, at: dirty ? '' : sv.at, warn: dirty ? 'ยังไม่ได้กดบันทึก' : '' };
     if (att) {
       if (e.status) body += stChip(e.status);
-      if (e.note) body += `<span class="nt" title="${esc(e.note)}">${esc(e.note)}</span>`;
+      if (e.note) body += `<span class="nt">${esc(e.note)}</span>`;
+      if (e.status || e.note) tip = tipAttr({ ...tbase, s: e.status ? stName(e.status) : '', c: e.status ? stColor(e.status) : '', n: e.note });
     } else {
-      const vp = (l, s, n) => s ? `<div class="vp" title="${esc(l + ' ' + s + (n ? ' – ' + n : ''))}"><span class="dot" style="background:${vColor(s)}"></span><span class="t">${l} ${esc(s)}</span></div>` : '';
-      body += vp('หัว', e.status, e.note) + vp('หาง', e.tstatus, e.tnote);
+      const vp = (l, s) => s ? `<div class="vp"><span class="dot" style="background:${vColor(s)}"></span><span class="t">${l} ${esc(s)}</span></div>` : '';
+      body += vp('หัว', e.status) + vp('หาง', e.tstatus);
       const n = [e.note, e.tnote].filter(Boolean).join(' / ');
-      if (n) body += `<span class="nt" title="${esc(n)}">${esc(n)}</span>`;
+      if (n) body += `<span class="nt">${esc(n)}</span>`;
+      const items = [['หัว', e.status, e.note], ['หาง', e.tstatus, e.tnote]].filter((x) => x[1] || x[2]).map(([l, s, nn]) => ({ l, s, c: s ? vColor(s) : '', n: nn }));
+      if (items.length) tip = tipAttr({ ...tbase, items });
     }
-    const cls = ['cell', d === today && 'today', w === 0 && 'sun', w === 6 && 'sat', c.sel.has(d) && 'sel', c1Dirty(d) && 'dirty'].filter(Boolean).join(' ');
-    return `<div class="${cls}" data-d="${d}"><div class="dn"><b>${+d.slice(8)}</b></div>${body}</div>`;
+    const cls = ['cell', d === today && 'today', w === 0 && 'sun', w === 6 && 'sat', c.sel.has(d) && 'sel', dirty && 'dirty'].filter(Boolean).join(' ');
+    return `<div class="${cls}" data-d="${d}"${tip}><div class="dn"><b>${+d.slice(8)}</b></div>${body}</div>`;
   }).join('');
   if (!gridOnly) renderC1Editor();
   const n = c1DirtyDates().length;
@@ -898,12 +963,12 @@ function renderCm() {
     if (sup && supv !== sup) return;
     if (q && !`${name} ${vno}`.toLowerCase().includes(q)) return;
     const list = byDay[r.date] = byDay[r.date] || [];
-    if (p) { if (show.has(r.status)) list.push({ key: r.key, s: r.status, label: name, sub: vno ? 'รถ ' + vno : '', note: r.note }); }
+    if (p) { if (show.has(r.status)) list.push({ key: r.key, s: r.status, label: name, sub: vno ? 'รถ ' + vno : '', note: r.note, by: r.by, at: r.at }); }
     else {
       const parts = [];
       if (r.status && show.has(r.status)) parts.push({ t: 'หัว', s: r.status, note: r.note });
       if (r.tstatus && show.has(r.tstatus)) parts.push({ t: 'หาง', s: r.tstatus, note: r.tnote });
-      if (parts.length) list.push({ key: r.key, label: r.key, parts, s: parts.reduce((m, x) => (rank[x.s] < rank[m] ? x.s : m), parts[0].s) });
+      if (parts.length) list.push({ key: r.key, label: r.key, parts, by: r.by, at: r.at, s: parts.reduce((m, x) => (rank[x.s] < rank[m] ? x.s : m), parts[0].s) });
     }
   });
   const today = S.boot.today;
@@ -915,8 +980,8 @@ function renderCm() {
     return `<div class="${cls}">
       <div class="dn"><b>${+d.slice(8)}</b><span class="wd">${TH_DOW[w]} ${TH_MONTH[+d.slice(5, 7) - 1]}</span>${list.length ? `<span class="cnt">${list.length} ${p ? 'คน' : 'คัน'}</span>` : ''}<a class="lnk go" data-go="${d}" title="ไปหน้าบันทึกวันนี้">บันทึก ›</a></div>
       <div class="lst">${list.map((x) => p
-        ? `<div class="cchip" data-open="${esc(x.key)}" title="${esc([x.label, x.sub, x.s, x.note].filter(Boolean).join(' · '))}">${kChip(x.s)}<span class="nm">${esc(x.label)}</span></div>`
-        : `<div class="cchip vr" data-open="${esc(x.key)}" title="${esc('รถ ' + x.key + ' · ' + x.parts.map((y) => `${y.t} ${y.s}${y.note ? ' (' + y.note + ')' : ''}`).join(' · '))}"><span class="nm">${esc(x.label)}</span>${x.parts.map((y) => `<span class="pp"><span class="pt">${y.t}</span>${kChip(y.s, true)}</span>`).join('')}</div>`).join('')}</div>
+        ? `<div class="cchip" data-open="${esc(x.key)}"${tipAttr({ h: [x.label, x.sub, thDate(d)].filter(Boolean).join(' · '), s: stName(x.s), c: stColor(x.s), n: x.note, by: x.by, at: x.at })}>${kChip(x.s)}<span class="nm">${esc(x.label)}</span></div>`
+        : `<div class="cchip vr" data-open="${esc(x.key)}" ${tipAttr({ h: `รถ ${x.key} · ${thDate(d)}`, items: x.parts.map((y) => ({ l: y.t, s: y.s, c: vColor(y.s), n: y.note })), by: x.by, at: x.at })}><span class="nm">${esc(x.label)}</span>${x.parts.map((y) => `<span class="pp"><span class="pt">${y.t}</span>${kChip(y.s, true)}</span>`).join('')}</div>`).join('')}</div>
     </div>`;
   }).join('');
 }
@@ -1175,7 +1240,7 @@ function renderDashVehicles() {
       <div class="tscroll" style="max-height:50vh"><table class="t"><thead><tr><th>รถ</th><th>ทะเบียน${part}</th><th>สถานะ</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${rs.map((r) => `<tr><td><b>${esc(r.vno)}</b></td><td>${esc(r.plate || '')}</td><td>${esc(r.s)}</td><td>${esc(r.note)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">ไม่มี${part}ที่ไม่พร้อมใช้งาน</td></tr>`}
       </tbody></table></div></div>`; }).join('')}</div>
-    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงสถานะ (ช่องที่มีมุมสามเหลี่ยม = มีหมายเหตุ ชี้ค้างไว้เพื่อดู) · <b>คลิกหรือลากเลือกหลายช่อง → เลือกสถานะ → กดบันทึก</b> · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
+    <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงสถานะ (ช่องที่มีมุมสามเหลี่ยม = มีหมายเหตุ · ชี้เมาส์ที่ช่องเพื่อดูหมายเหตุและคนบันทึก) · <b>คลิกหรือลากเลือกหลายช่อง → เลือกสถานะ → กดบันทึก</b> · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
         <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
@@ -1231,7 +1296,7 @@ const VG_NUM = { ready: 'พร้อม', park: 'จอด', bad: 'ไม่พ
 /** เตรียมข้อมูลตาราง: ช่องรายวันของแต่ละคัน + สรุปหัว/หาง (คิดครั้งเดียวต่อการโหลด) */
 function vgContext(vehicles, per, rows, gdays, streaks) {
   const cell = {};
-  rows.forEach(([d, key, hs, hn, ts, tn]) => { (cell[key] = cell[key] || {})[d] = [hs, hn, ts, tn]; });
+  rows.forEach(([d, key, hs, hn, ts, tn, by, at]) => { (cell[key] = cell[key] || {})[d] = [hs, hn, ts, tn, by || '', at || '']; });
   const stats = {};
   vehicles.forEach((v) => {
     const p = per[v.key] || { h: {}, t: {} };
@@ -1493,7 +1558,7 @@ function renderVSummary() {
         const r = cells[d]; const st = r && (p === 'h' ? r[0] : r[2]), nt = r && (p === 'h' ? r[1] : r[3]);
         const at = `data-k="${esc(v.key)}" data-d="${d}" data-p="${p}" data-ci="${di * parts.length + pi}"`;
         if (!st) return `<td class="vc${p === 't' ? ' pt' : ''}" ${at}></td>`;
-        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}${nt ? ' hn' : ''}" ${at} title="${esc(thDate(d) + ' ' + PL[p] + ': ' + st + (nt ? ' · หมายเหตุ: ' + nt : ''))}">${esc(st)}</td>`;
+        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}${nt ? ' hn' : ''}" ${at}>${esc(st)}</td>`;
       }).join('')).join('')}
       <td class="sr sb">${two(v, (p) => skTxt(ctx.stats[v.key][p]))}</td>
       ${Object.keys(VG_NUM).map((c) => `<td class="num">${num(v, c)}</td>`).join('')}</tr>`;

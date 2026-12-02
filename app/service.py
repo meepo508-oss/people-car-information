@@ -349,11 +349,11 @@ def get_log_range(kind, frm, to, key=""):
 
 
 def get_att_month(frm, to):
-    """วันทำงานของทุกคนในช่วงวันที่ (แถบวันที่ใต้ พขร.) แบบกะทัดรัด: [key, date, status, note]"""
+    """วันทำงานของทุกคนในช่วงวันที่ (แถบวันที่ใต้ พขร.) แบบกะทัดรัด: [key, date, status, note, คนบันทึก, เวลา]"""
     validate_date(frm)
     validate_date(to)
-    return [[r["key"], r["date"], r["status"], r["note"] or ""]
-            for r in db.query("select key, date, status, note from attendance where date between %s and %s "
+    return [[r["key"], r["date"], r["status"], r["note"] or "", r["by"] or "", (r["at"] or "")[:16]]
+            for r in db.query("select key, date, status, note, by, at from attendance where date between %s and %s "
                               "order by key, date", (frm, to))]
 
 
@@ -363,12 +363,13 @@ def get_dashboard(frm, to):
     validate_date(to)
     att = db.query("select date, key, name, vno, status from attendance where date between %s and %s order by date",
                    (frm, to))
-    veh = db.query("select date, key, status, note, tstatus, tnote from vehicle_log where date between %s and %s "
+    veh = db.query("select date, key, status, note, tstatus, tnote, by, at from vehicle_log where date between %s and %s "
                    "order by date", (frm, to))
     return {
         "attendance": [[r["date"], r["key"], r["name"], r["vno"], r["status"]] for r in att],
-        "vehicles": [[r["date"], r["key"], config.vst(r["status"]), r["note"], config.vst(r["tstatus"]), r["tnote"]]
-                     for r in veh],
+        # [วันที่, เบอร์รถ, สถานะหัว, หมายเหตุหัว, สถานะหาง, หมายเหตุหาง, คนบันทึก, เวลา (ไว้โชว์ตอนชี้เมาส์)]
+        "vehicles": [[r["date"], r["key"], config.vst(r["status"]), r["note"], config.vst(r["tstatus"]), r["tnote"],
+                      r["by"] or "", (r["at"] or "")[:16]] for r in veh],
         "streaks": vehicle_streaks(to),
     }
 

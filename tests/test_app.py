@@ -115,8 +115,9 @@ def test_attendance_roundtrip(fake):
     assert service.get_attendance("2026-11-28") == {"E001": {"status": "SL", "note": "ไข้", "by": "admin",
                                                              "at": service.get_attendance("2026-11-28")["E001"]["at"]}}
     # แถบวันที่ทั้งเดือน (ทุกคน)
-    assert service.get_att_month("2026-11-01", "2026-11-30") == [["E001", "2026-11-28", "SL", "ไข้"],
-                                                                  ["E001", "2026-11-29", "WH", ""]]
+    am = service.get_att_month("2026-11-01", "2026-11-30")
+    assert [r[:5] for r in am] == [["E001", "2026-11-28", "SL", "ไข้", "admin"], ["E001", "2026-11-29", "WH", "", "admin"]]
+    assert len(am[0][5]) == 16   # เวลาบันทึก "YYYY-MM-DD HH:MM"
     assert service.get_att_month("2026-12-01", "2026-12-31") == []
     # ลบรายการสุดท้ายจนหมด ก็ยังไม่พัง
     service.save_attendance_multi("admin", [{"date": "2026-11-28", "key": "E001", "status": ""},
@@ -161,7 +162,8 @@ def test_vehicle_log_and_range_and_dashboard(fake):
     rng = service.get_log_range("veh", "2026-11-01", "2026-11-30", "R01")
     assert rng[0]["tstatus"] == "CM"
     d = service.get_dashboard("2026-11-01", "2026-11-30")
-    assert d["vehicles"] == [["2026-11-28", "R01", "ปฏิบัติงาน", "", "CM", "ยางแตก"]]
+    assert [r[:7] for r in d["vehicles"]] == [["2026-11-28", "R01", "ปฏิบัติงาน", "", "CM", "ยางแตก", "admin"]]
+    assert len(d["vehicles"][0][7]) == 16
 
 
 def test_new_vehicle_statuses_and_old_repair_name(fake):
