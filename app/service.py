@@ -60,21 +60,68 @@ def default_cfg(kind):
     return copy.deepcopy(base)
 
 
-def cfg_from_headers(kind, headers):
-    """หาตำแหน่งคอลัมน์บัตร (TOP ... FPT) จากหัวตารางจริง (เหมือน masterCfg_ เดิม)"""
+# ชื่อหัวคอลัมน์ที่ใช้หาตำแหน่งคอลัมน์ (ตัดช่องว่าง/จุด/ขีดก่อนเทียบ) - ทีมลบ/แทรก/ย้ายคอลัมน์ในชีตได้ เว็บหาเองจากชื่อหัวตาราง
+HEADER_ALIASES = {
+    "people": {"PLATE": ("ทะเบียน", "ทะเบียนรถ"), "VTYPE": ("ประเภทรถ", "ประเภท"), "VNO": ("เบอร์รถ",),
+               "SEQ": ("พขร", "ลำดับพขร"), "NAME": ("ชื่อ", "ชื่อสกุล", "ชื่อนามสกุล"),
+               "CODE": ("รหัส", "รหัสพนักงาน", "รหัสคน"), "PHONE": ("เบอร์โทร", "โทร", "เบอร์โทรศัพท์", "โทรศัพท์"),
+               "SAP": ("รหัสSAP", "SAP"), "IDCARD": ("รหัสบัตรประชาชน", "บัตรประชาชน", "เลขบัตรประชาชน", "บัตร"),
+               "START": ("วันเข้างาน", "วันเริ่มงาน", "เริ่มงาน")},
+    "vehicles": {"SUPERVISOR": ("หัวหน้างาน",), "VNO": ("เบอร์รถ",), "HEAD": ("หัว", "ทะเบียนหัว"),
+                 "TAIL": ("หาง", "ทะเบียนหาง"), "VTYPE": ("ประเภท", "ประเภทรถ")},
+    "assign": {"COUNT": ("จำนวนพขร",), "PLATE": ("ทะเบียนรถ", "ทะเบียน"), "VTYPE": ("ประเภทรถ", "ประเภท"),
+               "VNO": ("เบอร์รถ",), "SEQ": ("พขร",), "NAME": ("ชื่อ", "ชื่อสกุล")},
+}
+# ต้องมีครบ ไม่งั้นไม่ดึงข้อมูลมาทับ (กันชื่อคนเพี้ยน)
+REQUIRED_COLS = {"people": ("NAME", "CODE"), "vehicles": ("VNO", "HEAD", "TAIL", "SUPERVISOR"),
+                 "assign": ("VNO", "SEQ", "NAME")}
+COL_LABEL = {"NAME": "ชื่อ", "CODE": "รหัส", "VNO": "เบอร์รถ", "HEAD": "หัว", "TAIL": "หาง", "SEQ": "พขร.",
+             "SUPERVISOR": "หัวหน้างาน"}
+
+
+def norm_header(h):
+    return re.sub(r"[\s.\-]", "", str_(h)).upper()
+
+
+def cfg_from_headers(kind, headers, title=""):
+    """หาตำแหน่งคอลัมน์จากชื่อหัวตารางจริง (คอลัมน์ที่ไม่มีในชีต = ไม่มีใน COL) และช่วงบัตร TOP ... FPT"""
     base = default_cfg(kind)
-    cfg = copy.deepcopy(base)
-    h = [str_(x).upper() for x in headers]
-    if "TOP" in h and "FPT" in h:
-        frm, to = h.index("TOP") + 1, h.index("FPT") + 1
-        if to >= frm:
-            shift = to - base["CARD_TO"]
-            cfg["CARD_FROM"], cfg["CARD_TO"] = frm, to
-            cfg["LAST_COL"] = base["LAST_COL"] + shift
-            for k, v in base["COL"].items():
-                if v > base["CARD_TO"]:
-                    cfg["COL"][k] = v + shift
+    h = [norm_header(x) for x in headers]
+    col = {}
+    for k, names in HEADER_ALIASES[kind].items():
+        for i, x in enumerate(h):
+            if x and x in names and (i + 1) not in col.values():
+                col[k] = i + 1
+                break
+    miss = [k for k in REQUIRED_COLS[kind] if k not in col]
+    if miss:
+        raise AppError(f'ไม่พบคอลัมน์ "{COL_LABEL.get(miss[0], miss[0])}" ในหัวตารางชีต "{title or kind}" '
+                       "(มีคนลบหรือเปลี่ยนชื่อคอลัมน์) เว็บจึงไม่ดึงข้อมูลมาทับ ข้อมูลเดิมในเว็บยังอยู่ครบ")
+    cfg = {"COL": col, "CARD_FROM": base["CARD_FROM"], "CARD_TO": base["CARD_TO"]}
+    if kind != "assign":
+        if "TOP" in h and "FPT" in h and h.index("FPT") >= h.index("TOP"):
+            cfg["CARD_FROM"], cfg["CARD_TO"] = h.index("TOP") + 1, h.index("FPT") + 1
+        else:
+            cfg["CARD_FROM"], cfg["CARD_TO"] = 1, 0   # ไม่มีคอลัมน์บัตร
+    cfg["LAST_COL"] = max(list(col.values()) + [cfg["CARD_TO"]])
     return cfg
+
+
+def layout_sig(headers):
+    """ลายเซ็นหัวตาราง: หน้าเว็บที่เปิดค้างไว้ตั้งแต่ก่อนมีคนย้ายคอลัมน์ จะแก้ข้อมูลไม่ได้จนกว่าจะโหลดใหม่"""
+    import hashlib
+    return hashlib.md5("|".join(norm_header(x) for x in headers or []).encode()).hexdigest()[:10]
+
+
+def check_layout_sig(meta, layout):
+    if layout and meta and layout != layout_sig(meta["headers"]):
+        raise AppError('หัวตารางในชีตเพิ่งถูกเปลี่ยน กรุณากด "โหลดใหม่" แล้วแก้อีกครั้ง')
+
+
+def col_i(cfg, k):
+    """ตำแหน่งคอลัมน์ (เริ่ม 0) หรือ None ถ้าชีตไม่มีคอลัมน์นี้"""
+    c = cfg["COL"].get(k)
+    return c - 1 if c else None
 
 
 def data_start(meta):
@@ -139,6 +186,7 @@ def read_master(kind):
         "cardFrom": cfg["CARD_FROM"] - 1,
         "cardTo": cfg["CARD_TO"] - 1,
         "col": {k: v - 1 for k, v in cfg["COL"].items()},
+        "layout": layout_sig(meta["headers"]) if meta else "",
         "loaded": bool(meta),
     }
 
@@ -517,14 +565,14 @@ IDCARD_RE = re.compile(r"^\d-\d{4}-\d{5}-\d{2}-\d$")
 def check_format(kind, cfg, c, v):
     if not v or kind != "people":
         return
-    if c == cfg["COL"]["PHONE"] - 1 and not PHONE_RE.match(v):
+    if c == col_i(cfg, "PHONE") and not PHONE_RE.match(v):
         raise AppError("เบอร์โทรต้องเป็นรูปแบบ ***-******* (เช่น 081-2345678)")
-    if c == cfg["COL"]["IDCARD"] - 1 and not IDCARD_RE.match(v):
+    if c == col_i(cfg, "IDCARD") and not IDCARD_RE.match(v):
         raise AppError("เลขบัตรประชาชนต้องเป็นรูปแบบ *-****-*****-**-* (13 หลัก)")
 
 
 def people_add_cols(cfg):
-    return [cfg["COL"][k] - 1 for k in ("NAME", "CODE", "PHONE", "SAP", "IDCARD")]
+    return [cfg["COL"][k] - 1 for k in ("NAME", "CODE", "PHONE", "SAP", "IDCARD") if k in cfg["COL"]]
 
 
 def _audit(rows):
@@ -532,8 +580,9 @@ def _audit(rows):
         db.execute("insert into audit_log (at, by, sheet, row_no, col, header, old, new) values (%s,%s,%s,%s,%s,%s,%s,%s)", a)
 
 
-def update_master_row(user, kind, row, expected_key, changes):
+def update_master_row(user, kind, row, expected_key, changes, layout=None):
     cfg, meta = master_cfg(kind)
+    check_layout_sig(meta, layout)
     try:
         row = int(row)
     except (TypeError, ValueError):
@@ -570,12 +619,13 @@ def update_master_row(user, kind, row, expected_key, changes):
                        (Jsonb(cells), new_key, kind, row))
             _audit(audit)
             enqueue("master_update", {"kind": kind, "row": row, "key": expected_key, "changes": applied,
-                                      "by": user, "at": at})
+                                      "cols": {k: str_(headers[int(k)]) for k in applied}, "by": user, "at": at})
     return {"row": row, "key": row_key(kind, cfg, cells), "cells": cells, "changed": len(audit)}
 
 
-def add_master_row(user, kind, expected_top_key, values):
+def add_master_row(user, kind, expected_top_key, values, layout=None):
     cfg, meta = master_cfg(kind)
+    check_layout_sig(meta, layout)
     n = cfg["LAST_COL"]
     top = data_start(meta)
     allowed = people_add_cols(cfg) if kind == "people" else (
@@ -645,15 +695,15 @@ def add_master_row(user, kind, expected_top_key, values):
         db.execute("insert into master_rows (kind, row_no, key, cells, formula_cols) values (%s,%s,%s,%s,%s)",
                    (kind, top, key, Jsonb(cells), Jsonb(fcols)))
         _audit(audit)
-        if kind == "assign" and cells[cfg["COL"]["NAME"] - 1]:
-            pcfg, _ = master_cfg("people")
+        pcfg, _ = master_cfg("people")
+        if kind == "assign" and cells[cfg["COL"]["NAME"] - 1] and "VNO" in pcfg["COL"] and "SEQ" in pcfg["COL"]:
             db.execute("""update master_rows set cells = jsonb_set(jsonb_set(cells, %s, to_jsonb(%s::text)), %s,
                                                              to_jsonb(%s::text))
                           where kind='people' and cells->>%s = %s""",
                        ([str(pcfg["COL"]["VNO"] - 1)], cells[cfg["COL"]["VNO"] - 1], [str(pcfg["COL"]["SEQ"] - 1)],
                         cells[cfg["COL"]["SEQ"] - 1], pcfg["COL"]["NAME"] - 1, cells[cfg["COL"]["NAME"] - 1]))
         enqueue("master_add", {"kind": kind, "topKey": top_key, "values": {str(c): v for c, v in clean.items()},
-                               "by": user, "at": at})
+                               "cols": {str(c): str_(headers[c]) for c in clean}, "by": user, "at": at})
     out = {"row": top, "key": key, "cells": cells, "formulaCols": fcols, "master": read_master(kind)}
     if kind == "assign":
         out["people"] = read_master("people")
@@ -703,7 +753,8 @@ def assign_driver(user, row, expected_key, name):
     except (TypeError, ValueError):
         row = 0
     nc, vc, sc = cfg["COL"]["NAME"] - 1, cfg["COL"]["VNO"] - 1, cfg["COL"]["SEQ"] - 1
-    pn, pv, ps = pcfg["COL"]["NAME"] - 1, pcfg["COL"]["VNO"] - 1, pcfg["COL"]["SEQ"] - 1
+    pn, pv, ps = pcfg["COL"]["NAME"] - 1, col_i(pcfg, "VNO"), col_i(pcfg, "SEQ")
+    psync = pv is not None and ps is not None   # ชีตข้อมูลคนมีคอลัมน์เบอร์รถ/พขร. -> ปรับในระบบให้ตรงทันที
     n = cfg["LAST_COL"]
     sheet_name = meta["sheet_name"] if meta else "พขร.ประจำรถ"
     header = str_(((meta["headers"] if meta else []) + [""] * n)[nc]) or "ชื่อ"
@@ -736,11 +787,11 @@ def assign_driver(user, row, expected_key, name):
             enqueue("master_update", {"kind": "assign", "row": rno, "key": key, "changes": {str(nc): new},
                                       "by": user, "at": at})
             # ข้อมูลคนในชีตใช้สูตรดึงเบอร์รถ/ลำดับจากหน้านี้ -> ปรับในระบบให้ตรงทันที (หลังส่งชีตจะดึงค่าจริงกลับมา)
-            if old and old != new:
+            if psync and old and old != new:
                 db.execute("""update master_rows set cells = jsonb_set(jsonb_set(cells, %s, '""'), %s, '""')
                               where kind='people' and cells->>%s = %s""",
                            ([str(pv)], [str(ps)], pn, old))
-            if new:
+            if psync and new:
                 db.execute("""update master_rows set cells = jsonb_set(jsonb_set(cells, %s, to_jsonb(%s::text)), %s,
                                                                  to_jsonb(%s::text))
                               where kind='people' and cells->>%s = %s""",
@@ -766,7 +817,7 @@ def delete_assign_vehicle(user, vno, expected_keys):
         for r in rows:   # ลบจากแถวล่างขึ้นบน เลขแถวที่เหลือจะได้ไม่เลื่อน
             delete_master_row(user, "assign", r["row_no"], r["key"])
             name = str_((list(r["cells"]) + [""] * (nc + 1))[nc])
-            if name:
+            if name and "VNO" in pcfg["COL"] and "SEQ" in pcfg["COL"]:
                 db.execute("""update master_rows set cells = jsonb_set(jsonb_set(cells, %s, '""'), %s, '""')
                               where kind='people' and cells->>%s = %s""",
                            ([str(pcfg["COL"]["VNO"] - 1)], [str(pcfg["COL"]["SEQ"] - 1)], pcfg["COL"]["NAME"] - 1, name))

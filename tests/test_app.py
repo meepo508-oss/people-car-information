@@ -344,32 +344,57 @@ def test_sheet_sorted_or_rows_moved_still_syncs(fake):
     assert p["dataStart"] == 5 and [(x["row"], x["key"]) for x in p["rows"]] == [(5, "E010"), (6, "E001"), (7, "E002")]
 
 
-def test_deleted_columns_do_not_garble_people(fake):
-    """มีคนลบคอลัมน์ในชีตข้อมูลคน (ลำดับ, ทะเบียน, พขร.) -> เว็บไม่ดึงข้อมูลผิดช่องมาทับ ข้อมูลเดิมยังอยู่"""
-    def snap():
-        return {k: [(x["key"], x["cells"]) for x in service.read_master(k)["rows"]] for k in ("people", "vehicles", "assign")}
-    before = snap()
-    sh = fake.book["ข้อมูลคน"]
-    saved = [list(r) for r in sh.rows]
-    for r in sh.rows:
-        for c in (4, 1, 0):
+def _del_cols(sheet, *cols):
+    for r in sheet.rows:
+        for c in sorted(cols, reverse=True):
             if c < len(r):
                 del r[c]
-    with pytest.raises(service.AppError, match='คอลัมน์ F ควรเป็น "ชื่อ" แต่ตอนนี้เป็น "SAP"'):
+
+
+def _snap(kind):
+    return [(x["key"], x["cells"]) for x in service.read_master(kind)["rows"]]
+
+
+def test_people_columns_found_by_header_name(fake):
+    """ทีมลบคอลัมน์ A, B (ลำดับ, ทะเบียน) ในชีตข้อมูลคน -> เว็บหาคอลัมน์จากชื่อหัวตาราง ข้อมูลไม่เพี้ยน"""
+    old_layout = service.read_master("people")["layout"]
+    service.update_master_row("admin", "people", 4, "E001", {"7": "081-2222222"}, old_layout)   # เบอร์โทร (H)
+    _del_cols(fake.book["ข้อมูลคน"], 0, 1)
+    flush(fake)                                                         # ส่งเบอร์โทรไปคอลัมน์ใหม่ (F) ถูกช่อง
+    assert fake.get("ข้อมูลคน", "D4:F4") == [["สมชาย ใจดี", "E001", "081-2222222"]]
+    p = service.read_master("people")                                   # หลังส่ง ดึงข้อมูลคนกลับด้วยผังใหม่
+    assert p["col"]["NAME"] == 3 and p["col"]["CODE"] == 4 and "PLATE" not in p["col"] and p["col"]["VTYPE"] == 0
+    assert [(x["key"], x["cells"][3]) for x in p["rows"]] == [("E001", "สมชาย ใจดี"), ("E002", "สมศักดิ์ รักงาน"),
+                                                               ("ชื่อ:มานี มีนา", "มานี มีนา")]
+    assert p["cardFrom"] == 8 and p["cardTo"] == 16
+    with pytest.raises(service.AppError, match="โหลดใหม่"):            # หน้าเว็บที่เปิดค้างไว้ (ผังเก่า) แก้ไม่ได้
+        service.update_master_row("admin", "people", 4, "E001", {"7": "081-3333333"}, old_layout)
+    service.update_master_row("admin", "people", 4, "E001", {"5": "081-3333333"}, p["layout"])
+    service.assign_driver("admin", 7, "R02|2", "สมศักดิ์ รักงาน")      # ย้ายรถ -> เบอร์รถ/พขร. ในข้อมูลคนตาม
+    row = next(x for x in service.read_master("people")["rows"] if x["key"] == "E002")
+    assert (row["cells"][1], row["cells"][2]) == ("R02", "2")
+    flush(fake)
+    assert fake.get("ข้อมูลคน", "F4")[0] == ["081-3333333"]
+
+
+def test_missing_key_column_keeps_old_data(fake):
+    """มีคนลบคอลัมน์รหัส -> เว็บไม่ดึงข้อมูลคนมาทับ (กันชื่อ/รหัสเพี้ยน) ข้อมูลเดิมยังอยู่"""
+    before = {k: _snap(k) for k in ("people", "vehicles", "assign")}
+    sh = fake.book["ข้อมูลคน"]
+    saved = [list(r) for r in sh.rows]
+    _del_cols(sh, 6)
+    with pytest.raises(service.AppError, match='ไม่พบคอลัมน์ "รหัส"'):
         sync.reload_masters(sh=fake)
-    # แก้ข้อมูลรถ แล้วส่งชีต: หลังส่ง เว็บดึงรายชื่อกลับ -> ต้องไม่เอาข้อมูลคนผิดช่องมาทับ
     service.update_master_row("admin", "vehicles", 4, "R01", {"2": "70-9999"})
     r = sync.flush(sh=fake)
     assert not r["ok"] and "ไม่ดึงข้อมูลมาทับ" in r["error"] and r["done"] == 1
-    after = snap()
-    assert after["people"] == before["people"] and after["assign"] == before["assign"]
+    assert _snap("people") == before["people"] and _snap("assign") == before["assign"]
     with pytest.raises(service.AppError, match="ข้อมูลคน"):
         sync.import_all(sh=fake)
-    assert snap()["people"] == before["people"]
-    # ใส่คอลัมน์คืนที่เดิม -> ดึงใหม่ได้ตามปกติ
-    sh.rows = saved
+    assert _snap("people") == before["people"]
+    sh.rows = saved                                                     # ใส่คอลัมน์คืน -> ดึงได้ตามปกติ
     assert sync.reload_masters(sh=fake) == {"people": 3, "vehicles": 2, "assign": 4}
-    assert snap()["people"] == before["people"]
+    assert _snap("people") == before["people"]
     assert service.read_master("vehicles")["rows"][0]["cells"][2] == "70-9999"
 
 

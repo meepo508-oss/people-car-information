@@ -249,12 +249,17 @@ function buildMaster(boot) {
     vno: r.cells[vc.VNO], head: r.cells[vc.HEAD], tail: r.cells[vc.TAIL], vtype: r.cells[vc.VTYPE], sup: r.cells[vc.SUPERVISOR]
   }));
   S.vByNo = {}; S.vehicles.forEach((v) => { S.vByNo[v.vno] = v; });
+  // ชีตข้อมูลคนอาจไม่มีคอลัมน์ ทะเบียน / ประเภทรถ / เบอร์รถ / พขร. (ทีมลบได้) -> ใช้ค่าจากชีต พขร.ประจำรถ / ข้อมูลรถ แทน
+  const aByName = {}, ac = boot.assign && boot.assign.col;
+  if (ac) boot.assign.rows.forEach((r) => { const n = r.cells[ac.NAME]; if (n) aByName[n] = { vno: r.cells[ac.VNO], seq: r.cells[ac.SEQ] }; });
+  const cell = (r, c) => (c == null ? undefined : r.cells[c]);
   S.people = boot.people.rows.map((r) => {
-    const vno = r.cells[pc.VNO];
+    const name = r.cells[pc.NAME], a = aByName[name] || {};
+    const vno = pc.VNO != null ? r.cells[pc.VNO] : (a.vno || ''), v = S.vByNo[vno] || {};
     return {
-      key: r.key, row: r.row, cells: r.cells, name: r.cells[pc.NAME], code: r.cells[pc.CODE],
-      vno, plate: r.cells[pc.PLATE], vtype: r.cells[pc.VTYPE], seq: r.cells[pc.SEQ],
-      phone: r.cells[pc.PHONE], sup: (S.vByNo[vno] || {}).sup || ''
+      key: r.key, row: r.row, cells: r.cells, name, code: r.cells[pc.CODE],
+      vno, plate: pc.PLATE != null ? r.cells[pc.PLATE] : (v.head || ''), vtype: pc.VTYPE != null ? r.cells[pc.VTYPE] : (v.vtype || ''),
+      seq: pc.SEQ != null ? r.cells[pc.SEQ] : (a.seq || ''), phone: cell(r, pc.PHONE) || '', sup: v.sup || ''
     };
   });
   S.sups = [...new Set(S.vehicles.map((v) => v.sup).filter(Boolean))].sort();
@@ -2048,7 +2053,7 @@ function colLetter(c) { let s = '', n = c + 1; while (n > 0) { const r = (n - 1)
 /** คอลัมน์ที่ต้องกรอกเมื่อเพิ่มแถวใหม่ */
 const requiredCols = (kind) => { const col = S.boot[kind].col; return kind === 'people' ? [col.NAME] : kind === 'assign' ? [col.VNO, col.SEQ] : [col.VNO]; };
 /** เพิ่มคน: กรอกแค่ ชื่อ-สกุล, รหัส, เบอร์โทร, รหัส SAP, บัตรประชาชน */
-const peopleAddCols = () => { const col = S.boot.people.col; return [col.NAME, col.CODE, col.PHONE, col.SAP, col.IDCARD]; };
+const peopleAddCols = () => { const col = S.boot.people.col; return [col.NAME, col.CODE, col.PHONE, col.SAP, col.IDCARD].filter((c) => c != null); };
 
 /* ---------- รูปแบบ เบอร์โทร / บัตรประชาชน ---------- */
 const MASKS = {
@@ -2142,7 +2147,7 @@ async function saveNewRow() {
   if (!checkMasks(ed.kind)) return;
   $('edSave').disabled = true; $('edMsg').textContent = 'กำลังเพิ่ม…';
   try {
-    const r = await call('addMasterRow', ed.kind, ed.topKey, values);
+    const r = await call('addMasterRow', ed.kind, ed.topKey, values, m.layout);
     S.boot[ed.kind] = r.master; // ข้อมูลทั้งชีตหลังเพิ่ม (เลขแถวตรงกับชีต)
     if (r.people) S.boot.people = r.people;
     buildMaster(S.boot);
@@ -2183,7 +2188,7 @@ async function saveEditor() {
   if (!checkMasks(ed.kind, true)) return;
   $('edSave').disabled = true; $('edMsg').textContent = 'กำลังบันทึก…';
   try {
-    const r = await call('updateMasterRow', ed.kind, ed.row, ed.key, changes);
+    const r = await call('updateMasterRow', ed.kind, ed.row, ed.key, changes, S.boot[ed.kind].layout);
     const m = S.boot[ed.kind];
     const src = m.rows.find((x) => x.row === ed.row);
     src.cells = r.cells; src.key = r.key;
@@ -2217,7 +2222,7 @@ function assignSlots() {
   const a = S.boot && S.boot.assign; if (!a) return [];
   const c = a.col;
   return a.rows.map((r) => ({ row: r.row, key: r.key, vno: r.cells[c.VNO], seq: r.cells[c.SEQ], name: r.cells[c.NAME],
-    plate: r.cells[c.PLATE], vtype: r.cells[c.VTYPE] }));
+    plate: c.PLATE != null ? r.cells[c.PLATE] : (S.vByNo[r.cells[c.VNO]] || {}).head, vtype: c.VTYPE != null ? r.cells[c.VTYPE] : (S.vByNo[r.cells[c.VNO]] || {}).vtype }));
 }
 const A_CNT = [['two', 'ขับ 2 คน'], ['one', 'ขับ 1 คน'], ['none', 'ไม่มีคนขับ']];
 function renderAssign() {

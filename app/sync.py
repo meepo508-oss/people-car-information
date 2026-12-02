@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from psycopg.types.json import Jsonb
 
 from . import config, db
-from .service import AppError, cfg_from_headers, is_vehicle_row, master_cfg, row_key, str_
+from .service import AppError, cfg_from_headers, is_vehicle_row, master_cfg, norm_header, row_key, str_
 from .sheets import Sheets, SheetsError, col_letter
 
 EPOCH = date(1899, 12, 30)
@@ -50,25 +50,52 @@ KNOWN_HEADERS = {
 }
 
 
-def locate_header(sh, kind, title, width):
-    """แถวหัวตาราง = แถวบนๆ ที่มีชื่อหัวคอลัมน์ตรงมากที่สุด (ไม่ยึดแถว 3) ไม่เจอเลยใช้แถว 3 ตามเดิม"""
+def _scan_header(sh, kind, title, width):
+    """แถวหัวตาราง = แถวบนๆ ที่มีชื่อหัวคอลัมน์ตรงมากที่สุด (ไม่ยึดแถว 3) ไม่เจอเลยใช้แถว 3 ตามเดิม -> (แถว, หัวตาราง)"""
     meta = db.one("select headers from master_meta where kind=%s", (kind,))
     want = {str_(h) for h in (meta["headers"] if meta else []) if str_(h)} | KNOWN_HEADERS[kind]
     best, row = 1, config.HEADER_ROW
-    for i, r in enumerate(sh.get(title, f"A1:{col_letter(width)}{HEADER_SCAN_ROWS}")):
+    rows = sh.get(title, f"A1:{col_letter(width)}{HEADER_SCAN_ROWS}")
+    for i, r in enumerate(rows):
         score = sum(1 for x in r if str_(x) in want)
         if score > best:
             best, row = score, i + 1
-    return row
+    return row, pad(rows[row - 1] if row - 1 < len(rows) else [], width)
 
 
-def find_row(sh, kind, cfg, title, n, row, key):
+def locate_header(sh, kind, title, width):
+    return _scan_header(sh, kind, title, width)[0]
+
+
+def live_master(sh, kind):
+    """ผังชีตตอนนี้ (ทีมอาจลบ/แทรก/ย้ายคอลัมน์หลังเว็บดึงข้อมูลครั้งก่อน) -> (sheet, title, แถวหัวตาราง, หัวตาราง, cfg)"""
+    base = config.MASTER[kind]
+    p = sh.sheet_by_gid(base["GID"])
+    title = p["title"]
+    w = min(max(p["gridProperties"].get("columnCount", base["LAST_COL"]), base["LAST_COL"]), 60)
+    hrow, hdr = _scan_header(sh, kind, title, w)
+    return p, title, hrow, [str_(h) for h in hdr], cfg_from_headers(kind, hdr, title)
+
+
+def remap_col(title, old_headers, new_headers, c, name=None):
+    """คอลัมน์ที่ c (ตามผังตอนกดบันทึก) อยู่ที่ไหนในชีตตอนนี้ - เทียบจากชื่อหัวคอลัมน์"""
+    old = str_(name) if name is not None else (str_(old_headers[c]) if c < len(old_headers) else "")
+    if c < len(new_headers) and norm_header(new_headers[c]) == norm_header(old):
+        return c
+    hits = [i for i, h in enumerate(new_headers) if old and norm_header(h) == norm_header(old)]
+    if len(hits) == 1:
+        return hits[0]
+    raise SyncConflict(f'หาคอลัมน์ "{old or col_letter(c + 1)}" ในชีต "{title}" ' +
+                       (f"เจอซ้ำ {len(hits)} คอลัมน์" if hits else "ไม่เจอแล้ว") + " (มีคนลบหรือเปลี่ยนชื่อคอลัมน์)")
+
+
+def find_row(sh, kind, cfg, title, n, row, key, hrow=None):
     """แถวของ key ในชีต: ลองแถวเดิมก่อน ถ้าไม่ใช่แล้ว (มีคนลบ/แทรก/เรียงแถว) ค้นทั้งชีต เจอแถวเดียว = ใช้แถวนั้น"""
-    if row >= 1:
+    if row >= 1 and row != hrow:
         cells = sh.grid_row(title, row, n)
         if row_key(kind, cfg, [_fmt(c) for c in cells]) == key:
             return row, cells
-    start = locate_header(sh, kind, title, n) + 1
+    start = (hrow or locate_header(sh, kind, title, n)) + 1
     disp = sh.get(title, f"A{start}:{col_letter(n)}", "FORMATTED_VALUE")
     hits = [start + i for i, d in enumerate(disp) if row_key(kind, cfg, [str_(x) for x in pad(d, n)]) == key]
     if len(hits) != 1:
@@ -77,36 +104,8 @@ def find_row(sh, kind, cfg, title, n, row, key):
     return hits[0], sh.grid_row(title, hits[0], n)
 
 
-# คอลัมน์หลักต้องมีหัวตารางแบบนี้ ไม่งั้นแปลว่ามีคนลบ/ย้ายคอลัมน์ในชีต -> ไม่ดึงมาทับ (กันชื่อคนเพี้ยน)
-LAYOUT_CHECK = {
-    "people": (("NAME", "ชื่อ"), ("CODE", "รหัส"), ("VNO", "เบอร์รถ")),
-    "vehicles": (("VNO", "เบอร์รถ"), ("HEAD", "หัว")),
-    "assign": (("VNO", "เบอร์รถ"), ("SEQ", "พขร."), ("NAME", "ชื่อ")),
-}
-LAYOUT_NOT = {"CODE": ("SAP", "บัตร")}   # "รหัส SAP" / "รหัสบัตรประชาชน" ไม่ใช่คอลัมน์รหัสคน
-
-
-def check_layout(kind, title, hdr, cfg):
-    for k, want in LAYOUT_CHECK[kind]:
-        c = cfg["COL"][k]
-        got = str_(hdr[c - 1]) if c - 1 < len(hdr) else ""
-        h = got.replace(" ", "").upper()
-        if want.rstrip(".") not in h or any(x in h for x in LAYOUT_NOT.get(k, ())):
-            raise AppError(f'หัวตารางชีต "{title}" ไม่ตรงกับที่เว็บใช้: คอลัมน์ {col_letter(c)} ควรเป็น "{want}" '
-                           f'แต่ตอนนี้เป็น "{got or "ว่าง"}" (มีคนลบหรือย้ายคอลัมน์ในชีต) '
-                           "เว็บจึงไม่ดึงข้อมูลมาทับ ข้อมูลเดิมในเว็บยังอยู่ครบ - ใส่คอลัมน์กลับที่เดิมแล้วลองใหม่")
-
-
 def read_master_from_sheet(sh, kind):
-    base = config.MASTER[kind]
-    p = sh.sheet_by_gid(base["GID"])
-    title = p["title"]
-    w = min(max(p["gridProperties"].get("columnCount", base["LAST_COL"]), base["LAST_COL"]), 60)
-    hrow = locate_header(sh, kind, title, w)
-    hdr = sh.get(title, f"A{hrow}:{col_letter(w)}{hrow}")
-    hdr = pad(hdr[0] if hdr else [], w)
-    cfg = cfg_from_headers(kind, hdr)
-    check_layout(kind, title, hdr, cfg)
+    _, title, hrow, hdr, cfg = live_master(sh, kind)
     n = cfg["LAST_COL"]
     start = hrow + 1
     rng = f"A{start}:{col_letter(n)}"
@@ -123,7 +122,7 @@ def read_master_from_sheet(sh, kind):
         f = pad(form[i] if i < len(form) else [], n)
         fcols = [c for c in range(n) if isinstance(f[c], str) and f[c].startswith("=")]
         rows.append((start + i, row_key(kind, cfg, d), d, fcols))
-    return title, [str_(h) for h in hdr[:n]], cfg, rows, hrow
+    return title, hdr[:n], cfg, rows, hrow
 
 
 def import_master(sh, kind):
@@ -370,15 +369,17 @@ def _fmt(cell):
 
 def apply_master_update(sh, pl):
     kind = pl["kind"]
-    cfg, meta = master_cfg(kind)
-    p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
-    title, sid, n = p["title"], p["sheetId"], cfg["LAST_COL"]
-    row, cells = find_row(sh, kind, cfg, title, n, int(pl["row"]), pl["key"])
+    _, meta = master_cfg(kind)
+    p, title, hrow, hdr, cfg = live_master(sh, kind)
+    cols = pl.get("cols") or {}
+    changes = {remap_col(title, meta["headers"] if meta else [], hdr, int(k), cols.get(k)): v
+               for k, v in pl["changes"].items()}
+    sid, n = p["sheetId"], max([cfg["LAST_COL"]] + [c + 1 for c in changes])
+    row, cells = find_row(sh, kind, cfg, title, n, int(pl["row"]), pl["key"], hrow)
     disp = [_fmt(c) for c in cells]
-    headers = pad(meta["headers"] if meta else [], n)
+    headers = pad(hdr, n)
     reqs, audit = [], []
-    for k, inp in pl["changes"].items():
-        c = int(k)
+    for c, inp in changes.items():
         if "formulaValue" in (cells[c].get("userEnteredValue") or {}):
             raise SyncConflict(f'คอลัมน์ "{headers[c]}" แถว {row} เป็นสูตรในชีต แก้ไม่ได้')
         if inp == disp[c]:
@@ -406,13 +407,15 @@ def apply_master_add(sh, pl):
     """เพิ่มแถวใหม่ที่แถวแรกของข้อมูล (ใต้หัวตาราง) แล้วดันข้อมูลเดิมลง (วิธีเดียวกับ addMasterRow เดิม) - ทำใน batchUpdate เดียว
     แถวแรกในชีตไม่ใช่คนเดิม (มีคนเรียง/ลบแถว) ก็ยังเพิ่มได้ เพราะหลังส่งเสร็จจะดึงข้อมูลคน/รถกลับมาใหม่ทั้งชุด"""
     kind = pl["kind"]
-    cfg, meta = master_cfg(kind)
-    p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
-    title, sid, n = p["title"], p["sheetId"], cfg["LAST_COL"]
-    top = locate_header(sh, kind, title, n) + 1
+    _, meta = master_cfg(kind)
+    p, title, hrow, hdr, cfg = live_master(sh, kind)
+    cols = pl.get("cols") or {}
+    values = {remap_col(title, meta["headers"] if meta else [], hdr, int(k), cols.get(k)): v
+              for k, v in pl["values"].items()}
+    sid, n = p["sheetId"], max([cfg["LAST_COL"]] + [c + 1 for c in values])
+    top = hrow + 1
     width = min(max(p["gridProperties"].get("columnCount", n), n), 80)
     top_cells = sh.grid_row(title, top, width)
-    values = {int(k): v for k, v in pl["values"].items()}
     # กันข้อมูลซ้ำ
     uc = (cfg["COL"]["CODE"] if kind == "people" else cfg["COL"]["VNO"]) - 1
     if kind == "assign":
@@ -458,7 +461,7 @@ def apply_master_add(sh, pl):
                             "startColumnIndex": s, "endColumnIndex": s + ln},
             "pasteType": "PASTE_FORMULA"}})
     # 3) ค่าที่กรอก - ชนิดข้อมูลยึดตามแถวที่ถูกดันลง
-    headers = pad(meta["headers"] if meta else [], n)
+    headers = pad(hdr, n)
     audit = []
     for c in range(n):
         if top_f[c] or arr[c] or c not in values:
@@ -473,11 +476,10 @@ def apply_master_add(sh, pl):
 def apply_master_delete(sh, pl):
     """ลบแถวในชีต (ตรวจก่อนว่าแถวนั้นยังเป็นคนเดิม)"""
     kind = pl["kind"]
-    cfg, meta = master_cfg(kind)
-    p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
-    title, sid, n = p["title"], p["sheetId"], cfg["LAST_COL"]
+    p, title, hrow, _, cfg = live_master(sh, kind)
+    sid, n = p["sheetId"], cfg["LAST_COL"]
     try:
-        row, cells = find_row(sh, kind, cfg, title, n, int(pl["row"]), pl["key"])
+        row, cells = find_row(sh, kind, cfg, title, n, int(pl["row"]), pl["key"], hrow)
     except SyncConflict as e:
         raise SyncConflict(str(e) + " จึงไม่ลบ") from e
     disp = [_fmt(c) for c in cells]
