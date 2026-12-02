@@ -49,6 +49,18 @@ create table if not exists audit_log (
   id bigserial primary key,
   at text, by text, sheet text, row_no int, col text, header text, old text, new text
 );
+-- ประวัติการแก้ไขรายช่อง: เก็บเฉพาะช่องที่ถูกแก้หลังบันทึกครั้งแรก
+-- คนเดิมแก้ซ้ำ = อัปเดตบรรทัดเดิม (n+1), คนละคน = เพิ่มบรรทัดใหม่ต่อท้าย
+create table if not exists edit_history (
+  id bigserial primary key,
+  kind text not null,               -- 'att' | 'veh'
+  date text not null, key text not null,
+  part text not null default '',    -- veh: 'h' หัว / 't' หาง, att: ''
+  status text not null default '', note text not null default '',
+  by text not null default '', at text not null default '',
+  n int not null default 1
+);
+create index if not exists edit_history_cell on edit_history (kind, date, key);
 create table if not exists sync_queue (
   id bigserial primary key,
   op text not null,

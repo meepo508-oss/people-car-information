@@ -109,6 +109,7 @@ API = {
     "getLogRange": lambda k, f, t, key=None: service.get_log_range(k, f, t, key),
     "getAttMonth": lambda f, t: service.get_att_month(f, t),
     "getDashboard": lambda f, t: service.get_dashboard(f, t),
+    "getHistory": lambda k, f, t, key=None: service.get_history(k, f, t, key or ""),
     "saveRatioTargets": lambda t: service.save_ratio_targets(_u(), t),
     "updateMasterRow": lambda k, r, key, ch: service.update_master_row(_u(), k, r, key, ch),
     "addMasterRow": lambda k, top, v: service.add_master_row(_u(), k, top, v),
@@ -120,7 +121,7 @@ API = {
 
 
 # ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ เรียกได้แค่คำสั่งเหล่านี้ (ดู + แก้สถานะรถในตารางรายวัน) และไม่ได้รับข้อมูลคน
-DASH_ONLY_API = {"getBootstrap", "getDashboard", "getSyncStatus", "saveVehicleLogMulti"}
+DASH_ONLY_API = {"getBootstrap", "getDashboard", "getSyncStatus", "saveVehicleLogMulti", "getHistory"}
 
 
 def _dash_only_view(fn, res):
@@ -153,6 +154,8 @@ def api_call(fn):
     args = request.get_json(silent=True) or []
     if not isinstance(args, list):
         return jsonify(ok=False, error="รูปแบบข้อมูลไม่ถูกต้อง"), 400
+    if dash_only and fn == "getHistory" and (args[:1] or [""])[0] != "veh":
+        return jsonify(ok=False, error="บัญชีนี้ดูได้แค่หน้าแดชบอร์ดรถ"), 403
     try:
         res = API[fn](*args)
         return jsonify(ok=True, result=_dash_only_view(fn, res) if dash_only else res)

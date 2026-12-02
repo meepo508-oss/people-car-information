@@ -318,7 +318,7 @@ dialog.caldlg .dh h3 small{display:block;font-size:14px;margin-top:2px}
 .toast.err{background:var(--bad);color:#fff}
 .hidden{display:none!important}
 /* กล่องข้อความตอนชี้เมาส์: ตัวใหญ่ อ่านง่าย + คนบันทึก */
-#tip{position:fixed;z-index:80;pointer-events:none;max-width:min(440px,calc(100vw - 16px));background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.28);padding:10px 14px;font-size:17px;line-height:1.45}
+#tip{position:fixed;z-index:80;pointer-events:none;max-width:min(480px,calc(100vw - 16px));background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.28);padding:10px 14px;font-size:17px;line-height:1.45}
 #tip .tt-h{font-size:15px;color:var(--ink-2);font-weight:600;margin-bottom:4px}
 #tip .tt-s{font-size:21px;font-weight:700;display:flex;align-items:center;gap:8px}
 #tip .tt-s small{font-size:15px;color:var(--ink-2);font-weight:600;min-width:30px}
@@ -328,6 +328,22 @@ dialog.caldlg .dh h3 small{display:block;font-size:14px;margin-top:2px}
 #tip .tt-w{margin-top:6px;font-size:15px;color:#e53935;font-weight:700}
 #tip .tt-by{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);font-size:16px;color:var(--ink-2)}
 #tip .tt-by b{color:var(--ink)}
+#tip .tt-c,#tip .hx .who em{font-style:normal;font-size:13px;font-weight:600;background:#fff3e0;color:#e65100;border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
+#tip .tt-hh{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-size:15px;font-weight:700;color:var(--ink-2)}
+#tip .tt-i+.tt-hh{margin-top:8px}
+#tip .hx{display:flex;gap:10px;margin-top:8px}
+#tip .hx .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--line);color:var(--ink);font-size:14px;font-weight:700;display:grid;place-items:center;margin-top:1px}
+#tip .hx.last .no{background:#2e7d32;color:#fff}
+#tip .hx .who{font-size:16px;color:var(--ink-2)}
+#tip .hx .who b{color:var(--ink)}
+#tip .hx .what{font-size:18px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
+#tip .hxc{display:inline-flex;align-items:center;gap:6px;font-size:16px;font-weight:700;border:1px solid var(--line-strong);border-radius:999px;padding:1px 10px;background:var(--surface)}
+#tip .hxc i{width:12px;height:12px;border-radius:3px;flex:none}
+#tip .tt-s i,#tip .hxc i{box-shadow:inset 0 0 0 1px rgba(0,0,0,.22)}
+#tip .hxc.del{color:#e53935;border-color:#e53935}
+#tip .hxn{white-space:pre-wrap;word-break:break-word}
+#tip .arw{color:var(--ink-2)}
+#tip .hx.more{font-size:15px;color:var(--ink-2);padding-left:36px}
 .rsum th.asof input[type=date]{font:inherit;font-weight:700;padding:2px 6px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--ink)}
 .rsum th.asof .linkbtn{border:0;background:none;color:var(--accent);font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;padding:0 2px}
 /* บัญชีที่เห็นแค่แดชบอร์ดรถ */

@@ -127,19 +127,75 @@ function cardBadge(v) {
 const tipAttr = (o) => ` data-tip="${esc(JSON.stringify(o))}"`;
 const atTxt = (at) => (/^\d{4}-\d\d-\d\d/.test(at || '') ? `${thDate(at.slice(0, 10))} ${at.slice(11, 16)}${at.length > 11 ? ' น.' : ''}` : at || '');
 const TT = { el: null };
+
+/* ประวัติการแก้ไขของแต่ละช่อง: คนเดิมแก้ซ้ำ = บรรทัดเดิม (แก้ N ครั้ง), คนละคน = ต่อท้ายบรรทัดใหม่ */
+S.hx = { att: {}, veh: {} };   // S.hx[kind]['วันที่|key|part'] = [[สถานะ, หมายเหตุ, คนบันทึก, เวลา, จำนวนครั้ง], ...]
+function hxPut(kind, rows) {
+  rows.forEach(([d, k, p, st, n, by, at, c]) => { const id = d + '|' + k + '|' + p; (S.hx[kind][id] || (S.hx[kind][id] = [])).push([st, n, by, at, c]); });
+}
+function hxClear(kind, test) { Object.keys(S.hx[kind]).forEach((id) => { if (test(id.split('|'))) delete S.hx[kind][id]; }); }
+function hxLoad(kind, from, to, key) {   // โหลดเงียบๆ ไม่ต้องรอ (ไว้โชว์ตอนชี้เมาส์)
+  if (!from || !to || (window.APP_DASH_ONLY && kind !== 'veh')) return;
+  call('getHistory', kind, from, to, key || '').then((rows) => {
+    hxClear(kind, ([d, k]) => d >= from && d <= to && (!key || k === key)); hxPut(kind, rows);
+  }).catch(() => {});
+}
+function hxSaved(kind, h) {   // ผลจากการบันทึก: แทนที่ประวัติของช่องที่เพิ่งบันทึก
+  if (!h || !h.keys) return;
+  const ks = new Set(h.keys.map(([d, k]) => d + '|' + k));
+  hxClear(kind, ([d, k]) => ks.has(d + '|' + k)); hxPut(kind, h.rows || []);
+}
+const vgCol = (st) => `var(--vg-${VG_KEY[st] || 'park'})`;   // สีเดียวกับช่องในตารางรายวัน
+const hxGet = (kind, d, k, p) => (S.hx[kind] || {})[d + '|' + k + '|' + (p || '')] || null;
+function hxFix(list, cur) {   // ถ้าค่าปัจจุบันไม่ตรงบรรทัดสุดท้าย (เช่น แก้จากชีต) ต่อท้ายให้
+  if (!list || !list.length) return null;
+  const L = list.slice(), z = L[L.length - 1];
+  if (cur && (cur[0] || cur[1]) && (z[0] !== cur[0] || z[1] !== cur[1])) L.push([cur[0], cur[1], cur[2], cur[3], 1]);
+  return L;
+}
+function hxHtml(kind, L, lab) {
+  const nm = kind === 'att' ? stName : (x) => x, col = kind === 'att' ? stColor : vgCol;
+  const chip = (x) => `<span class="hxc"><i style="background:${col(x)}"></i>${esc(nm(x))}</span>`;
+  const MAX = 6, cut = L.length > MAX ? L.length - (MAX - 1) : 0;   // ยาวเกิน: โชว์บรรทัดแรก + 4 บรรทัดล่าสุด
+  return `<div class="tt-hh">ประวัติการแก้ไข${lab ? ' · ' + esc(lab) : ''} (${new Set(L.map((x) => x[2])).size} คน)</div>` + L.map(([st, n, by, at, c], i) => {
+    if (cut && i > 0 && i < cut) return i === 1 ? `<div class="hx more">⋯ ซ่อน ${cut - 1} รายการตรงกลาง</div>` : '';
+    const last = i === L.length - 1, pv = i ? L[i - 1][0] : '';
+    const what = !st && !n ? '<span class="hxc del">ลบข้อมูล</span>'
+      : (st ? (pv && pv !== st ? chip(pv) + '<span class="arw">→</span>' : '') + chip(st) : '') + (n ? `<span class="hxn">${esc(n)}</span>` : '');
+    return `<div class="hx${last ? ' last' : ''}"><span class="no">${i + 1}</span><div><div class="who"><b>${esc(by || '-')}</b>${at ? ' · ' + esc(atTxt(at)) : ''}${c > 1 ? `<em>แก้ ${c} ครั้ง</em>` : ''}${last ? ' (ล่าสุด)' : ''}</div><div class="what">${what}</div></div></div>`;
+  }).join('');
+}
+function hxAttach(o) {   // เติมประวัติจากแคชตอนชี้ (ประวัติอาจโหลดเสร็จหลังวาดหน้า)
+  const h = o.hk; if (!h) return o;
+  o.k = h.k;
+  const cur = (st, n) => (o.warn ? null : [st || '', n || '', o.by || '', o.at || '']);
+  if (o.items) o.items.forEach((it) => { it.hx = hxFix(hxGet(h.k, h.d, h.key, it.p), cur(it.r != null ? it.r : it.s, it.n)); });
+  else o.hx = hxFix(hxGet(h.k, h.d, h.key, h.p), o.s || o.n ? cur(o.r != null ? o.r : o.s, o.n) : null);
+  return o;
+}
 function tipHtml(o) {
-  const items = o.items || (o.s || o.n ? [{ s: o.s, c: o.c, n: o.n }] : []);
-  return (o.h ? `<div class="tt-h">${esc(o.h)}</div>` : '') +
-    items.map((it) => `<div class="tt-i">${it.s ? `<div class="tt-s">${it.l ? `<small>${esc(it.l)}</small>` : ''}<i style="background:${it.c || 'var(--ink-2)'}"></i>${esc(it.s)}</div>` : ''}${it.n ? `<div class="tt-n">หมายเหตุ: ${esc(it.n)}</div>` : ''}</div>`).join('') +
+  const items = o.items || (o.s || o.n ? [{ s: o.s, c: o.c, n: o.n, hx: o.hx }] : []), multi = items.length > 1;
+  let by = o.by, at = o.at, cnt = 0, hist = '';
+  const solo = (L) => { by = L[0][2]; at = L[0][3]; cnt = L[0][4]; };
+  if (!items.length && o.hx) { if (o.hx.length > 1) hist = hxHtml(o.k, o.hx, ''); else solo(o.hx); }
+  const body = items.map((it) => {
+    const L = it.hx, showH = !!L && L.length > 1;
+    if (showH) hist += hxHtml(o.k, L, multi ? it.l : '');
+    else if (L && !multi) solo(L);
+    const noteDup = showH && L[L.length - 1][1] === it.n;   // หมายเหตุอยู่ในบรรทัดล่าสุดของประวัติแล้ว
+    return `<div class="tt-i">${it.s ? `<div class="tt-s">${it.l ? `<small>${esc(it.l)}</small>` : ''}<i style="background:${it.c || 'var(--ink-2)'}"></i>${esc(it.s)}</div>` : ''}${it.n && !noteDup ? `<div class="tt-n">หมายเหตุ: ${esc(it.n)}</div>` : ''}</div>`;
+  }).join('');
+  return (o.h ? `<div class="tt-h">${esc(o.h)}</div>` : '') + body + hist +
     (o.warn ? `<div class="tt-w">${esc(o.warn)}</div>` : '') +
-    (o.by ? `<div class="tt-by">บันทึกโดย <b>${esc(o.by)}</b>${o.at ? ' · ' + esc(atTxt(o.at)) : ''}</div>` : '');
+    (!hist && by ? `<div class="tt-by">บันทึกโดย <b>${esc(by)}</b>${at ? ' · ' + esc(atTxt(at)) : ''}${cnt > 1 ? ` <em class="tt-c">แก้ ${cnt} ครั้ง</em>` : ''}</div>` : '');
 }
 function vgTip(td) {   // ช่องในตารางรายวัน (แดชบอร์ด)
   const { k, d, p } = td.dataset, r = ((S.vsCtx && S.vsCtx.cell[k]) || {})[d];
   const st = r && (p === 'h' ? r[0] : r[2]), nt = r && (p === 'h' ? r[1] : r[3]);
   if (!st && !nt) return null;
   const v = S.vByNo[k] || S.vehicles.find((x) => x.key === k) || {}, plate = p === 'h' ? v.head : v.tail;
-  return { h: `รถ ${k} · ${p === 'h' ? 'หัว' : 'หาง'}${plate ? ' ' + plate : ''} · ${thDate(d)} (${TH_DOW[dow(d)]})`, s: st, c: st ? vColor(st) : '', n: nt, by: r[4], at: r[5] };
+  return { h: `รถ ${k} · ${p === 'h' ? 'หัว' : 'หาง'}${plate ? ' ' + plate : ''} · ${thDate(d)} (${TH_DOW[dow(d)]})`, s: st, c: st ? vgCol(st) : '', n: nt, by: r[4], at: r[5],
+    k: 'veh', hx: hxFix(hxGet('veh', d, k, p), [st || '', nt || '', r[4] || '', r[5] || '']) };
 }
 function amTip(b) {   // ช่องในแถบวันที่ใต้ พขร.
   const it = b.closest('.item'); if (!it) return null;
@@ -149,10 +205,11 @@ function amTip(b) {   // ช่องในแถบวันที่ใต้ 
   let by = '', at = '';
   if (d === S.att.date) { const sv = S.att.saved[key]; if (sv && !dirty) { by = sv.by; at = sv.at; } }
   else { const r = (S.am.map[key] || {})[d]; if (r) { by = r[2]; at = r[3]; } }
-  return { h: `${p.name || key} · ${thDate(d)} (${TH_DOW[dow(d)]})`, s: st ? stName(st) : '', c: st ? stColor(st) : '', n, by, at, warn: dirty ? 'ยังไม่ได้กดบันทึก' : '' };
+  return { h: `${p.name || key} · ${thDate(d)} (${TH_DOW[dow(d)]})`, s: st ? stName(st) : '', c: st ? stColor(st) : '', n, by, at, warn: dirty ? 'ยังไม่ได้กดบันทึก' : '',
+    k: 'att', hx: hxFix(hxGet('att', d, key, ''), dirty ? null : [st, n, by, at]) };
 }
 function tipData(el) {
-  if (el.dataset.tip) { try { return JSON.parse(el.dataset.tip); } catch (e) { return null; } }
+  if (el.dataset.tip) { try { return hxAttach(JSON.parse(el.dataset.tip)); } catch (e) { return null; } }
   if (el.matches('td.vc[data-k]')) return vgTip(el);
   if (el.matches('.md[data-md]')) return amTip(el);
   return null;
@@ -220,6 +277,7 @@ async function reloadAll() {
       S[k].date = boot.day[k].date; S[k].saved = boot.day[k].saved; S[k].edit = {};
       renderDay(k);
     });
+    hxLoad('veh', S.veh.date, S.veh.date);   // ของคนโหลดพร้อมทั้งเดือน (loadAttMonth)
     $('attDate').value = S.att.date; $('vehDate').value = S.veh.date;
     if (!$('dFrom').value) setRange('month');
     if (!window.APP_DASH_ONLY) loadAttMonth(true).then(() => { amSyncDay(); renderDay('att'); }).catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true));
@@ -236,6 +294,7 @@ async function reloadAll() {
 /* ============================== บันทึกรายวัน (คน / รถ) ============================== */
 async function loadDay(kind) {
   const st = S[kind];
+  hxLoad(kind, st.date, st.date);
   const [saved] = await Promise.all([call(kind === 'att' ? 'getAttendance' : 'getVehicleLog', st.date),
     kind === 'att' ? loadAttMonth().catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true)) : null]);
   st.saved = saved;
@@ -330,7 +389,7 @@ function segHtml(kind, cur, field, only) {
 function attItemHtml(x) {
   const e = eff('att', x.key);
   const sv = S.att.saved[x.key];
-  const by = sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at }) : '';
+  const by = sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at, hk: { k: 'att', d: S.att.date, key: x.key } }) : '';
   return `<div class="item att${isDirty('att', x.key) ? ' dirty' : ''}" data-key="${esc(x.key)}">
     <div class="who"><b>${esc(x.name)}</b>${x.seq ? `<small>พขร.${esc(x.seq)}</small>` : ''}</div>
     ${segHtml('att', e.status, 'status', isSun(S.att.date) ? SUN_OK : null)}
@@ -407,13 +466,13 @@ function renderDay(kind, onlyKey) {
   $(kind + 'List').innerHTML = list.map((x) => {
     const e = eff(kind, x.key);
     const sv = S[kind].saved[x.key];
-    const by = sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at }) : '';
+    const by = (p) => (sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at, hk: { k: kind, d: S[kind].date, key: x.key, p } }) : '');
     const dirty = isDirty(kind, x.key) ? ' dirty' : '';
     const drivers = S.people.filter((p) => p.vno === x.vno).map((p) => p.name).join(', ') || '-';
     const part = (label, plate, st, note, sf, nf) => `<div class="part">
         <div class="plabel">${label} <b>${esc(plate || '-')}</b></div>
         ${segHtml(kind, st, sf)}
-        <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}"${by}>
+        <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}"${by(sf === 'status' ? 'h' : 't')}>
       </div>`;
     return `<div class="item veh${dirty}" data-key="${esc(x.key)}">
       <div class="who"><b>รถ ${esc(x.vno)}</b><small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small><small><a class="lnk calbtn" data-cal title="ดู/กรอกเป็นปฏิทิน">📅 ปฏิทิน</a></small>
@@ -511,6 +570,7 @@ async function saveDay() {
   $('btnSave').disabled = true; loading(true, 'กำลังบันทึก…');
   try {
     const r = await call(kind === 'att' ? 'saveAttendance' : 'saveVehicleLog', S[kind].date, entries);
+    hxSaved(kind, r.hist);
     await loadDay(kind);
     toast(`บันทึกแล้ว ${r.saved} รายการ${r.deleted ? `, ลบ ${r.deleted}` : ''}`);
     S.dash = null; // แดชบอร์ดต้องโหลดใหม่
@@ -524,6 +584,7 @@ async function loadAttMonth(force) {
   const ym = (S.att.date || S.boot.today).slice(0, 7);
   if (!force && S.am.ym === ym) return;
   const { from, to } = ymRange(ym);
+  hxLoad('att', from, to);
   const rows = await call('getAttMonth', from, to);
   const map = {}; rows.forEach(([k, d, st, n, by, at]) => { (map[k] || (map[k] = {}))[d] = [st || '', n || '', by || '', at || '']; });
   S.am = { ym, map };
@@ -656,6 +717,7 @@ async function asSave(status) {
   AS.busy = true; $('asEd').classList.add('busy');
   try {
     const r = await call('saveAttendanceMulti', entries);
+    hxSaved('att', r.hist);
     entries.forEach((x) => {
       const m = S.am.map[key] || (S.am.map[key] = {});
       if (x.status) m[x.date] = [x.status, x.note, S.boot.user || '', r.at || '']; else delete m[x.date];
@@ -790,6 +852,7 @@ async function loadC1() {
   $('calMonth').textContent = ymLabel(c.ym);
   $('calGrid').innerHTML = '<div class="empty" style="grid-column:1/-1">กำลังโหลด…</div>';
   try {
+    hxLoad(c.kind, from, to, c.key);
     const rows = await call('getLogRange', c.kind, from, to, c.key);
     c.saved = {}; rows.forEach((r) => { c.saved[r.date] = r; });
     c.edit = {}; c.sel = new Set();
@@ -823,17 +886,17 @@ function renderC1(gridOnly) {
     if (!d) return '<div class="cell blank"></div>';
     const e = c1Eff(d), w = dow(d), sv = c.saved[d] || {}, dirty = c1Dirty(d);
     let body = '', tip = '';
-    const tbase = { h: `${thDate(d)} (${TH_DOW[w]})`, by: dirty ? '' : sv.by, at: dirty ? '' : sv.at, warn: dirty ? 'ยังไม่ได้กดบันทึก' : '' };
+    const tbase = { h: `${thDate(d)} (${TH_DOW[w]})`, by: dirty ? '' : sv.by, at: dirty ? '' : sv.at, warn: dirty ? 'ยังไม่ได้กดบันทึก' : '', hk: { k: c.kind, d, key: c.key } };
     if (att) {
       if (e.status) body += stChip(e.status);
       if (e.note) body += `<span class="nt">${esc(e.note)}</span>`;
-      if (e.status || e.note) tip = tipAttr({ ...tbase, s: e.status ? stName(e.status) : '', c: e.status ? stColor(e.status) : '', n: e.note });
+      if (e.status || e.note) tip = tipAttr({ ...tbase, s: e.status ? stName(e.status) : '', r: e.status || '', c: e.status ? stColor(e.status) : '', n: e.note });
     } else {
       const vp = (l, s) => s ? `<div class="vp"><span class="dot" style="background:${vColor(s)}"></span><span class="t">${l} ${esc(s)}</span></div>` : '';
       body += vp('หัว', e.status) + vp('หาง', e.tstatus);
       const n = [e.note, e.tnote].filter(Boolean).join(' / ');
       if (n) body += `<span class="nt">${esc(n)}</span>`;
-      const items = [['หัว', e.status, e.note], ['หาง', e.tstatus, e.tnote]].filter((x) => x[1] || x[2]).map(([l, s, nn]) => ({ l, s, c: s ? vColor(s) : '', n: nn }));
+      const items = [['หัว', e.status, e.note, 'h'], ['หาง', e.tstatus, e.tnote, 't']].filter((x) => x[1] || x[2]).map(([l, s, nn, p]) => ({ l, s, c: s ? vgCol(s) : '', n: nn, p }));
       if (items.length) tip = tipAttr({ ...tbase, items });
     }
     const cls = ['cell', d === today && 'today', w === 0 && 'sun', w === 6 && 'sat', c.sel.has(d) && 'sel', dirty && 'dirty'].filter(Boolean).join(' ');
@@ -873,6 +936,7 @@ async function saveC1() {
   $('calSave').disabled = true; $('calMsg').textContent = 'กำลังบันทึก…';
   try {
     const r = await call(c.kind === 'att' ? 'saveAttendanceMulti' : 'saveVehicleLogMulti', entries);
+    hxSaved(c.kind, r.hist);
     toast(`บันทึกแล้ว ${r.saved} วัน${r.deleted ? `, ลบ ${r.deleted} วัน` : ''}`);
     // อัปเดตหน้าบันทึกรายวัน ถ้าวันที่เปิดอยู่ถูกแก้ (ไม่ทับรายการอื่นที่ยังไม่บันทึก)
     const st = S[c.kind], ent = entries.find((x) => x.date === st.date);
@@ -936,7 +1000,7 @@ async function loadCm(force) {
   $('cmLabel').textContent = ymLabel(S.cm.ym);
   if (!S.cm.cache[ck] || force) {
     loading(true);
-    try { const { from, to } = ymRange(S.cm.ym); S.cm.cache[ck] = await call('getLogRange', kind, from, to, ''); }
+    try { const { from, to } = ymRange(S.cm.ym); hxLoad(kind, from, to); S.cm.cache[ck] = await call('getLogRange', kind, from, to, ''); }
     catch (e) { toast('โหลดปฏิทินไม่สำเร็จ: ' + errMsg(e), true); return; }
     finally { loading(false); }
   }
@@ -980,8 +1044,8 @@ function renderCm() {
     return `<div class="${cls}">
       <div class="dn"><b>${+d.slice(8)}</b><span class="wd">${TH_DOW[w]} ${TH_MONTH[+d.slice(5, 7) - 1]}</span>${list.length ? `<span class="cnt">${list.length} ${p ? 'คน' : 'คัน'}</span>` : ''}<a class="lnk go" data-go="${d}" title="ไปหน้าบันทึกวันนี้">บันทึก ›</a></div>
       <div class="lst">${list.map((x) => p
-        ? `<div class="cchip" data-open="${esc(x.key)}"${tipAttr({ h: [x.label, x.sub, thDate(d)].filter(Boolean).join(' · '), s: stName(x.s), c: stColor(x.s), n: x.note, by: x.by, at: x.at })}>${kChip(x.s)}<span class="nm">${esc(x.label)}</span></div>`
-        : `<div class="cchip vr" data-open="${esc(x.key)}" ${tipAttr({ h: `รถ ${x.key} · ${thDate(d)}`, items: x.parts.map((y) => ({ l: y.t, s: y.s, c: vColor(y.s), n: y.note })), by: x.by, at: x.at })}><span class="nm">${esc(x.label)}</span>${x.parts.map((y) => `<span class="pp"><span class="pt">${y.t}</span>${kChip(y.s, true)}</span>`).join('')}</div>`).join('')}</div>
+        ? `<div class="cchip" data-open="${esc(x.key)}"${tipAttr({ h: [x.label, x.sub, thDate(d)].filter(Boolean).join(' · '), s: stName(x.s), r: x.s, c: stColor(x.s), n: x.note, by: x.by, at: x.at, hk: { k: 'att', d, key: x.key } })}>${kChip(x.s)}<span class="nm">${esc(x.label)}</span></div>`
+        : `<div class="cchip vr" data-open="${esc(x.key)}" ${tipAttr({ h: `รถ ${x.key} · ${thDate(d)}`, items: x.parts.map((y) => ({ l: y.t, s: y.s, c: vgCol(y.s), n: y.note, p: y.t === 'หัว' ? 'h' : 't' })), by: x.by, at: x.at, hk: { k: 'veh', d, key: x.key } })}><span class="nm">${esc(x.label)}</span>${x.parts.map((y) => `<span class="pp"><span class="pt">${y.t}</span>${kChip(y.s, true)}</span>`).join('')}</div>`).join('')}</div>
     </div>`;
   }).join('');
 }
@@ -1037,6 +1101,7 @@ async function loadDash() {
   if (from > to) { [from, to] = [to, from]; $('dFrom').value = from; $('dTo').value = to; }
   loading(true);
   try {
+    hxLoad('veh', from, to);
     S.dash = { from, to, data: await call('getDashboard', from, to) };
     renderDash();
   } catch (e) { toast('โหลดแดชบอร์ดไม่สำเร็จ: ' + errMsg(e), true); }
@@ -1493,6 +1558,7 @@ async function vgApply(status) {
   VG_ED.busy = true; $('vgEd').classList.add('busy');
   try {
     const res = await call('saveVehicleLogMulti', entries);
+    hxSaved('veh', res.hist);
     toast(status ? `บันทึก ${status} แล้ว ${cells.length} ช่อง` : `ล้างแล้ว ${cells.length} ช่อง` + (res.deleted ? ` (ลบ ${res.deleted} รายการ)` : ''));
     const st = S.veh;   // หน้าบันทึกสถานะรถ ถ้าเปิดวันเดียวกันอยู่ (ไม่ทับที่กำลังแก้ค้าง)
     let touched = false;

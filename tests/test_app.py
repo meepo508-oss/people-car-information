@@ -166,6 +166,47 @@ def test_vehicle_log_and_range_and_dashboard(fake):
     assert len(d["vehicles"][0][7]) == 16
 
 
+def test_edit_history(fake):
+    d = "2026-11-27"
+    row = {"date": d, "key": "R01", "head": "70-1111", "tail": "70-2222", "status": "CM", "note": "รอเปลี่ยนคลัตช์",
+           "tstatus": "จอด", "tnote": ""}
+    hist = lambda: [(x[2], x[3], x[4], x[5], x[7]) for x in service.get_history("veh", d, d)]   # noqa: E731
+    # บันทึกครั้งแรก: ยังไม่มีประวัติ (อยู่ในตารางหลักอยู่แล้ว)
+    r = service.save_vehicle_log_multi("admin", [dict(row)])
+    assert r["hist"] == {"keys": [[d, "R01"]], "rows": []} and hist() == []
+    # บันทึกซ้ำโดยไม่เปลี่ยนอะไร -> ไม่เก็บ
+    service.save_vehicle_log_multi("admin", [dict(row)])
+    assert hist() == []
+    # คนเดิมแก้ -> 1 บรรทัด นับ 2 ครั้ง
+    service.save_vehicle_log_multi("admin", [{**row, "note": "รอของ"}])
+    assert hist() == [("h", "CM", "รอของ", "admin", 2)]
+    # คนละคนแก้หัว -> ต่อท้ายบรรทัดใหม่ และหาง (ไม่ได้แก้) จำคนบันทึกเดิมไว้
+    r = service.save_vehicle_log_multi("สาขา1", [{**row, "status": "BreakDown", "note": "ลากรถ"}])
+    assert hist() == [("h", "CM", "รอของ", "admin", 2), ("h", "BreakDown", "ลากรถ", "สาขา1", 1),
+                      ("t", "จอด", "", "admin", 1)]
+    assert r["hist"]["rows"] == service.get_history("veh", d, d)
+    # คนที่สองแก้ซ้ำ -> แก้บรรทัดของตัวเอง
+    service.save_vehicle_log_multi("สาขา1", [{**row, "status": "BreakDown", "note": "ลากไปอู่ใหญ่"}])
+    assert hist()[1] == ("h", "BreakDown", "ลากไปอู่ใหญ่", "สาขา1", 2)
+    # คนแรกกลับมาแก้ -> บรรทัดใหม่ต่อท้าย (A, B, A)
+    service.save_vehicle_log_multi("admin", [{**row, "status": "ปฏิบัติงาน", "note": "รับรถคืน"}])
+    assert [x[3] for x in hist() if x[0] == "h"] == ["admin", "สาขา1", "admin"]
+    assert service.get_history("veh", d, d, "R02") == []
+    # ลบทั้งแถว -> เก็บว่าใครลบ
+    service.save_vehicle_log_multi("สาขา1", [{"date": d, "key": "R01", "status": "", "tstatus": ""}])
+    assert hist()[-2:] == [("h", "", "", "สาขา1", 1), ("t", "", "", "สาขา1", 1)]
+
+    # คน: คนแรก W -> คนที่สอง SL -> คนที่สองลบ
+    a = "2026-11-26"
+    service.save_attendance_multi("admin", [{"date": a, "key": "E001", "status": "W", "note": ""}])
+    service.save_attendance_multi("สาขา1", [{"date": a, "key": "E001", "status": "SL", "note": "ไข้"}])
+    r = service.save_attendance_multi("สาขา1", [{"date": a, "key": "E001", "status": ""}])
+    assert [x[2:6] + [x[7]] for x in r["hist"]["rows"]] == [["", "W", "", "admin", 1], ["", "", "", "สาขา1", 2]]
+    assert service.get_history("att", "2026-11-01", "2026-11-30") == r["hist"]["rows"]
+    with pytest.raises(service.AppError):
+        service.get_history("xx", a, a)
+
+
 def test_new_vehicle_statuses_and_old_repair_name(fake):
     for s in ("คลังยืม", "ช่วยคลัง", "PM", "ซ่อมอุบัติเหตุ", "BreakDown", "ซ่อม+เช็ค GPS", "เช็คสภาพรถ"):
         service.save_vehicle_log("admin", "2026-11-27", [{"key": "R01", "status": s}])
@@ -350,6 +391,13 @@ def test_dash_only_user(client, monkeypatch):
     assert call(client, "getSyncStatus").get_json()["ok"]
     j = call(client, "saveVehicleLogMulti", [{"date": "2026-11-29", "key": "R02", "status": "CM", "note": ""}]).get_json()
     assert j["ok"] and service.get_vehicle_log("2026-11-29")["R02"]["by"] == "Maintenance"
+    # ประวัติการแก้ไข: ดูได้แค่ของรถ
+    j = call(client, "saveVehicleLogMulti", [{"date": "2026-11-28", "key": "R01", "status": "CM", "note": "ส่งอู่"}]).get_json()
+    assert [r[2:6] for r in j["result"]["hist"]["rows"]] == [["h", "PM", "", "admin"], ["h", "CM", "ส่งอู่", "Maintenance"]]
+    h = call(client, "getHistory", "veh", "2026-11-01", "2026-11-30", "").get_json()
+    assert h["ok"] and len(h["result"]) == 2
+    r = call(client, "getHistory", "att", "2026-11-01", "2026-11-30", "")
+    assert r.status_code == 403
 
 
 def test_excel(client):

@@ -241,6 +241,98 @@ def save_attendance(user, date, entries):
     return save_attendance_multi(user, entries)
 
 
+# ===================== ประวัติการแก้ไข =====================
+# แต่ละช่อง: (part, ช่องสถานะ, ช่องหมายเหตุ)
+HIST_PARTS = {"att": (("", "status", "note"),), "veh": (("h", "status", "note"), ("t", "tstatus", "tnote"))}
+HIST_TABLE = {"att": "attendance", "veh": "vehicle_log"}
+
+
+def _cells_where(pairs):
+    return "date = any(%s) and key = any(%s)", [sorted({d for d, _ in pairs}), sorted({k for _, k in pairs})]
+
+
+def _hist_before(kind, pairs):
+    """ค่าก่อนบันทึก + บรรทัดประวัติล่าสุดของแต่ละช่อง (อ่านก่อนเขียนทับ)"""
+    if not pairs:
+        return {}, {}
+    where, params = _cells_where(pairs)
+    want = set(pairs)
+    old = {(r["date"], r["key"]): r for r in db.query(f"select * from {HIST_TABLE[kind]} where {where}", params)
+           if (r["date"], r["key"]) in want}
+    last = {(r["date"], r["key"], r["part"]): r for r in db.query(
+        f"select distinct on (date, key, part) id, date, key, part, by from edit_history "
+        f"where kind=%s and {where} order by date, key, part, id desc", [kind, *params])
+        if (r["date"], r["key"]) in want}
+    return old, last
+
+
+def _hist_val(kind, row, sf, nf):
+    if not row:
+        return ("", "")
+    st = str_(row.get(sf))
+    return (config.vst(st) if kind == "veh" else st, str_(row.get(nf)))
+
+
+def _hist_add(kind, d, k, part, val, by, at, n=1):
+    return db.one("insert into edit_history (kind, date, key, part, status, note, by, at, n) "
+                  "values (%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id, by",
+                  (kind, d, k, part, val[0], val[1], by, at, n))
+
+
+def _hist_record(kind, user, at, d, k, new_row, old, last):
+    """เก็บประวัติของ 1 แถว: บันทึกครั้งแรกไม่ต้องเก็บ (อยู่ในตารางหลักอยู่แล้ว)
+    พอมีการแก้ -> เก็บของเดิมเป็นบรรทัดแรก แล้ว คนเดิมแก้ซ้ำ = อัปเดตบรรทัดเดิม (n+1), คนละคน = ต่อท้ายบรรทัดใหม่"""
+    o = old.get((d, k))
+    changed = [(p, _hist_val(kind, o, sf, nf), _hist_val(kind, new_row, sf, nf)) for p, sf, nf in HIST_PARTS[kind]]
+    if all(ov == nv for _, ov, nv in changed):
+        return
+    for p, ov, nv in changed:
+        lk = (d, k, p)
+        if ov == nv:
+            # ช่องที่ไม่ได้แก้ (เช่น แก้แค่หาง) แต่คนบันทึกของแถวจะเปลี่ยน -> จำคนบันทึกเดิมของช่องนี้ไว้
+            if o and lk not in last and any(ov) and str_(o.get("by")) != user:
+                last[lk] = _hist_add(kind, d, k, p, ov, str_(o.get("by")), str_(o.get("at")))
+            continue
+        if lk not in last:
+            if not any(ov):
+                continue   # ช่องนี้เพิ่งกรอกครั้งแรก
+            last[lk] = _hist_add(kind, d, k, p, ov, str_(o.get("by")), str_(o.get("at")))
+        if last[lk]["by"] == user:
+            db.execute("update edit_history set status=%s, note=%s, at=%s, n=n+1 where id=%s",
+                       (nv[0], nv[1], at, last[lk]["id"]))
+        else:
+            last[lk] = _hist_add(kind, d, k, p, nv, user, at)
+    old[(d, k)] = new_row
+
+
+def get_history(kind, frm, to, key=""):
+    """ประวัติการแก้ไขในช่วงวันที่ แบบกะทัดรัด: [วันที่, key, part, สถานะ, หมายเหตุ, คนบันทึก, เวลา, จำนวนครั้ง]"""
+    if kind not in HIST_PARTS:
+        raise AppError("ประเภทไม่ถูกต้อง")
+    validate_date(frm)
+    validate_date(to)
+    sql, params = "select * from edit_history where kind=%s and date between %s and %s", [kind, frm, to]
+    if key:
+        sql += " and key=%s"
+        params.append(str(key))
+    return [_hist_out(r) for r in db.query(sql + " order by id", params)]
+
+
+def _hist_out(r):
+    return [r["date"], r["key"], r["part"], r["status"], r["note"], r["by"], (r["at"] or "")[:16], r["n"]]
+
+
+def _hist_for(kind, pairs):
+    """ประวัติของช่องที่เพิ่งบันทึก ส่งกลับให้หน้าเว็บอัปเดตกล่องชี้เมาส์ทันที"""
+    if not pairs:
+        return {"keys": [], "rows": []}
+    where, params = _cells_where(pairs)
+    want = {tuple(x) for x in pairs}
+    rows = [_hist_out(r) for r in db.query(f"select * from edit_history where kind=%s and {where} order by id",
+                                           [kind, *params]) if (r["date"], r["key"]) in want]
+    return {"keys": [list(x) for x in dict.fromkeys(tuple(x) for x in pairs)], "rows": rows}
+
+
 SUNDAY_STATUSES = ("OFF", "WH")
 
 
@@ -265,11 +357,15 @@ def save_attendance_multi(user, entries):
     saved = deleted = 0
     touched = []
     with db.transaction():
+        old, last = _hist_before("att", [(e["date"], str_(e.get("key"))) for e in entries if str_(e.get("key"))])
         for e in entries:
             key = str_(e.get("key"))
             if not key:
                 continue
             touched.append([e["date"], key])
+            _hist_record("att", user, at, e["date"], key,
+                         {"status": e["status"], "note": str_(e.get("note")) if e["status"] else "", "by": user, "at": at},
+                         old, last)
             if not e.get("status"):
                 deleted += db.execute("delete from attendance where date=%s and key=%s", (e["date"], key))
                 continue
@@ -282,7 +378,7 @@ def save_attendance_multi(user, entries):
             saved += 1
         if touched:
             enqueue("log", {"kind": "att", "keys": touched})
-    return {"saved": saved, "deleted": deleted, "at": at}
+    return {"saved": saved, "deleted": deleted, "at": at, "hist": _hist_for("att", touched)}
 
 
 def save_vehicle_log(user, date, entries):
@@ -305,12 +401,18 @@ def save_vehicle_log_multi(user, entries):
     saved = deleted = 0
     touched = []
     with db.transaction():
+        old, last = _hist_before("veh", [(e["date"], str_(e.get("key"))) for e in entries if str_(e.get("key"))])
         for e in entries:
             key = str_(e.get("key"))
             if not key:
                 continue
             touched.append([e["date"], key])
-            if not e.get("status") and not e.get("tstatus"):
+            gone = not e.get("status") and not e.get("tstatus")
+            _hist_record("veh", user, at, e["date"], key,
+                         {} if gone else {"status": str_(e.get("status")), "note": str_(e.get("note")),
+                                          "tstatus": str_(e.get("tstatus")), "tnote": str_(e.get("tnote")),
+                                          "by": user, "at": at}, old, last)
+            if gone:
                 deleted += db.execute("delete from vehicle_log where date=%s and key=%s", (e["date"], key))
                 continue
             db.execute("""insert into vehicle_log (date, key, head, status, note, tail, tstatus, tnote, by, at)
@@ -324,7 +426,7 @@ def save_vehicle_log_multi(user, entries):
         if touched:
             enqueue("log", {"kind": "veh", "keys": touched})
             enqueue("grid", {"keys": touched})   # ตารางรายวันในชีตข้อมูลรถ
-    return {"saved": saved, "deleted": deleted, "at": at}
+    return {"saved": saved, "deleted": deleted, "at": at, "hist": _hist_for("veh", touched)}
 
 
 def get_log_range(kind, frm, to, key=""):
