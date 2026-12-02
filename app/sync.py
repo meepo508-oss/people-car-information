@@ -41,16 +41,54 @@ def serial(y, m, d):
 
 
 # ===================== ดึงข้อมูลจากชีตเข้า Supabase =====================
+# ===================== หาหัวตาราง / แถว เอง (มีคนลบ แทรก หรือเรียงแถวในชีตก็ยังทำงานได้) =====================
+HEADER_SCAN_ROWS = 15
+KNOWN_HEADERS = {
+    "people": {"ชื่อ", "ชื่อ-สกุล", "เบอร์รถ", "รหัส", "ทะเบียน", "ประเภทรถ", "TOP", "FPT"},
+    "vehicles": {"หัวหน้างาน", "เบอร์รถ", "หัว", "หาง", "ประเภท", "ทะเบียนหัว", "ทะเบียนหาง", "TOP", "FPT"},
+    "assign": {"จำนวนพขร.", "ทะเบียนรถ", "ประเภทรถ", "เบอร์รถ", "พขร.", "ชื่อ"},
+}
+
+
+def locate_header(sh, kind, title, width):
+    """แถวหัวตาราง = แถวบนๆ ที่มีชื่อหัวคอลัมน์ตรงมากที่สุด (ไม่ยึดแถว 3) ไม่เจอเลยใช้แถว 3 ตามเดิม"""
+    meta = db.one("select headers from master_meta where kind=%s", (kind,))
+    want = {str_(h) for h in (meta["headers"] if meta else []) if str_(h)} | KNOWN_HEADERS[kind]
+    best, row = 1, config.HEADER_ROW
+    for i, r in enumerate(sh.get(title, f"A1:{col_letter(width)}{HEADER_SCAN_ROWS}")):
+        score = sum(1 for x in r if str_(x) in want)
+        if score > best:
+            best, row = score, i + 1
+    return row
+
+
+def find_row(sh, kind, cfg, title, n, row, key):
+    """แถวของ key ในชีต: ลองแถวเดิมก่อน ถ้าไม่ใช่แล้ว (มีคนลบ/แทรก/เรียงแถว) ค้นทั้งชีต เจอแถวเดียว = ใช้แถวนั้น"""
+    if row >= 1:
+        cells = sh.grid_row(title, row, n)
+        if row_key(kind, cfg, [_fmt(c) for c in cells]) == key:
+            return row, cells
+    start = locate_header(sh, kind, title, n) + 1
+    disp = sh.get(title, f"A{start}:{col_letter(n)}", "FORMATTED_VALUE")
+    hits = [start + i for i, d in enumerate(disp) if row_key(kind, cfg, [str_(x) for x in pad(d, n)]) == key]
+    if len(hits) != 1:
+        raise SyncConflict(f'หา "{key}" ในชีต "{title}" ' + ("ไม่เจอแล้ว" if not hits else f"เจอซ้ำ {len(hits)} แถว") +
+                           " (มีการแก้ในชีตโดยตรง)")
+    return hits[0], sh.grid_row(title, hits[0], n)
+
+
 def read_master_from_sheet(sh, kind):
     base = config.MASTER[kind]
     p = sh.sheet_by_gid(base["GID"])
     title = p["title"]
     w = min(max(p["gridProperties"].get("columnCount", base["LAST_COL"]), base["LAST_COL"]), 60)
-    hdr = sh.get(title, f"A{config.HEADER_ROW}:{col_letter(w)}{config.HEADER_ROW}")
+    hrow = locate_header(sh, kind, title, w)
+    hdr = sh.get(title, f"A{hrow}:{col_letter(w)}{hrow}")
     hdr = pad(hdr[0] if hdr else [], w)
     cfg = cfg_from_headers(kind, hdr)
     n = cfg["LAST_COL"]
-    rng = f"A{config.DATA_START_ROW}:{col_letter(n)}"
+    start = hrow + 1
+    rng = f"A{start}:{col_letter(n)}"
     disp = sh.get(title, rng, "FORMATTED_VALUE")
     form = sh.get(title, rng, "FORMULA")
     kc = (cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]) - 1
@@ -63,19 +101,20 @@ def read_master_from_sheet(sh, kind):
             continue  # แถวสรุปใต้ตารางรถ (เช่น CM, สำรอง) ไม่ใช่รถ
         f = pad(form[i] if i < len(form) else [], n)
         fcols = [c for c in range(n) if isinstance(f[c], str) and f[c].startswith("=")]
-        rows.append((config.DATA_START_ROW + i, row_key(kind, cfg, d), d, fcols))
-    return title, [str_(h) for h in hdr[:n]], cfg, rows
+        rows.append((start + i, row_key(kind, cfg, d), d, fcols))
+    return title, [str_(h) for h in hdr[:n]], cfg, rows, hrow
 
 
 def import_master(sh, kind):
-    title, headers, cfg, rows = read_master_from_sheet(sh, kind)
+    title, headers, cfg, rows, hrow = read_master_from_sheet(sh, kind)
     with db.transaction():
-        db.execute("""insert into master_meta (kind, sheet_name, headers, col, card_from, card_to, last_col, synced_at)
-                      values (%s,%s,%s,%s,%s,%s,%s, now())
+        db.execute("""insert into master_meta (kind, sheet_name, headers, col, card_from, card_to, last_col, header_row, synced_at)
+                      values (%s,%s,%s,%s,%s,%s,%s,%s, now())
                       on conflict (kind) do update set sheet_name=excluded.sheet_name, headers=excluded.headers,
                         col=excluded.col, card_from=excluded.card_from, card_to=excluded.card_to,
-                        last_col=excluded.last_col, synced_at=now()""",
-                   (kind, title, Jsonb(headers), Jsonb(cfg["COL"]), cfg["CARD_FROM"], cfg["CARD_TO"], cfg["LAST_COL"]))
+                        last_col=excluded.last_col, header_row=excluded.header_row, synced_at=now()""",
+                   (kind, title, Jsonb(headers), Jsonb(cfg["COL"]), cfg["CARD_FROM"], cfg["CARD_TO"], cfg["LAST_COL"],
+                    hrow))
         db.execute("delete from master_rows where kind=%s", (kind,))
         with db.conn().cursor() as cur:
             cur.executemany("insert into master_rows (kind, row_no, key, cells, formula_cols) values (%s,%s,%s,%s,%s)",
@@ -290,11 +329,9 @@ def apply_master_update(sh, pl):
     kind = pl["kind"]
     cfg, meta = master_cfg(kind)
     p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
-    title, sid, n, row = p["title"], p["sheetId"], cfg["LAST_COL"], int(pl["row"])
-    cells = sh.grid_row(title, row, n)
+    title, sid, n = p["title"], p["sheetId"], cfg["LAST_COL"]
+    row, cells = find_row(sh, kind, cfg, title, n, int(pl["row"]), pl["key"])
     disp = [_fmt(c) for c in cells]
-    if row_key(kind, cfg, disp) != pl["key"]:
-        raise SyncConflict(f'แถว {row} ในชีต "{title}" ไม่ใช่ "{pl["key"]}" แล้ว (มีการเรียง/แก้ในชีตโดยตรง)')
     headers = pad(meta["headers"] if meta else [], n)
     reqs, audit = [], []
     for k, inp in pl["changes"].items():
@@ -323,19 +360,15 @@ def _runs(width, pred):
 
 
 def apply_master_add(sh, pl):
-    """เพิ่มแถวใหม่ที่แถว 4 แล้วดันข้อมูลเดิมลง (วิธีเดียวกับ addMasterRow เดิม) - ทำใน batchUpdate เดียว"""
+    """เพิ่มแถวใหม่ที่แถวแรกของข้อมูล (ใต้หัวตาราง) แล้วดันข้อมูลเดิมลง (วิธีเดียวกับ addMasterRow เดิม) - ทำใน batchUpdate เดียว
+    แถวแรกในชีตไม่ใช่คนเดิม (มีคนเรียง/ลบแถว) ก็ยังเพิ่มได้ เพราะหลังส่งเสร็จจะดึงข้อมูลคน/รถกลับมาใหม่ทั้งชุด"""
     kind = pl["kind"]
     cfg, meta = master_cfg(kind)
     p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
     title, sid, n = p["title"], p["sheetId"], cfg["LAST_COL"]
-    top = config.DATA_START_ROW
+    top = locate_header(sh, kind, title, n) + 1
     width = min(max(p["gridProperties"].get("columnCount", n), n), 80)
     top_cells = sh.grid_row(title, top, width)
-    top_disp = [_fmt(c) for c in top_cells]
-    kc = (cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]) - 1
-    top_key = row_key(kind, cfg, top_disp) if top_disp[kc] else ""
-    if top_key != str_(pl["topKey"]):
-        raise SyncConflict(f'แถวแรกของชีต "{title}" ไม่ใช่ "{pl["topKey"]}" แล้ว (มีการเรียง/แก้ในชีตโดยตรง)')
     values = {int(k): v for k, v in pl["values"].items()}
     # กันข้อมูลซ้ำ
     uc = (cfg["COL"]["CODE"] if kind == "people" else cfg["COL"]["VNO"]) - 1
@@ -399,10 +432,12 @@ def apply_master_delete(sh, pl):
     kind = pl["kind"]
     cfg, meta = master_cfg(kind)
     p = sh.sheet_by_gid(config.MASTER[kind]["GID"])
-    title, sid, n, row = p["title"], p["sheetId"], cfg["LAST_COL"], int(pl["row"])
-    disp = [_fmt(c) for c in sh.grid_row(title, row, n)]
-    if row_key(kind, cfg, disp) != pl["key"]:
-        raise SyncConflict(f'แถว {row} ในชีต "{title}" ไม่ใช่ "{pl["key"]}" แล้ว (มีการเรียง/แก้ในชีตโดยตรง) จึงไม่ลบ')
+    title, sid, n = p["title"], p["sheetId"], cfg["LAST_COL"]
+    try:
+        row, cells = find_row(sh, kind, cfg, title, n, int(pl["row"]), pl["key"])
+    except SyncConflict as e:
+        raise SyncConflict(str(e) + " จึงไม่ลบ") from e
+    disp = [_fmt(c) for c in cells]
     req = {"deleteDimension": {"range": {"sheetId": sid, "dimension": "ROWS", "startIndex": row - 1, "endIndex": row}}}
     if p["gridProperties"].get("rowCount", row + 1) <= row:
         # ชีตต้องเหลืออย่างน้อย 1 แถวที่ไม่ตรึง: เพิ่มแถวว่างท้ายชีตก่อนลบ

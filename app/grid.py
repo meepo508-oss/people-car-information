@@ -69,6 +69,19 @@ def grid_dates(hdr):
     return out
 
 
+def _grid_frame(sh, title):
+    """แถวแรกของรถ + วันที่ของตารางรายวัน โดยหาหัวตารางเอง (มีคนลบ/แทรกแถวด้านบนก็ยังเจอ)"""
+    from .sync import locate_header
+    hrow = locate_header(sh, "vehicles", title, config.MASTER["vehicles"]["LAST_COL"])
+    top = sh.get(title, f"1:{max(hrow, 3)}")
+    cols = {}
+    for i in range(len(top)):   # แถวชื่อเดือน + แถววันที่ อยู่ติดกันเหนือข้อมูล
+        c = grid_dates(top[i:i + 2])
+        if len(c) > len(cols):
+            cols = c
+    return hrow + 1, cols
+
+
 def _cell(line, c):
     return line[c] if 0 <= c < len(line) else ""
 
@@ -84,12 +97,12 @@ def import_grid(user, frm, to, apply=False, sh=None):
     sh = sh or Sheets()
     p = sh.sheet_by_gid(config.MASTER["vehicles"]["GID"])
     title = p["title"]
-    cols = grid_dates(sh.get(title, "1:3"))
+    start, cols = _grid_frame(sh, title)
     want = sorted(d for d in cols if frm <= d <= to)
     if not want:
         raise AppError(f"ไม่พบวันที่ {frm} ถึง {to} ในตารางรายวันของชีต {title}")
     c1, c2 = min(cols[d] for d in want), max(cols[d] for d in want) + 1
-    start, last = config.DATA_START_ROW, p["gridProperties"].get("rowCount", 1000)
+    last = p["gridProperties"].get("rowCount", 1000)
     vno_col = sh.get(title, f"B{start}:B{last}")
     vals = sh.get(title, f"{col_letter(c1 + 1)}{start}:{col_letter(c2 + 1)}{last}")
 
@@ -191,7 +204,7 @@ def apply_grid(sh, keys):
         return res
     p = sh.sheet_by_gid(config.MASTER["vehicles"]["GID"])
     title = p["title"]
-    cols = grid_dates(sh.get(title, "1:3"))
+    start, cols = _grid_frame(sh, title)
     res["nocol"] = sorted({d for d, _ in pairs if d not in cols})
     pairs = [(d, k) for d, k in pairs if d in cols]
     if not pairs:
@@ -208,7 +221,7 @@ def apply_grid(sh, keys):
     look = {b for d in dates for n in range(1, GRID_LOOKBACK_DAYS + 1) for b in [back(d, n)] if b in cols}
     c1 = min(cols[d] for d in set(dates) | look)
     c2 = max(cols[d] for d in dates) + 1
-    start, last = config.DATA_START_ROW, p["gridProperties"].get("rowCount", 1000)
+    last = p["gridProperties"].get("rowCount", 1000)
     vno_col, vals = sh.batch_get([sh.a1(title, f"B{start}:B{last}"),
                                   sh.a1(title, f"{col_letter(c1 + 1)}{start}:{col_letter(c2 + 1)}{last}")])
     rows = {}

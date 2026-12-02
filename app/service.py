@@ -77,6 +77,11 @@ def cfg_from_headers(kind, headers):
     return cfg
 
 
+def data_start(meta):
+    """แถวแรกของข้อมูล = ใต้หัวตารางที่หาเจอตอนดึงจากชีตล่าสุด"""
+    return ((meta or {}).get("header_row") or config.HEADER_ROW) + 1
+
+
 def master_cfg(kind):
     meta = db.one("select * from master_meta where kind=%s", (kind,))
     if not meta:
@@ -130,7 +135,7 @@ def read_master(kind):
         "headers": headers,
         "rows": rows,
         "formulaCols": sorted(fcols),
-        "dataStart": config.DATA_START_ROW,
+        "dataStart": data_start(meta),
         "cardFrom": cfg["CARD_FROM"] - 1,
         "cardTo": cfg["CARD_TO"] - 1,
         "col": {k: v - 1 for k, v in cfg["COL"].items()},
@@ -533,7 +538,7 @@ def update_master_row(user, kind, row, expected_key, changes):
         row = int(row)
     except (TypeError, ValueError):
         row = 0
-    if row < config.DATA_START_ROW:
+    if row < data_start(meta):
         raise AppError("เลขแถวไม่ถูกต้อง")
     n = cfg["LAST_COL"]
     headers = ((meta["headers"] if meta else []) + [""] * n)[:n]
@@ -572,7 +577,7 @@ def update_master_row(user, kind, row, expected_key, changes):
 def add_master_row(user, kind, expected_top_key, values):
     cfg, meta = master_cfg(kind)
     n = cfg["LAST_COL"]
-    top = config.DATA_START_ROW
+    top = data_start(meta)
     allowed = people_add_cols(cfg) if kind == "people" else (
         [cfg["COL"][k] - 1 for k in ("VNO", "SEQ", "NAME")] if kind == "assign" else None)
     clean = {}
@@ -662,7 +667,7 @@ def delete_master_row(user, kind, row, expected_key):
         row = int(row)
     except (TypeError, ValueError):
         row = 0
-    if row < config.DATA_START_ROW:
+    if row < data_start(meta):
         raise AppError("เลขแถวไม่ถูกต้อง")
     n = cfg["LAST_COL"]
     headers = ((meta["headers"] if meta else []) + [""] * n)[:n]

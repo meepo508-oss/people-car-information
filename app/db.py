@@ -17,6 +17,7 @@ create table if not exists master_meta (
   last_col int not null,
   synced_at timestamptz default now()
 );
+alter table master_meta add column if not exists header_row int not null default 3;   -- แถวหัวตารางที่หาเจอตอนดึงล่าสุด
 create table if not exists master_rows (
   kind text not null,
   row_no int not null,              -- เลขแถวในชีต

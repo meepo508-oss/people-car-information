@@ -308,10 +308,45 @@ def test_add_vehicle_then_edit_in_order(fake):
     assert fake.get("ข้อมูลรถ", "A4:C6") == [["หน.ซี", "R03"], ["หน.เอ", "R01", "70-9999"], ["หน.บี", "R02", "70-3333"]]
 
 
+def test_sheet_sorted_or_rows_moved_still_syncs(fake):
+    """มีคนเรียง / ลบ / แทรกแถวในชีตเอง -> เว็บหาแถวจากรหัสคน/เบอร์รถเอง แล้วเขียนถูกแถว"""
+    # 1) เรียงแถวในชีตข้อมูลคน (E002 ย้ายจากแถว 5 ไปแถว 6)
+    service.update_master_row("admin", "people", 5, "E002", {"7": "089-9999999"})
+    pr = fake.book["ข้อมูลคน"].rows
+    pr[4], pr[5] = pr[5], pr[4]
+    flush(fake)
+    assert fake.get("ข้อมูลคน", "G6:H6") == [["E002", "089-9999999"]]
+    assert fake.get("ข้อมูลคน", "F5:H5") == [["มานี มีนา"]]                    # แถวที่สลับมาไม่ถูกเขียนทับ
+    assert [(x["row"], x["key"]) for x in service.read_master("people")["rows"]] == [
+        (4, "E001"), (5, "ชื่อ:มานี มีนา"), (6, "E002")]                         # เลขแถวในเว็บตามชีตแล้ว
+    # 2) ลบ 2 แถวบนสุดของชีต พขร.ประจำรถ (หัวตารางขึ้นไปแถว 1) แล้วย้าย พขร. จากเว็บที่ยังคิดว่าเป็นแถวเดิม
+    del fake.book["พขร.ประจำรถ"].rows[0:2]
+    service.assign_driver("admin", 7, "R02|2", "สมศักดิ์ รักงาน")
+    flush(fake)
+    assert [r[0] if r else "" for r in fake.get("พขร.ประจำรถ", "F2:F5")] == ["สมชาย ใจดี", "", "มานี มีนา", "สมศักดิ์ รักงาน"]
+    a = service.read_master("assign")
+    assert a["dataStart"] == 2 and [(x["row"], x["key"]) for x in a["rows"]] == [
+        (2, "R01|1"), (3, "R01|2"), (4, "R02|1"), (5, "R02|2")]
+    service.assign_driver("admin", 3, "R01|2", "สมศักดิ์ รักงาน")              # ใช้เลขแถวใหม่ได้เลย
+    flush(fake)
+    assert [r[0] if r else "" for r in fake.get("พขร.ประจำรถ", "F3:F4")] == ["สมศักดิ์ รักงาน", "มานี มีนา"]
+    assert fake.get("พขร.ประจำรถ", "F5")[0:1] in ([], [[]])
+    # 3) แทรกแถวว่างบนสุดของชีตข้อมูลคน แล้วเพิ่มคน / แก้ / ลบ
+    pr.insert(0, [])
+    fake.book["ข้อมูลคน"].row_count += 1
+    service.add_master_row("admin", "people", "E001", {"5": "ใหม่ มากมาย", "6": "E010"})
+    service.update_master_row("admin", "people", 5, "E001", {"7": "081-0000000"})  # เว็บ: E001 ถูกดันไปแถว 5
+    service.delete_master_row("admin", "people", 6, "ชื่อ:มานี มีนา")
+    flush(fake)
+    assert [x[5:8] for x in fake.get("ข้อมูลคน", "A5:H7")] == [
+        ["ใหม่ มากมาย", "E010"], ["สมชาย ใจดี", "E001", "081-0000000"], ["สมศักดิ์ รักงาน", "E002", "089-9999999"]]
+    p = service.read_master("people")
+    assert p["dataStart"] == 5 and [(x["row"], x["key"]) for x in p["rows"]] == [(5, "E010"), (6, "E001"), (7, "E002")]
+
+
 def test_conflict_and_skip(fake):
     service.update_master_row("admin", "people", 5, "E002", {"7": "089-9999999"})
-    # มีคนไปเรียงแถวในชีตเอง
-    fake.book["ข้อมูลคน"].rows[4], fake.book["ข้อมูลคน"].rows[5] = fake.book["ข้อมูลคน"].rows[5], fake.book["ข้อมูลคน"].rows[4]
+    fake.update_values([("'ข้อมูลคน'!G5", [["E999"]])])        # มีคนแก้รหัสในชีตเอง -> หาแถวของ E002 ไม่เจอ
     r = sync.flush(sh=fake)
     assert not r["ok"] and "E002" in r["error"]
     st = service.sync_status()
@@ -681,6 +716,14 @@ def test_grid_push_from_web(fake):
     r = grid.push_grid("2026-09-01", "2026-10-01", sh=fake)
     assert r["written"] == 0 and r["nocol"] == ["2026-10-01"] and r["noopt"] == 1
     # รถไม่มีหัวหน้างาน -> ไม่เขียน
+    # มีคนแทรกแถวบนสุดของชีตข้อมูลรถ -> ยังหาวันที่และแถวของรถเจอ
+    sh.rows.insert(0, [])
+    sh.row_count += 1
+    service.save_vehicle_log("admin", "2026-09-03", [{"key": "R02", "status": "CM", "tstatus": ""}])
+    flush(fake)
+    assert cell(5, c + 4) == "CM"
+    sh.rows.pop(0)
+    sh.row_count -= 1
     db.execute("update master_rows set cells = jsonb_set(cells, '{0}', '\"\"') where kind='vehicles' and key='R01'")
     service.save_vehicle_log("admin", "2026-09-04", [{"key": "R01", "status": "PM", "tstatus": "PM"}])
     flush(fake)
