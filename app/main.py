@@ -237,9 +237,9 @@ def admin():
                        f"ตรงกันอยู่แล้ว {r['same']} ช่อง") + (f" · ไม่มีคำที่ตรงในดรอปดาวน์ {r['noopt']} ช่อง" if r["noopt"] else "") + (
                        f" · ยังไม่มีคอลัมน์ของวันที่ {', '.join(r['nocol'][:5])}{' ...' if len(r['nocol']) > 5 else ''}"
                        if r["nocol"] else "")
-            elif act == "reload_vehicles":
-                n = sync.reload_master("vehicles")
-                msg = f"ดึงรายชื่อรถจากชีตใหม่แล้ว: รถ {n} คัน"
+            elif act in ("reload_masters", "reload_vehicles"):
+                c = sync.reload_masters()
+                msg = "ดึงรายชื่อจากชีตใหม่แล้ว: คน {people} คน · รถ {vehicles} คัน · พขร.ประจำรถ {assign} ช่อง".format(**c)
             elif act == "import":
                 c = sync.import_all(force=request.form.get("force") == "1")
                 msg = ("ดึงข้อมูลจากชีตแล้ว: คน {people}, รถ {vehicles}, บันทึกวันทำงาน {attendance}, "

@@ -77,6 +77,26 @@ def find_row(sh, kind, cfg, title, n, row, key):
     return hits[0], sh.grid_row(title, hits[0], n)
 
 
+# คอลัมน์หลักต้องมีหัวตารางแบบนี้ ไม่งั้นแปลว่ามีคนลบ/ย้ายคอลัมน์ในชีต -> ไม่ดึงมาทับ (กันชื่อคนเพี้ยน)
+LAYOUT_CHECK = {
+    "people": (("NAME", "ชื่อ"), ("CODE", "รหัส"), ("VNO", "เบอร์รถ")),
+    "vehicles": (("VNO", "เบอร์รถ"), ("HEAD", "หัว")),
+    "assign": (("VNO", "เบอร์รถ"), ("SEQ", "พขร."), ("NAME", "ชื่อ")),
+}
+LAYOUT_NOT = {"CODE": ("SAP", "บัตร")}   # "รหัส SAP" / "รหัสบัตรประชาชน" ไม่ใช่คอลัมน์รหัสคน
+
+
+def check_layout(kind, title, hdr, cfg):
+    for k, want in LAYOUT_CHECK[kind]:
+        c = cfg["COL"][k]
+        got = str_(hdr[c - 1]) if c - 1 < len(hdr) else ""
+        h = got.replace(" ", "").upper()
+        if want.rstrip(".") not in h or any(x in h for x in LAYOUT_NOT.get(k, ())):
+            raise AppError(f'หัวตารางชีต "{title}" ไม่ตรงกับที่เว็บใช้: คอลัมน์ {col_letter(c)} ควรเป็น "{want}" '
+                           f'แต่ตอนนี้เป็น "{got or "ว่าง"}" (มีคนลบหรือย้ายคอลัมน์ในชีต) '
+                           "เว็บจึงไม่ดึงข้อมูลมาทับ ข้อมูลเดิมในเว็บยังอยู่ครบ - ใส่คอลัมน์กลับที่เดิมแล้วลองใหม่")
+
+
 def read_master_from_sheet(sh, kind):
     base = config.MASTER[kind]
     p = sh.sheet_by_gid(base["GID"])
@@ -86,6 +106,7 @@ def read_master_from_sheet(sh, kind):
     hdr = sh.get(title, f"A{hrow}:{col_letter(w)}{hrow}")
     hdr = pad(hdr[0] if hdr else [], w)
     cfg = cfg_from_headers(kind, hdr)
+    check_layout(kind, title, hdr, cfg)
     n = cfg["LAST_COL"]
     start = hrow + 1
     rng = f"A{start}:{col_letter(n)}"
@@ -106,27 +127,50 @@ def read_master_from_sheet(sh, kind):
 
 
 def import_master(sh, kind):
-    title, headers, cfg, rows, hrow = read_master_from_sheet(sh, kind)
+    data = read_master_from_sheet(sh, kind)
     with db.transaction():
-        db.execute("""insert into master_meta (kind, sheet_name, headers, col, card_from, card_to, last_col, header_row, synced_at)
-                      values (%s,%s,%s,%s,%s,%s,%s,%s, now())
-                      on conflict (kind) do update set sheet_name=excluded.sheet_name, headers=excluded.headers,
-                        col=excluded.col, card_from=excluded.card_from, card_to=excluded.card_to,
-                        last_col=excluded.last_col, header_row=excluded.header_row, synced_at=now()""",
-                   (kind, title, Jsonb(headers), Jsonb(cfg["COL"]), cfg["CARD_FROM"], cfg["CARD_TO"], cfg["LAST_COL"],
-                    hrow))
-        db.execute("delete from master_rows where kind=%s", (kind,))
-        with db.conn().cursor() as cur:
-            cur.executemany("insert into master_rows (kind, row_no, key, cells, formula_cols) values (%s,%s,%s,%s,%s)",
-                            [(kind, r, k, Jsonb(c), Jsonb(f)) for r, k, c, f in rows])
-    return len(rows)
+        _write_master(kind, *data)
+    return len(data[3])
+
+
+def import_masters(sh, kinds=("people", "vehicles", "assign")):
+    """อ่านทุกชีตก่อน (ถ้าชีตไหนหัวตารางผิด จะไม่แตะของเดิมเลยสักชนิด) แล้วค่อยเขียนทับพร้อมกัน"""
+    data = {k: read_master_from_sheet(sh, k) for k in kinds}
+    with db.transaction():
+        for k, d in data.items():
+            _write_master(k, *d)
+    return {k: len(d[3]) for k, d in data.items()}
+
+
+def _write_master(kind, title, headers, cfg, rows, hrow):
+    db.execute("""insert into master_meta (kind, sheet_name, headers, col, card_from, card_to, last_col, header_row, synced_at)
+                  values (%s,%s,%s,%s,%s,%s,%s,%s, now())
+                  on conflict (kind) do update set sheet_name=excluded.sheet_name, headers=excluded.headers,
+                    col=excluded.col, card_from=excluded.card_from, card_to=excluded.card_to,
+                    last_col=excluded.last_col, header_row=excluded.header_row, synced_at=now()""",
+               (kind, title, Jsonb(headers), Jsonb(cfg["COL"]), cfg["CARD_FROM"], cfg["CARD_TO"], cfg["LAST_COL"],
+                hrow))
+    db.execute("delete from master_rows where kind=%s", (kind,))
+    with db.conn().cursor() as cur:
+        cur.executemany("insert into master_rows (kind, row_no, key, cells, formula_cols) values (%s,%s,%s,%s,%s)",
+                        [(kind, r, k, Jsonb(c), Jsonb(f)) for r, k, c, f in rows])
+
+
+def _no_pending():
+    pending = db.one("select count(*) as n from sync_queue where done_at is null")["n"]
+    if pending:
+        raise AppError(f"ยังมี {pending} รายการที่ยังไม่ได้ส่งไปชีต - กด \"ส่งไปชีตตอนนี้\" ก่อน")
+
+
+def reload_masters(sh=None):
+    """ดึงรายชื่อคน รถ และ พขร.ประจำรถ จากชีตใหม่ ไม่แตะบันทึกรายวัน"""
+    _no_pending()
+    return import_masters(sh or Sheets())
 
 
 def reload_master(kind, sh=None):
     """ดึงรายชื่อ (คน/รถ/พขร.ประจำรถ) จากชีตใหม่เฉพาะชนิดเดียว ไม่แตะบันทึกรายวัน"""
-    pending = db.one("select count(*) as n from sync_queue where done_at is null")["n"]
-    if pending:
-        raise AppError(f"ยังมี {pending} รายการที่ยังไม่ได้ส่งไปชีต - กด \"ส่งไปชีตตอนนี้\" ก่อน")
+    _no_pending()
     return import_master(sh or Sheets(), kind)
 
 
@@ -193,8 +237,7 @@ def import_all(force=False, sh=None):
         raise AppError(f"ยังมี {pending} รายการที่ยังไม่ได้ส่งไปชีต - กด \"ส่งไปชีตตอนนี้\" ก่อน "
                        "(หรือเลือกดึงทับโดยทิ้งรายการค้าง)")
     sh = sh or Sheets()
-    counts = {"people": import_master(sh, "people"), "vehicles": import_master(sh, "vehicles"),
-              "assign": import_master(sh, "assign")}
+    counts = import_masters(sh)
     counts.update(import_logs(sh))
     if pending:
         db.execute("update sync_queue set done_at=now(), last_error='ข้ามเพราะดึงข้อมูลจากชีตทับ' where done_at is null")
@@ -520,9 +563,7 @@ def flush(time_budget=40, sh=None):
                           (list(MASTER_OPS),))["n"]
             if not left:
                 try:
-                    import_master(sh, "people")
-                    import_master(sh, "vehicles")
-                    import_master(sh, "assign")
+                    import_masters(sh)
                 except Exception as e:  # noqa: BLE001
                     err = "ส่งไปชีตแล้ว แต่ดึงข้อมูลคน/รถกลับไม่สำเร็จ: " + str(e)
     finally:
