@@ -127,11 +127,13 @@
     <section id="tab-people" class="hidden">
       <div class="toolbar">
         <div class="q4"><input type="search" id="pSearch" placeholder="ค้นหา ชื่อ / รหัส / เบอร์รถ / เบอร์โทร"></div>
+        <select id="pSup" aria-label="หัวหน้างาน"><option value="">ทุกหัวหน้างาน</option></select>
         <button class="btn primary" data-add="people">＋ เพิ่มพนักงาน</button>
         <button class="btn sm hidden" id="pClear">✕ ล้างตัวกรอง</button>
+        <button class="btn sm hidden" id="pCopy">📋 คัดลอก</button>
         <span class="muted cnt-r" id="pCount"></span>
       </div>
-      <p class="muted" style="margin:-4px 0 10px;font-size:12px">แตะที่แถวเพื่อแก้ไข — ค่าที่แก้จะบันทึกทันที แล้วส่งไปแก้ในชีต "ข้อมูลคน" ให้อัตโนมัติ และเก็บประวัติไว้ที่ "ประวัติแก้ไขข้อมูล"</p>
+      <p class="muted mhint">ลากเมาส์เลือกหลายช่องได้เหมือน Sheet แล้วกด Ctrl+C (หรือปุ่มคัดลอก) · กดหัวคอลัมน์ = เลือกทั้งคอลัมน์ · <b>กดที่ชื่อ</b> เพื่อแก้ไขข้อมูลคนนั้น (บันทึกแล้วส่งไปแก้ในชีต "ข้อมูลคน" ให้อัตโนมัติ)</p>
       <div class="tscroll fill"><table class="t" id="pTable"></table></div>
     </section>
 
@@ -139,11 +141,13 @@
     <section id="tab-vehicles" class="hidden">
       <div class="toolbar">
         <div class="q4"><input type="search" id="vSearch" placeholder="ค้นหา เบอร์รถ / ทะเบียน / หัวหน้างาน"></div>
+        <select id="vSup" aria-label="หัวหน้างาน"><option value="">ทุกหัวหน้างาน</option></select>
         <button class="btn primary" data-add="vehicles">＋ เพิ่มรถ</button>
         <button class="btn sm hidden" id="vClear">✕ ล้างตัวกรอง</button>
+        <button class="btn sm hidden" id="vCopy">📋 คัดลอก</button>
         <span class="muted cnt-r" id="vCount"></span>
       </div>
-      <p class="muted" style="margin:-4px 0 10px;font-size:12px">แตะที่แถวเพื่อแก้ไข — ค่าที่แก้จะบันทึกทันที แล้วส่งไปแก้ในชีต "ข้อมูลรถ" ให้อัตโนมัติ และเก็บประวัติไว้ที่ "ประวัติแก้ไขข้อมูล"</p>
+      <p class="muted mhint">ลากเมาส์เลือกหลายช่องได้เหมือน Sheet แล้วกด Ctrl+C (หรือปุ่มคัดลอก) · กดหัวคอลัมน์ = เลือกทั้งคอลัมน์ · <b>กดที่เบอร์รถ</b> เพื่อแก้ไขข้อมูลรถคันนั้น (บันทึกแล้วส่งไปแก้ในชีต "ข้อมูลรถ" ให้อัตโนมัติ)</p>
       <div class="tscroll fill"><table class="t" id="vTable"></table></div>
     </section>
 

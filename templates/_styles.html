@@ -4,6 +4,7 @@
 </script>
 <style>
 :root{
+  --sel-bg:#d3e3fd; --sel-line:#1a73e8; --sel-head:#c2d7f8;
   --page:#eefaf2; --surface:#ffffff; --surface-2:#f0f9f3; --line:#d8eee0; --line-strong:#bcdcc8;
   --ink:#1c2620; --ink-2:#5a6b61; --accent:#2f8f5b; --accent-ink:#ffffff;
   /* ธีมพาสเทล */
@@ -27,6 +28,7 @@
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
+    --sel-bg:#1e3a5f; --sel-line:#8ab4f8; --sel-head:#26476f;
     --page:#0e1411; --surface:#16201a; --surface-2:#1d2a23; --line:#2a3a31; --line-strong:#3c5146;
     --ink:#eef3ef; --ink-2:#a3b2a8; --accent:#2f9a60; --accent-ink:#ffffff;
     --grid:#303030; --axis:#474747;
@@ -42,6 +44,7 @@
   }
 }
 :root[data-theme="dark"]{
+  --sel-bg:#1e3a5f; --sel-line:#8ab4f8; --sel-head:#26476f;
   --page:#0e1411; --surface:#16201a; --surface-2:#1d2a23; --line:#2a3a31; --line-strong:#3c5146;
   --ink:#eef3ef; --ink-2:#a3b2a8; --accent:#2f9a60; --accent-ink:#ffffff;
   --grid:#303030; --axis:#474747;
@@ -439,6 +442,19 @@ nav.tabs button[data-tab="assign"].on{background:var(--accent)}
 #pTable .rn,#vTable .rn{position:sticky;left:0;z-index:2;width:56px;min-width:56px;max-width:56px;background:var(--surface);color:var(--ink-2);font-variant-numeric:tabular-nums}
 #pTable th.rn,#vTable th.rn{background:var(--surface-2);z-index:3}
 #pTable .sl,#vTable .sl{left:56px}
+/* เลือกช่องแบบ Google Sheets (ลากเลือก / คัดลอก) - กดที่ชื่อ/เบอร์รถ เพื่อแก้ไข */
+.mhint{margin:-4px 0 10px;font-size:12px}
+#pTable tbody,#vTable tbody{user-select:none;-webkit-user-select:none}
+#pTable tbody td,#vTable tbody td{cursor:cell}
+#pTable tbody td.rn,#vTable tbody td.rn{cursor:e-resize}
+#pTable thead th:not(.rn),#vTable thead th:not(.rn){cursor:s-resize}
+#pTable thead th.rn,#vTable thead th.rn{cursor:se-resize}
+#pTable tbody tr:hover td,#vTable tbody tr:hover td{background:var(--surface-2)}
+#pTable td.sel,#vTable td.sel{background:var(--sel-bg)!important}
+#pTable td.sel-a,#vTable td.sel-a{outline:2px solid var(--sel-line);outline-offset:-2px}
+#pTable th.sel,#vTable th.sel{background:var(--sel-head)!important}
+.olink{color:var(--accent);cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
+.olink:hover{text-decoration-color:currentColor}
 .toolbar.cardf select{min-width:120px}
 /* ปุ่ม ปฏิบัติงานทั้งหัว+หาง */
 .item.veh .who .allok{display:table;margin-top:6px;align-self:flex-start;border:1px solid var(--st-W);background:color-mix(in srgb,var(--st-W) 10%,var(--surface));color:var(--st-W);border-radius:999px;padding:4px 12px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}

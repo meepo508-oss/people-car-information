@@ -263,9 +263,10 @@ function buildMaster(boot) {
     };
   });
   S.sups = [...new Set(S.vehicles.map((v) => v.sup).filter(Boolean))].sort();
-  ['attSup', 'vehSup', 'dSup', 'cmSup'].forEach((id) => {
+  ['attSup', 'vehSup', 'dSup', 'cmSup', 'pSup', 'vSup'].forEach((id) => {
     const sel = $(id), cur = sel.value;
-    sel.innerHTML = '<option value="">ทุกหัวหน้างาน</option>' + S.sups.map((s) => `<option${s === cur ? ' selected' : ''}>${esc(s)}</option>`).join('');
+    sel.innerHTML = '<option value="">ทุกหัวหน้างาน</option>' + S.sups.map((s) => `<option${s === cur ? ' selected' : ''}>${esc(s)}</option>`).join('') +
+      (id === 'pSup' || id === 'vSup' ? `<option value="-"${cur === '-' ? ' selected' : ''}>(ไม่มีหัวหน้างาน)</option>` : '');
   });
   $('user').textContent = boot.user || '';
   $('importBanner').classList.toggle('hidden', !boot.needsImport);
@@ -1930,9 +1931,10 @@ const masterList = (kind) => kind === 'people' ? S.people : S.vehicles;
 /** แถวที่ผ่านช่องค้นหา + ตัวกรองทุกคอลัมน์ (ยกเว้น exceptCol) */
 function masterRows(kind, exceptCol) {
   const q = $(kind === 'people' ? 'pSearch' : 'vSearch').value.trim().toLowerCase();
+  const sup = $(kind === 'people' ? 'pSup' : 'vSup').value;
   const f = MF[kind].f;
   const cols = Object.keys(f).map(Number).filter((c) => c !== exceptCol);
-  return masterList(kind).filter((x) =>
+  return masterList(kind).filter((x) => (!sup || (sup === '-' ? !x.sup : x.sup === sup)) &&
     (!q || x.cells.join(' ').toLowerCase().includes(q)) && cols.every((c) => f[c].has(cellToken(kind, x, c))));
 }
 function sortKey(kind, x, c) {
@@ -2010,15 +2012,146 @@ function openFilter(kind, c, btn) {
 }
 function closeFilter() { $('fpop').classList.add('hidden'); $('fpop').onclick = null; }
 
+/* ---------- เลือกช่อง / คัดลอก แบบ Google Sheets (กดที่ชื่อ/เบอร์รถ = แก้ไข) ---------- */
+S.mt = {};
+const MSEL = { kind: null, a: null, b: null, head: false, drag: false, moved: false, open: null, on: [] };
+const msTable = (kind) => $(kind === 'people' ? 'pTable' : 'vTable');
+function msRect() {
+  const { a, b } = MSEL;
+  return { r1: Math.min(a.r, b.r), r2: Math.max(a.r, b.r), c1: Math.min(a.c, b.c), c2: Math.max(a.c, b.c) };
+}
+function msClear() {
+  MSEL.on.forEach((el) => el.classList.remove('sel', 'sel-a'));
+  MSEL.on = []; MSEL.kind = null; MSEL.a = MSEL.b = null; MSEL.head = false;
+  ['pCopy', 'vCopy'].forEach((id) => $(id).classList.add('hidden'));
+}
+function msPaint() {
+  MSEL.on.forEach((el) => el.classList.remove('sel', 'sel-a'));
+  MSEL.on = [];
+  if (!MSEL.kind) return;
+  const t = msTable(MSEL.kind), body = t.tBodies[0], { r1, r2, c1, c2 } = msRect();
+  for (let r = r1; r <= r2; r++) {
+    const tr = body.rows[r]; if (!tr) continue;
+    for (let c = c1; c <= c2; c++) { const td = tr.cells[c + 1]; if (td) { td.classList.add('sel'); MSEL.on.push(td); } }
+  }
+  const ht = t.tHead.rows[0];
+  for (let c = c1; c <= c2; c++) { const th = ht.cells[c + 1]; if (th) { th.classList.add('sel'); MSEL.on.push(th); } }
+  const at = body.rows[MSEL.a.r] && body.rows[MSEL.a.r].cells[MSEL.a.c + 1];
+  if (at) { at.classList.add('sel-a'); MSEL.on.push(at); }
+  const n = (r2 - r1 + 1) * (c2 - c1 + 1), btn = $(MSEL.kind === 'people' ? 'pCopy' : 'vCopy');
+  btn.textContent = n > 1 ? `📋 คัดลอก ${n.toLocaleString()} ช่อง` : '📋 คัดลอก';
+  btn.classList.remove('hidden');
+}
+function msSet(kind, a, b, head) {
+  if (MSEL.kind && MSEL.kind !== kind) msClear();
+  MSEL.kind = kind; MSEL.a = a; MSEL.b = b; MSEL.head = !!head;
+  msPaint();
+}
+/** ข้อความที่คัดลอก: แยกคอลัมน์ด้วย Tab / แถวด้วยบรรทัดใหม่ (วางใน Sheet / Excel แล้วลงช่องตรงกัน) */
+function msData() {
+  const mt = S.mt[MSEL.kind], { r1, r2, c1, c2 } = msRect();
+  const grid = [];
+  if (MSEL.head) grid.push(mt.heads.slice(c1, c2 + 1));
+  for (let r = r1; r <= r2 && r < mt.rows.length; r++) grid.push(mt.cols.slice(c1, c2 + 1).map((c) => mt.rows[r].cells[c] ?? ''));
+  const tsvCell = (v) => { v = String(v); return /[\t\n"]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  return {
+    n: (r2 - r1 + 1) * (c2 - c1 + 1),
+    text: grid.map((row) => row.map(tsvCell).join('\t')).join('\n'),
+    html: '<table>' + grid.map((row) => '<tr>' + row.map((v) => `<td>${esc(v)}</td>`).join('') + '</tr>').join('') + '</table>'
+  };
+}
+async function msCopyBtn() {
+  if (!MSEL.kind) return;
+  const d = msData();
+  try {
+    if (window.ClipboardItem && navigator.clipboard.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([d.text], { type: 'text/plain' }), 'text/html': new Blob([d.html], { type: 'text/html' }) })]);
+    } else await navigator.clipboard.writeText(d.text);
+    toast(`คัดลอก ${d.n.toLocaleString()} ช่องแล้ว วางใน Sheet / Excel ได้เลย`);
+  } catch (e) { toast('คัดลอกไม่ได้ ลองกด Ctrl+C แทน', true); }
+}
+function msWire(kind) {
+  const t = msTable(kind);
+  const cellAt = (el) => {
+    const td = el.closest('td'), tr = el.closest('tr[data-i]');
+    if (!td || !tr || !t.contains(td)) return null;
+    return { r: +tr.dataset.i, c: td.dataset.j != null ? +td.dataset.j : -1 };
+  };
+  t.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('.fbtn')) return;
+    const mt = S.mt[kind]; if (!mt) return;
+    const lastR = Math.max(0, mt.rows.length - 1), lastC = mt.cols.length - 1;
+    const th = e.target.closest('th');
+    if (th) {                                    // หัวคอลัมน์ = เลือกทั้งคอลัมน์ / "แถว" = ทั้งตาราง
+      e.preventDefault();
+      if (th.classList.contains('rn')) { msSet(kind, { r: 0, c: 0 }, { r: lastR, c: lastC }, true); return; }
+      const j = +th.dataset.j;
+      const a = e.shiftKey && MSEL.kind === kind && MSEL.head ? MSEL.a : { r: 0, c: j };
+      msSet(kind, { r: 0, c: a.c }, { r: lastR, c: j }, true);
+      MSEL.drag = true; MSEL.moved = false; MSEL.open = null; MSEL.colDrag = true;
+      return;
+    }
+    const p = cellAt(e.target); if (!p) return;
+    e.preventDefault();
+    if (p.c < 0) {                              // เลขแถว = เลือกทั้งแถว
+      const a = e.shiftKey && MSEL.kind === kind ? MSEL.a : { r: p.r, c: 0 };
+      msSet(kind, { r: a.r, c: 0 }, { r: p.r, c: lastC });
+      MSEL.drag = true; MSEL.moved = false; MSEL.open = null; MSEL.rowDrag = true;
+      return;
+    }
+    if (e.shiftKey && MSEL.kind === kind && MSEL.a) msSet(kind, MSEL.a, p);
+    else msSet(kind, p, p);
+    MSEL.drag = true; MSEL.moved = false; MSEL.colDrag = MSEL.rowDrag = false;
+    MSEL.open = e.target.closest('.olink') ? mt.rows[p.r] : null;
+  });
+  t.addEventListener('mouseover', (e) => {
+    if (!MSEL.drag || MSEL.kind !== kind) return;
+    const mt = S.mt[kind], lastR = Math.max(0, mt.rows.length - 1), lastC = mt.cols.length - 1;
+    if (MSEL.colDrag) { const th = e.target.closest('th[data-j]'); if (th) { MSEL.b = { r: lastR, c: +th.dataset.j }; MSEL.moved = true; msPaint(); } return; }
+    const p = cellAt(e.target); if (!p) return;
+    const b = MSEL.rowDrag ? { r: p.r, c: lastC } : { r: p.r, c: Math.max(0, p.c) };
+    if (b.r === MSEL.b.r && b.c === MSEL.b.c) return;
+    MSEL.b = b; MSEL.moved = true; msPaint();
+  });
+}
+document.addEventListener('mouseup', () => {
+  if (!MSEL.drag) return;
+  MSEL.drag = false;
+  const x = MSEL.open; MSEL.open = null;
+  if (x && !MSEL.moved) openEditor(MSEL.kind, x.row);   // กดที่ชื่อ/เบอร์รถ (ไม่ได้ลาก) = เปิดหน้าต่างแก้ไขคน/รถคันนั้น
+});
+document.addEventListener('copy', (e) => {
+  if (!MSEL.kind || msTable(MSEL.kind).closest('section').classList.contains('hidden')) return;
+  const ae = document.activeElement;
+  if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+  if (!window.getSelection().isCollapsed) return;
+  const d = msData();
+  e.clipboardData.setData('text/plain', d.text);
+  e.clipboardData.setData('text/html', d.html);
+  e.preventDefault();
+  toast(`คัดลอก ${d.n.toLocaleString()} ช่องแล้ว วางใน Sheet / Excel ได้เลย`);
+});
+document.addEventListener('keydown', (e) => {
+  if (!MSEL.kind || msTable(MSEL.kind).closest('section').classList.contains('hidden')) return;
+  const ae = document.activeElement;
+  if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (e.key === 'Escape' && $('fpop').classList.contains('hidden')) { msClear(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {    // Ctrl+A = เลือกทั้งตาราง
+    const mt = S.mt[MSEL.kind]; e.preventDefault();
+    msSet(MSEL.kind, { r: 0, c: 0 }, { r: Math.max(0, mt.rows.length - 1), c: mt.cols.length - 1 }, true);
+  }
+});
+
 function renderMaster(kind) {
   const m = S.boot[kind];
   const list = masterList(kind);
   let rows = masterRows(kind, -1);
   const sort = MF[kind].sort;
   if (sort) rows = rows.slice().sort((a, b) => cmpRows(kind, sort.c, a, b) * sort.dir);
-  const nf = Object.keys(MF[kind].f).length;
+  const nf = Object.keys(MF[kind].f).length, sup = $(kind === 'people' ? 'pSup' : 'vSup').value;
   $(kind === 'people' ? 'pCount' : 'vCount').textContent = `${rows.length} / ${list.length} รายการ${nf ? ` · กรอง ${nf} คอลัมน์` : ''}`;
-  $(kind === 'people' ? 'pClear' : 'vClear').classList.toggle('hidden', !nf && !sort);
+  $(kind === 'people' ? 'pClear' : 'vClear').classList.toggle('hidden', !nf && !sort && !sup);
   const isCard = (c) => c >= m.cardFrom && c <= m.cardTo;
   // คอลัมน์ซ้ายสุดตรึงไว้: แถว + ชื่อ (คน) / เบอร์รถ (รถ)
   const keyCol = kind === 'people' ? m.col.NAME : m.col.VNO;
@@ -2027,10 +2160,16 @@ function renderMaster(kind) {
     const on = !!MF[kind].f[c], s = sort && sort.c === c ? (sort.dir === 1 ? ' ↑' : ' ↓') : '';
     return `<th${cls ? ` class="${cls}"` : ''}><span class="th-in">${esc(label)}${s}<button class="fbtn${on ? ' on' : ''}" data-fk="${kind}" data-fc="${c}" title="ตัวกรอง / เรียง" aria-label="ตัวกรอง ${esc(label)}">${on ? FUNNEL : '▾'}</button></span></th>`;
   };
+  // ลำดับคอลัมน์ที่แสดง (คอลัมน์หลักก่อน) - ใช้ตอนเลือก/คัดลอกแบบ Sheet
+  const cols = [keyCol, ...m.headers.map((_, c) => c).filter((c) => c !== keyCol)];
+  S.mt[kind] = { rows, cols, heads: cols.map((c) => c === keyCol ? keyHead : (m.headers[c] || colLetter(c))) };
   $(kind === 'people' ? 'pTable' : 'vTable').innerHTML =
-    `<thead><tr><th class="rn">แถว</th>${th(keyCol, keyHead, 'sl')}${m.headers.map((h, c) => c === keyCol ? '' : th(c, h || colLetter(c))).join('')}</tr></thead><tbody>` +
-    rows.map((x) => `<tr class="click" data-kind="${kind}" data-row="${x.row}"><td class="rn">${x.row}</td><td class="sl"><b>${esc(x.cells[keyCol])}</b></td>${x.cells.map((v, c) => c === keyCol ? '' : `<td>${isCard(c) ? cardBadge(v) : esc(v)}</td>`).join('')}</tr>`).join('') +
+    `<thead><tr><th class="rn" title="เลือกทั้งตาราง">แถว</th>${cols.map((c, j) => th(c, S.mt[kind].heads[j], c === keyCol ? 'sl' : '').replace('<th', `<th data-j="${j}"`)).join('')}</tr></thead><tbody>` +
+    rows.map((x, i) => `<tr data-i="${i}"><td class="rn">${x.row}</td>${cols.map((c, j) => c === keyCol
+      ? `<td class="sl" data-j="${j}"><span class="olink" title="กดเพื่อแก้ไข">${esc(x.cells[c])}</span></td>`
+      : `<td data-j="${j}">${isCard(c) ? cardBadge(x.cells[c]) : esc(x.cells[c])}</td>`).join('')}</tr>`).join('') +
     '</tbody>';
+  if (MSEL.kind === kind) msClear();
   fitLayout();
 }
 
@@ -2419,12 +2558,15 @@ document.addEventListener('DOMContentLoaded', () => {
       else pop.dataset.at = '';
       return;
     }
-    const tr = e.target.closest('tr[data-row]'); if (tr) openEditor(tr.dataset.kind, +tr.dataset.row);
   }));
+  msWire('people'); msWire('vehicles');
+  $('pCopy').addEventListener('click', msCopyBtn); $('vCopy').addEventListener('click', msCopyBtn);
+  $('pSup').addEventListener('change', () => renderMaster('people'));
+  $('vSup').addEventListener('change', () => renderMaster('vehicles'));
   document.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => { if (S.boot) openEditor(b.dataset.add, 0, true); }));
   ['pClear', 'vClear'].forEach((id) => $(id).addEventListener('click', () => {
     const kind = id === 'pClear' ? 'people' : 'vehicles';
-    MF[kind] = { f: {}, sort: null }; renderMaster(kind);
+    MF[kind] = { f: {}, sort: null }; $(kind === 'people' ? 'pSup' : 'vSup').value = ''; renderMaster(kind);
   }));
   document.addEventListener('mousedown', (e) => {
     if (!$('fpop').classList.contains('hidden') && !e.target.closest('#fpop') && !e.target.closest('.fbtn')) { closeFilter(); $('fpop').dataset.at = ''; }
