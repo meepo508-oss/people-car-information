@@ -63,12 +63,18 @@ TZ = "Asia/Bangkok"
 # ---------- ค่าลับ / ระบบ ----------
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
-# ผู้ใช้: "ชื่อ:รหัสผ่าน,ชื่อ2:รหัสผ่าน2"
-APP_USERS = os.environ.get("APP_USERS", "")
-# ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ (ดูอย่างเดียว): "ชื่อ:รหัสผ่าน,ชื่อ2:รหัสผ่าน2"
-DASH_USERS = os.environ.get("DASH_USERS", "")
-# ผู้ดูแล (เข้าหน้า /admin ได้): "ชื่อ,ชื่อ2"  ถ้าไม่ตั้ง = ผู้ใช้คนแรกใน APP_USERS
-ADMIN_USERS = os.environ.get("ADMIN_USERS", "")
+def _env_group(name):
+    """ค่าของ NAME รวมกับ NAME_2, NAME_3, ... (ค่าลับใน Vercel เปิดดูไม่ได้ เพิ่มยูสใหม่เป็นตัวแปรใหม่ได้เลย ไม่ต้องแก้ตัวเดิม)"""
+    parts = [os.environ.get(name, "")] + [v for k, v in sorted(os.environ.items()) if k.startswith(name + "_")]
+    return ",".join(p.strip().strip(",") for p in parts if p and p.strip().strip(","))
+
+
+# ผู้ใช้: "ชื่อ:รหัสผ่าน,ชื่อ2:รหัสผ่าน2" (เพิ่มได้อีกใน APP_USERS_2, APP_USERS_3, ...)
+APP_USERS = _env_group("APP_USERS")
+# ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ: "ชื่อ:รหัสผ่าน,ชื่อ2:รหัสผ่าน2" (เพิ่มได้อีกใน DASH_USERS_2, ...)
+DASH_USERS = _env_group("DASH_USERS")
+# ผู้ดูแล (เข้าหน้า /admin ได้): "ชื่อ,ชื่อ2"  ถ้าไม่ตั้ง = ผู้ใช้คนแรกใน APP_USERS (เพิ่มได้อีกใน ADMIN_USERS_2, ...)
+ADMIN_USERS = _env_group("ADMIN_USERS")
 # กุญแจบัญชีบริการ Google (ข้อความ JSON ทั้งไฟล์)  ถ้าไม่ตั้ง = ไม่ส่งข้อมูลไปชีต
 GOOGLE_SERVICE_ACCOUNT_JSON = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
 

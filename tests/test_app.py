@@ -782,3 +782,13 @@ def test_grid_push_from_web(fake):
     service.save_vehicle_log("admin", "2026-09-04", [{"key": "R01", "status": "PM", "tstatus": "PM"}])
     flush(fake)
     assert cell(3, c + 6) == "CM ค้าง"
+
+
+def test_extra_user_env_vars(monkeypatch):
+    """ค่าลับใน Vercel แก้ต่อท้ายไม่ได้ -> เพิ่มยูสเป็นตัวแปรใหม่ APP_USERS_2 ได้ ยูสเดิมยังอยู่"""
+    monkeypatch.setenv("APP_USERS", "u1:a,u2:b")
+    monkeypatch.setenv("APP_USERS_2", ",u3:c,")
+    monkeypatch.setenv("APP_USERS_X", "")
+    monkeypatch.setenv("DASH_USERS_2", "d1:x")
+    assert config._parse_users(config._env_group("APP_USERS")) == {"u1": "a", "u2": "b", "u3": "c"}
+    assert config._parse_users(config._env_group("DASH_USERS")).get("d1") == "x"
