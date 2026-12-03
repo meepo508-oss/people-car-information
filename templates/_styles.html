@@ -212,6 +212,11 @@ table.t th{position:sticky;top:0;background:var(--surface-2);font-weight:700;z-i
 table.t td.num,table.t th.num{text-align:right;font-variant-numeric:tabular-nums}
 table.t tr.click{cursor:pointer}
 table.t tr.click:hover td{background:var(--surface-2)}
+/* ตารางวันทำงานรายคน: กว้างเท่าเนื้อหา (ไม่ยืดเต็มจอ) ตัวเลขอยู่กลางช่อง */
+table.t.mx{width:auto}
+.tscroll.fit{width:fit-content;max-width:100%}
+table.mx td.num,table.mx th.num,table.mx td.ctr,table.mx th.ctr{text-align:center;padding-left:8px;padding-right:8px;min-width:44px}
+table.mx td.sticky{padding-right:18px}
 table.mx td.c{padding:2px;text-align:center;min-width:30px}
 table.mx td.c span{display:block;border-radius:4px;padding:2px 0;font-size:11px;font-weight:700;color:#fff}
 table.mx td.c span.dark-ink{color:#0b0b0b}

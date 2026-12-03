@@ -1186,14 +1186,14 @@ function renderDashPeople() {
       <div class="chartbox"><canvas id="chP"></canvas></div></div>
     <div class="card"><h3>ตารางวันทำงานรายคน</h3><div class="sub">สรุปจำนวนวันในช่วงที่เลือก</div>
       <div class="legend">${ST_BTN.map((s) => `<span><span class="dot" style="background:${stColor(s)}"></span>${stName(s, ' = ')}</span>`).join('')}</div>
-      <div class="tscroll" style="max-height:70vh"><table class="t mx">
-        <thead><tr><th class="sticky">ชื่อ</th><th>รถ</th>
+      <div class="tscroll fit" style="max-height:70vh"><table class="t mx">
+        <thead><tr><th class="sticky">ชื่อ</th><th class="ctr">รถ</th>
           ${ST_BTN.map((s) => `<th class="num">${s}</th>`).join('')}
           ${days.map((d) => `<th class="d">${TH_DOW[dow(d)]}<br>${shortDay(d)}</th>`).join('')}</tr></thead>
         <tbody>${persons.map((p) => {
           const g = grid[p.key] || {};
           const cnt = {}; Object.values(g).forEach((s) => { cnt[s] = (cnt[s] || 0) + 1; });
-          return `<tr><td class="sticky">${esc(p.name)}</td><td>${esc(p.vno || '')}</td>
+          return `<tr><td class="sticky">${esc(p.name)}</td><td class="ctr">${esc(p.vno || '')}</td>
             ${ST_BTN.map((s) => `<td class="num">${cnt[s] || ''}</td>`).join('')}
             ${days.map((d) => { const s = g[d]; return `<td class="c">${s ? `<span class="${DARK_INK[s] ? 'dark-ink' : ''}" style="background:${stColor(s)}" title="${esc(thDate(d) + ' ' + ST_LABEL[s])}">${s}</span>` : ''}</td>`; }).join('')}</tr>`;
         }).join('') || `<tr><td colspan="${2 + ST_BTN.length + days.length}" class="muted">ไม่มีข้อมูล</td></tr>`}</tbody>
