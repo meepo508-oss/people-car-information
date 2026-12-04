@@ -68,7 +68,7 @@ HEADER_ALIASES = {
                "SAP": ("รหัสSAP", "SAP"), "IDCARD": ("รหัสบัตรประชาชน", "บัตรประชาชน", "เลขบัตรประชาชน", "บัตร"),
                "START": ("วันเข้างาน", "วันเริ่มงาน", "เริ่มงาน"), "SUP": ("หัวหน้างาน",)},
     "vehicles": {"SUPERVISOR": ("หัวหน้างาน",), "VNO": ("เบอร์รถ",), "HEAD": ("หัว", "ทะเบียนหัว"),
-                 "TAIL": ("หาง", "ทะเบียนหาง"), "VTYPE": ("ประเภท", "ประเภทรถ")},
+                 "TAIL": ("หาง", "ทะเบียนหาง"), "VTYPE": ("ประเภท", "ประเภทรถ"), "GROUP": ("กลุ่มรถ", "กลุ่ม")},
     "assign": {"COUNT": ("จำนวนพขร",), "PLATE": ("ทะเบียนรถ", "ทะเบียน"), "VTYPE": ("ประเภทรถ", "ประเภท"),
                "VNO": ("เบอร์รถ",), "SEQ": ("พขร",), "NAME": ("ชื่อ", "ชื่อสกุล")},
 }
@@ -710,8 +710,40 @@ def add_master_row(user, kind, expected_top_key, values, layout=None):
     return out
 
 
-def delete_master_row(user, kind, row, expected_key):
-    """ลบแถวคน/รถ แล้วเลื่อนแถวด้านล่างขึ้น 1 แถว (เหมือนลบแถวในชีต) จากนั้นส่งไปลบในชีต"""
+def _check_remove_info(cfg, cells, info):
+    """ลบพนักงาน: ต้องเลือกเหตุผล, ใส่หมายเหตุถ้าเลือก อื่นๆ, และพิมพ์รหัสพนักงานของคนนั้นให้ตรง"""
+    info = info if isinstance(info, dict) else {}
+    reason, note, typed = str_(info.get("reason")), str_(info.get("note")), str_(info.get("code"))
+    if reason not in config.REMOVE_REASONS:
+        raise AppError("กรุณาเลือกเหตุผลที่ลบ (" + " / ".join(config.REMOVE_REASONS) + ")")
+    if reason == "อื่นๆ" and not note:
+        raise AppError('เลือก "อื่นๆ" ต้องใส่หมายเหตุด้วย')
+    ci, ni = cfg["COL"].get("CODE"), cfg["COL"]["NAME"]
+    code = str_(cells[ci - 1]) if ci else ""
+    want = code or str_(cells[ni - 1])
+    if not typed:
+        raise AppError("กรุณาพิมพ์รหัสพนักงานของคนนี้เพื่อยืนยัน")
+    if typed.replace(" ", "") != want.replace(" ", ""):
+        raise AppError("รหัสพนักงานไม่ตรงกับคนนี้ จึงยังไม่ลบ")
+    return reason, note, code
+
+
+def _person_vno(cfg, cells):
+    vi = cfg["COL"].get("VNO")
+    if vi and str_(cells[vi - 1]):
+        return str_(cells[vi - 1])
+    acfg, _ = master_cfg("assign")
+    name = str_(cells[cfg["COL"]["NAME"] - 1])
+    for r in db.query("select cells from master_rows where kind='assign'"):
+        c = list(r["cells"]) + [""] * acfg["LAST_COL"]
+        if name and str_(c[acfg["COL"]["NAME"] - 1]) == name:
+            return str_(c[acfg["COL"]["VNO"] - 1])
+    return ""
+
+
+def delete_master_row(user, kind, row, expected_key, info=None):
+    """ลบแถวคน/รถ แล้วเลื่อนแถวด้านล่างขึ้น 1 แถว (เหมือนลบแถวในชีต) จากนั้นส่งไปลบในชีต
+    ลบคน: info = {"reason": ลาออก|ปลดออก|อื่นๆ, "note": หมายเหตุ, "code": รหัสพนักงานที่พิมพ์ยืนยัน}"""
     cfg, meta = master_cfg(kind)
     try:
         row = int(row)
@@ -730,14 +762,24 @@ def delete_master_row(user, kind, row, expected_key):
         cells = (list(r["cells"]) + [""] * n)[:n]
         if row_key(kind, cfg, cells) != expected_key:
             raise AppError('ข้อมูลแถวนี้ถูกเปลี่ยน/เรียงใหม่ระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        removed = None
+        if kind == "people":
+            reason, note, code = _check_remove_info(cfg, cells, info)
+            removed = [now_(), user, code, str_(cells[cfg["COL"]["NAME"] - 1]), _person_vno(cfg, cells), reason, note,
+                       " | ".join(x for x in cells if x)]
+            db.execute("insert into people_removed (at, by, code, name, vno, reason, note, row_data) "
+                       "values (%s,%s,%s,%s,%s,%s,%s,%s)", removed)
         db.execute("delete from master_rows where kind=%s and row_no=%s", (kind, row))
         db.execute("update master_rows set row_no = -(row_no - 1) where kind=%s and row_no>%s", (kind, row))
         db.execute("update master_rows set row_no = -row_no where kind=%s and row_no<0", (kind,))
         at = now_()
         kc = (cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]) - 1
-        _audit([(at, user, sheet_name, row, "แถว", "(ลบแถว)", " | ".join(x for x in cells if x), "(ลบแล้ว)")])
-        enqueue("master_delete", {"kind": kind, "row": row, "key": expected_key, "label": cells[kc],
-                                  "by": user, "at": at})
+        _audit([(at, user, sheet_name, row, "แถว", "(ลบแถว)", " | ".join(x for x in cells if x),
+                 "(ลบแล้ว)" + (f" เหตุผล: {removed[5]}" if removed else ""))])
+        pl = {"kind": kind, "row": row, "key": expected_key, "label": cells[kc], "by": user, "at": at}
+        if removed:
+            pl["removed"] = removed
+        enqueue("master_delete", pl)
     return {"row": row, "master": read_master(kind)}
 
 

@@ -50,6 +50,8 @@ def build_xlsx(frm, to):
            [[r["type"], "" if r["target"] is None else r["target"], r["by"], r["at"]] for r in ratio])
     audit = db.query("select at, by, sheet, row_no, col, header, old, new from audit_log order by id")
     _sheet(wb, config.AUDIT_SHEET, config.AUDIT_HEADERS, [list(r.values()) for r in audit])
+    removed = db.query("select at, by, code, name, vno, reason, note, row_data from people_removed order by id")
+    _sheet(wb, config.REMOVED_SHEET, config.REMOVED_HEADERS, [list(r.values()) for r in removed])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

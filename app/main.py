@@ -113,7 +113,7 @@ API = {
     "saveRatioTargets": lambda t: service.save_ratio_targets(_u(), t),
     "updateMasterRow": lambda k, r, key, ch, lay=None: service.update_master_row(_u(), k, r, key, ch, lay),
     "addMasterRow": lambda k, top, v, lay=None: service.add_master_row(_u(), k, top, v, lay),
-    "deleteMasterRow": lambda k, r, key: _admin_only(service.delete_master_row, _u(), k, r, key),
+    "deleteMasterRow": lambda k, r, key, info=None: _admin_only(service.delete_master_row, _u(), k, r, key, info),
     "deleteAssignVehicle": lambda v, keys: _admin_only(service.delete_assign_vehicle, _u(), v, keys),
     "assignDriver": lambda r, key, name: service.assign_driver(_u(), r, key, name),
     "getSyncStatus": lambda: service.sync_status(),

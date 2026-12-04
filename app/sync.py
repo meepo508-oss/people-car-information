@@ -489,7 +489,11 @@ def apply_master_delete(sh, pl):
         sh.batch_update([{"appendDimension": {"sheetId": sid, "dimension": "ROWS", "length": 1}}, req])
     else:
         sh.batch_update([req])
-    _append_audit(sh, [[pl["at"], pl["by"], title, row, "แถว", "(ลบแถว)", " | ".join(x for x in disp if x), "(ลบแล้ว)"]])
+    _append_audit(sh, [[pl["at"], pl["by"], title, row, "แถว", "(ลบแถว)", " | ".join(x for x in disp if x),
+                        "(ลบแล้ว)" + (f" เหตุผล: {pl['removed'][5]}" if pl.get("removed") else "")]])
+    if pl.get("removed"):   # ประวัติพนักงานที่ลบออก (เหตุผล / หมายเหตุ / รหัส)
+        sh.ensure_sheet(config.REMOVED_SHEET, config.REMOVED_HEADERS)
+        sh.append(config.REMOVED_SHEET, [pl["removed"]])
 
 
 def _try_lock(seconds=120):

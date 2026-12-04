@@ -336,7 +336,7 @@ def test_sheet_sorted_or_rows_moved_still_syncs(fake):
     fake.book["ข้อมูลคน"].row_count += 1
     service.add_master_row("admin", "people", "E001", {"5": "ใหม่ มากมาย", "6": "E010"})
     service.update_master_row("admin", "people", 5, "E001", {"7": "081-0000000"})  # เว็บ: E001 ถูกดันไปแถว 5
-    service.delete_master_row("admin", "people", 6, "ชื่อ:มานี มีนา")
+    service.delete_master_row("admin", "people", 6, "ชื่อ:มานี มีนา", {"reason": "ลาออก", "code": "มานี มีนา"})   # ไม่มีรหัส = พิมพ์ชื่อ
     flush(fake)
     assert [x[5:8] for x in fake.get("ข้อมูลคน", "A5:H7")] == [
         ["ใหม่ มากมาย", "E010"], ["สมชาย ใจดี", "E001", "081-0000000"], ["สมศักดิ์ รักงาน", "E002", "089-9999999"]]
@@ -517,7 +517,7 @@ def test_excel(client):
     from openpyxl import load_workbook
     wb = load_workbook(io.BytesIO(r.data))
     assert wb.sheetnames == ["ข้อมูลคน", "ข้อมูลรถ", "บันทึกวันทำงาน", "บันทึกสถานะรถ", "เป้า Driver ratio",
-                             "ประวัติแก้ไขข้อมูล"]
+                             "ประวัติแก้ไขข้อมูล", "พนักงานที่ลบออก"]
     assert wb["บันทึกวันทำงาน"]["E2"].value == "W"
     assert wb["ข้อมูลคน"]["G2"].value == "สมชาย ใจดี"
 
@@ -532,12 +532,26 @@ def test_admin_page(client):
     assert client.post("/admin", data={"act": "skip"}).status_code == 400   # ไม่มี csrf
 
 
+INFO = {"reason": "ลาออก", "note": "มีผล 1 ธ.ค.", "code": "E002"}
+
+
 def test_delete_master_row(fake):
-    r = service.delete_master_row("admin", "people", 5, "E002")
+    # ลบคน: ต้องมีเหตุผล / หมายเหตุ (ถ้า อื่นๆ) / รหัสพนักงานที่ตรง
+    for bad, msg in (({}, "เหตุผล"), ({"reason": "ย้าย", "code": "E002"}, "เหตุผล"),
+                     ({"reason": "อื่นๆ", "code": "E002"}, "หมายเหตุ"), ({"reason": "ลาออก"}, "พิมพ์รหัส"),
+                     ({"reason": "ปลดออก", "code": "E001"}, "ไม่ตรง")):
+        with pytest.raises(service.AppError, match=msg):
+            service.delete_master_row("admin", "people", 5, "E002", bad)
+    assert len(service.read_master("people")["rows"]) == 3
+    r = service.delete_master_row("admin", "people", 5, "E002", INFO)
     assert [(x["row"], x["key"]) for x in r["master"]["rows"]] == [(4, "E001"), (5, "ชื่อ:มานี มีนา")]
+    assert db.query("select code, name, vno, reason, note, by from people_removed") == [
+        {"code": "E002", "name": "สมศักดิ์ รักงาน", "vno": "R01", "reason": "ลาออก", "note": "มีผล 1 ธ.ค.", "by": "admin"}]
     with pytest.raises(service.AppError):   # แถวเปลี่ยนไปแล้ว
-        service.delete_master_row("admin", "people", 5, "E002")
+        service.delete_master_row("admin", "people", 5, "E002", INFO)
     flush(fake)
+    rem = fake.get("พนักงานที่ลบออก", "A1:H")
+    assert rem[0] == config.REMOVED_HEADERS and rem[1][1:7] == ["admin", "E002", "สมศักดิ์ รักงาน", "R01", "ลาออก", "มีผล 1 ธ.ค."]
     assert fake.get("ข้อมูลคน", "F4:G5") == [["สมชาย ใจดี", "E001"], ["มานี มีนา"]]
     assert fake.get("ข้อมูลคน", "B5")[0] == ["(calc)"]       # สูตรของแถวที่เลื่อนขึ้นยังอยู่
     audit = fake.get("ประวัติแก้ไขข้อมูล", "A2:H")
@@ -548,14 +562,14 @@ def test_delete_master_row(fake):
 
 def test_add_then_delete_in_order(fake):
     service.add_master_row("admin", "people", "E001", {"5": "ใหม่ มากมาย", "6": "E010"})
-    service.delete_master_row("admin", "people", 6, "E002")     # E002 ถูกดันไปแถว 6
+    service.delete_master_row("admin", "people", 6, "E002", INFO)     # E002 ถูกดันไปแถว 6
     flush(fake)
     assert [r[0] if r else "" for r in fake.get("ข้อมูลคน", "G4:G7")] == ["E010", "E001"]
     assert fake.get("ข้อมูลคน", "F6")[0] == ["มานี มีนา"]
 
 
 def test_delete_conflict_when_sheet_changed(fake):
-    service.delete_master_row("admin", "people", 5, "E002")
+    service.delete_master_row("admin", "people", 5, "E002", INFO)
     fake.update_values([("'ข้อมูลคน'!G5", [["E999"]])])        # มีคนแก้ในชีตโดยตรง
     r = sync.flush(sh=fake)
     assert not r["ok"] and "ไม่ลบ" in r["error"]
@@ -564,12 +578,16 @@ def test_delete_conflict_when_sheet_changed(fake):
 
 def test_delete_admin_only(client):
     login(client, "สาขา1", "pw2")
-    j = call(client, "deleteMasterRow", "people", 5, "E002").get_json()
+    j = call(client, "deleteMasterRow", "people", 5, "E002", INFO).get_json()
     assert not j["ok"] and "ผู้ดูแล" in j["error"]
     client.get("/logout")
     login(client)
-    j = call(client, "deleteMasterRow", "people", 5, "E002").get_json()
+    j = call(client, "deleteMasterRow", "people", 5, "E002").get_json()      # หน้าเว็บเก่าที่ไม่ส่งเหตุผล
+    assert not j["ok"] and "เหตุผล" in j["error"]
+    j = call(client, "deleteMasterRow", "people", 5, "E002", INFO).get_json()
     assert j["ok"] and len(j["result"]["master"]["rows"]) == 2
+    # รถ: ลบได้เหมือนเดิม (ไม่ต้องมีเหตุผล) · คอลัมน์ "กลุ่มรถ" อ่านเป็น GROUP
+    assert service.read_master("vehicles")["col"]["GROUP"] == 8
 
 
 def test_assign_import_and_move(fake):

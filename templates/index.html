@@ -192,6 +192,24 @@
     <div class="df"><button class="btn" id="askNo">ยกเลิก</button><button class="btn primary" id="askOk">ตกลง</button></div>
   </dialog>
 
+  <dialog id="delDlg" class="askdlg deldlg" aria-labelledby="delTitle">
+    <div class="db">
+      <h3 id="delTitle">ลบพนักงาน</h3>
+      <p class="muted" id="delInfo"></p>
+      <fieldset class="delr"><legend>ลบออกเพราะอะไร <span class="req">*</span></legend>
+        <label><input type="radio" name="delReason" value="ลาออก"> ลาออก</label>
+        <label><input type="radio" name="delReason" value="ปลดออก"> ปลดออก</label>
+        <label><input type="radio" name="delReason" value="อื่นๆ"> อื่นๆ (ระบุในหมายเหตุ)</label>
+      </fieldset>
+      <label class="fl" for="delNote">หมายเหตุ</label>
+      <textarea id="delNote" rows="2" placeholder="เช่น มีผลวันที่ / รายละเอียดเพิ่มเติม"></textarea>
+      <label class="fl" for="delCode">พิมพ์รหัสพนักงานของคนนี้เพื่อยืนยัน <span class="req">*</span></label>
+      <input id="delCode" autocomplete="off" spellcheck="false">
+      <p class="msg bad" id="delMsg" role="alert"></p>
+    </div>
+    <div class="df"><button class="btn" id="delNo">ยกเลิก</button><button class="btn danger" id="delOk">ลบพนักงาน</button></div>
+  </dialog>
+
   <dialog id="calDlg" class="caldlg">
     <div class="dh"><h3 id="calTitle"></h3><button class="btn sm" id="calClose" aria-label="ปิด">✕</button></div>
     <div class="cal-nav">

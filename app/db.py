@@ -50,6 +50,11 @@ create table if not exists audit_log (
   id bigserial primary key,
   at text, by text, sheet text, row_no int, col text, header text, old text, new text
 );
+-- พนักงานที่ลบออก (เหตุผล ลาออก / ปลดออก / อื่นๆ) ส่งไปชีต "พนักงานที่ลบออก" ด้วย
+create table if not exists people_removed (
+  id bigserial primary key,
+  at text, by text, code text, name text, vno text, reason text, note text, row_data text
+);
 -- ประวัติการแก้ไขรายช่อง: เก็บเฉพาะช่องที่ถูกแก้หลังบันทึกครั้งแรก
 -- คนเดิมแก้ซ้ำ = อัปเดตบรรทัดเดิม (n+1), คนละคน = เพิ่มบรรทัดใหม่ต่อท้าย
 create table if not exists edit_history (
