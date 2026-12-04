@@ -2070,6 +2070,34 @@ async function msCopyBtn() {
     toast(`คัดลอก ${d.n.toLocaleString()} ช่องแล้ว วางใน Sheet / Excel ได้เลย`);
   } catch (e) { toast('คัดลอกไม่ได้ ลองกด Ctrl+C แทน', true); }
 }
+/** ดาวน์โหลดตารางข้อมูลคน / ข้อมูลรถ เป็น Excel: เฉพาะแถวที่เห็นอยู่ (ค้นหา / หัวหน้างาน / ตัวกรองคอลัมน์ / เรียง) */
+async function masterXlsx(kind) {
+  const mt = S.mt[kind], m = S.boot[kind], btn = $(kind === 'people' ? 'pXlsx' : 'vXlsx');
+  if (!mt || !mt.rows.length) { toast('ไม่มีรายการในตารางให้ดาวน์โหลด', true); return; }
+  const isCard = (c) => c >= m.cardFrom && c <= m.cardTo;
+  const marks = [];
+  const rows = mt.rows.map((x, i) => [x.row, ...mt.cols.map((c, j) => {
+    const v = x.cells[c] ?? '';
+    if (isCard(c)) { const ci = cardInfo(v); if (ci && (ci.state === 'bad' || ci.state === 'warn')) marks.push([i, j + 1, ci.state]); }
+    return v;
+  })]);
+  const supSel = $(kind === 'people' ? 'pSup' : 'vSup');
+  const sup = supSel.value ? '_' + supSel.options[supSel.selectedIndex].text : '';
+  const filtered = mt.rows.length < masterList(kind).length;
+  const name = `${m.sheetName}${sup}${filtered && !sup ? '_กรองแล้ว' : ''}_${S.boot.today}.xlsx`.replace(/[\\/:*?"<>|]/g, '-');
+  btn.disabled = true; const old = btn.textContent; btn.textContent = '⏳ กำลังสร้างไฟล์…';
+  try {
+    const r = await fetch('/api/table.xlsx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ title: m.sheetName, heads: ['แถว', ...mt.heads], rows, marks, freeze: 2 }) });
+    if (r.status === 401) { location.href = '/login?next=/'; return; }
+    if (!r.ok) throw new Error((await r.text()) || ('สร้างไฟล์ไม่สำเร็จ (' + r.status + ')'));
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`ดาวน์โหลด ${rows.length.toLocaleString()} รายการแล้ว`);
+  } catch (e) { toast(errMsg(e), true); }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
 function msWire(kind) {
   const t = msTable(kind);
   const cellAt = (el) => {
@@ -2561,6 +2589,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }));
   msWire('people'); msWire('vehicles');
   $('pCopy').addEventListener('click', msCopyBtn); $('vCopy').addEventListener('click', msCopyBtn);
+  $('pXlsx').addEventListener('click', () => masterXlsx('people')); $('vXlsx').addEventListener('click', () => masterXlsx('vehicles'));
   $('pSup').addEventListener('change', () => renderMaster('people'));
   $('vSup').addEventListener('change', () => renderMaster('vehicles'));
   document.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => { if (S.boot) openEditor(b.dataset.add, 0, true); }));

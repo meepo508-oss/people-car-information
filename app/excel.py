@@ -1,14 +1,17 @@
 """สร้างไฟล์ Excel (.xlsx) จากข้อมูลใน Supabase"""
 import io
+import re
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import config, db
-from .service import read_master, validate_date
+from .service import AppError, read_master, validate_date
 
 HEAD_FILL = PatternFill("solid", fgColor="E7E7E7")
+MARK_FILL = {"bad": PatternFill("solid", fgColor="F8D7DA"), "warn": PatternFill("solid", fgColor="FFF3CD")}
+NUM_RE = re.compile(r"^-?(0|[1-9]\d{0,14})(\.\d+)?$")   # ตัวเลขล้วน (ไม่แปลงเลขที่ขึ้นต้นด้วย 0 เช่น เบอร์โทร)
 
 
 def _sheet(wb, title, headers, rows):
@@ -47,6 +50,43 @@ def build_xlsx(frm, to):
            [[r["type"], "" if r["target"] is None else r["target"], r["by"], r["at"]] for r in ratio])
     audit = db.query("select at, by, sheet, row_no, col, header, old, new from audit_log order by id")
     _sheet(wb, config.AUDIT_SHEET, config.AUDIT_HEADERS, [list(r.values()) for r in audit])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _cell(v):
+    if v is None:
+        return ""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return v
+    v = str(v)
+    if NUM_RE.match(v):
+        return float(v) if "." in v else int(v)
+    return v
+
+
+def build_table_xlsx(title, heads, rows, marks=None, freeze_cols=0):
+    """ตารางที่เห็นบนหน้าเว็บ (หลังกรอง/เรียงแล้ว) เป็นไฟล์ Excel 1 แผ่น
+    marks = [[แถว, คอลัมน์, "bad"|"warn"], ...] นับจาก 0 ไม่รวมแถวหัวตาราง (ระบายสีบัตรหมดอายุ / ใกล้หมด)"""
+    if not isinstance(heads, list) or not heads or len(heads) > 300 or not isinstance(rows, list) or len(rows) > 20000:
+        raise AppError("ข้อมูลตารางไม่ถูกต้อง")
+    if any(not isinstance(r, list) or len(r) > len(heads) for r in rows):
+        raise AppError("ข้อมูลตารางไม่ถูกต้อง")
+    wb = Workbook()
+    wb.remove(wb.active)
+    name = re.sub(r"[\[\]:*?/\\]", " ", str(title or "ข้อมูล")).strip() or "ข้อมูล"
+    ws = _sheet(wb, name, [str(h) for h in heads], [[_cell(v) for v in r] for r in rows])
+    for m in marks or []:
+        try:
+            r, c, kind = int(m[0]), int(m[1]), str(m[2])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if 0 <= r < len(rows) and 0 <= c < len(heads) and kind in MARK_FILL:
+            ws.cell(row=r + 2, column=c + 1).fill = MARK_FILL[kind]
+    if rows:
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(heads))}{len(rows) + 1}"
+    ws.freeze_panes = ws.cell(row=2, column=1 + max(0, min(int(freeze_cols or 0), len(heads) - 1)))
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

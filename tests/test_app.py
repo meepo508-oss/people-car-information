@@ -489,6 +489,26 @@ def test_dash_only_user(client, monkeypatch):
     assert r.status_code == 403
 
 
+def test_table_excel(client):
+    """ปุ่ม Excel ในหน้าข้อมูลคน/รถ: ได้ตารางตามที่ส่งมา (ที่กรองไว้) ตัวเลขเป็นตัวเลข เบอร์ที่ขึ้นต้น 0 คงเป็นข้อความ"""
+    body = {"title": "ข้อมูลคน", "heads": ["แถว", "ชื่อ", "เบอร์โทร", "รหัส", "TOP"],
+            "rows": [[4, "สมชาย", "081-1234567", "573938", "01/01/2020"], [9, "มานี", "0812345678", "", ""]],
+            "marks": [[0, 4, "bad"], [5, 0, "bad"], ["x"]], "freeze": 2}
+    assert client.post("/api/table.xlsx", json=body).status_code == 401          # ยังไม่ล็อกอิน
+    login(client)
+    r = client.post("/api/table.xlsx", json=body)
+    assert r.status_code == 200 and r.mimetype.endswith("spreadsheetml.sheet")
+    from openpyxl import load_workbook
+    ws = load_workbook(io.BytesIO(r.data)).active
+    assert ws.title == "ข้อมูลคน" and ws.freeze_panes == "C2" and ws.auto_filter.ref == "A1:E3"
+    assert [c.value for c in ws[1]] == body["heads"]
+    assert [c.value for c in ws[2]] == [4, "สมชาย", "081-1234567", 573938, "01/01/2020"]
+    assert ws["B3"].value == "มานี" and ws["C3"].value == "0812345678"
+    assert ws["E2"].fill.fgColor.rgb.endswith("F8D7DA") and ws["E3"].fill.fgColor.rgb in ("00000000", None)
+    assert client.post("/api/table.xlsx", json={"heads": [], "rows": []}).status_code == 400
+    assert client.post("/api/table.xlsx", json={"heads": ["a"], "rows": [[1, 2]]}).status_code == 400
+
+
 def test_excel(client):
     login(client)
     call(client, "saveAttendance", "2026-11-28", [{"key": "E001", "name": "สมชาย", "status": "W"}])

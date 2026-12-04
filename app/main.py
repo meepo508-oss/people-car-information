@@ -208,6 +208,24 @@ def export_xlsx():
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@app.post("/api/table.xlsx")
+@login_required
+def table_xlsx():
+    """ดาวน์โหลดตารางข้อมูลคน / ข้อมูลรถ ตามที่กรองไว้บนหน้าเว็บ"""
+    if is_dash_only():
+        abort(403)
+    from .excel import build_table_xlsx
+    j = request.get_json(silent=True)
+    if not isinstance(j, dict):
+        return Response("ต้องส่งเป็น JSON", status=400, mimetype="text/plain")
+    try:
+        data = build_table_xlsx(j.get("title"), j.get("heads"), j.get("rows"), j.get("marks"), j.get("freeze") or 0)
+    except AppError as e:
+        return Response(str(e), status=400, mimetype="text/plain")
+    return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="table.xlsx"'})
+
+
 # ===================== หน้าผู้ดูแล =====================
 @app.route("/admin", methods=["GET", "POST"])
 @login_required
