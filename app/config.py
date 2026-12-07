@@ -88,7 +88,7 @@ def _parse_users(text):
     for part in (text or "").split(","):
         if ":" in part:
             name, pw = part.split(":", 1)
-            if name.strip():
+            if name.strip() and pw.strip():   # ไม่มีรหัสผ่าน = ไม่ให้เข้า (กันพิมพ์ลืมแล้วเข้าได้โดยไม่ใส่รหัส)
                 out[name.strip()] = pw.strip()
     return out
 

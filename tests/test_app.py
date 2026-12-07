@@ -466,6 +466,16 @@ def test_dash_only_user(client, monkeypatch):
     client.get("/logout")
     assert login(client, "Maintenance", "m1").status_code == 302
     assert 'class="dashonly"' in client.get("/").get_data(as_text=True)
+    # ชื่อมีเว้นวรรคได้ / ลืมใส่รหัสผ่าน = เข้าไม่ได้
+    monkeypatch.setattr(config, "DASH_USERS", "Maintenance NK:n1,Maintenance SR: ,admin:other")
+    assert config.dash_only_users() == {"Maintenance NK"}
+    client.get("/logout")
+    assert login(client, "Maintenance SR", "").status_code == 200
+    assert login(client, " Maintenance NK ", "n1").status_code == 302
+    assert 'class="dashonly"' in client.get("/").get_data(as_text=True)
+    monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,admin:other")
+    client.get("/logout")
+    assert login(client, "Maintenance", "m1").status_code == 302
     b = call(client, "getBootstrap", "", "").get_json()["result"]
     assert b["dashOnly"] and b["people"]["rows"] == [] and b["assign"]["rows"] == [] and b["day"]["att"]["saved"] == {}
     assert len(b["vehicles"]["rows"]) == 2
