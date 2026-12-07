@@ -457,6 +457,8 @@ def test_web_login_and_api(client):
 
 
 def test_dash_only_user(client, monkeypatch):
+    monkeypatch.setattr(config, "USER_RENAMES", {})
+    monkeypatch.setattr(config, "USER_SAME_PASSWORD", {})
     monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,admin:other")
     assert config.dash_only_users() == {"Maintenance"} and config.admins() == {"admin"}
     assert login(client, "admin", "other").status_code == 200      # ชื่อซ้ำ ใช้รหัสของ APP_USERS
@@ -473,8 +475,8 @@ def test_dash_only_user(client, monkeypatch):
     assert login(client, "Maintenance SR", "").status_code == 200
     assert login(client, " Maintenance NK ", "n1").status_code == 302
     assert 'class="dashonly"' in client.get("/").get_data(as_text=True)
-    monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,admin:other")
     client.get("/logout")
+    monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,admin:other")
     assert login(client, "Maintenance", "m1").status_code == 302
     b = call(client, "getBootstrap", "", "").get_json()["result"]
     assert b["dashOnly"] and b["people"]["rows"] == [] and b["assign"]["rows"] == [] and b["day"]["att"]["saved"] == {}
@@ -840,3 +842,17 @@ def test_extra_user_env_vars(monkeypatch):
     monkeypatch.setenv("DASH_USERS_2", "d1:x")
     assert config._parse_users(config._env_group("APP_USERS")) == {"u1": "a", "u2": "b", "u3": "c"}
     assert config._parse_users(config._env_group("DASH_USERS")).get("d1") == "x"
+
+
+def test_user_renames(client, monkeypatch):
+    # เปลี่ยนชื่อ Maintenance -> Maintenance NK (รหัสเดิม) + Maintenance SR ใช้รหัสเดียวกัน (Got 2026-12-07)
+    monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,admin:other")
+    assert config.dash_only_users() == {"Maintenance NK", "Maintenance SR"}
+    assert config.users()["Maintenance NK"] == config.users()["Maintenance SR"] == "m1"
+    assert login(client, "Maintenance", "m1").status_code == 200
+    assert login(client, "Maintenance SR", "m1").status_code == 302
+    assert 'class="dashonly"' in client.get("/").get_data(as_text=True)
+    # ถ้าตั้งชื่อใหม่/รหัสของตัวเองไว้ใน env แล้ว ใช้ของ env และชื่อเดิมยังเข้าไม่ได้
+    monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,Maintenance NK:n2,Maintenance SR:s3")
+    u = config.users()
+    assert u["Maintenance NK"] == "n2" and u["Maintenance SR"] == "s3" and "Maintenance" not in u

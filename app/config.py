@@ -83,13 +83,29 @@ ADMIN_USERS = _env_group("ADMIN_USERS")
 GOOGLE_SERVICE_ACCOUNT_JSON = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
 
 
+# เปลี่ยนชื่อยูสโดยไม่ต้องพิมพ์รหัสผ่านใหม่ใน Vercel (ค่าลับเปิดดูไม่ได้): ชื่อเดิม -> ชื่อใหม่ ใช้รหัสผ่านเดิม
+# ชื่อเดิมจะเข้าไม่ได้อีก · ถ้าใน env ตั้งชื่อใหม่ไว้เองแล้ว ใช้ของ env
+USER_RENAMES = {"Maintenance": "Maintenance NK"}          # Got 2026-12-07
+# ยูสใหม่ที่ใช้รหัสผ่านเดียวกับยูสที่มีอยู่ · ถ้าตั้งรหัสของตัวเองไว้ใน env (เช่น DASH_USERS_2) จะใช้รหัสนั้นแทน
+USER_SAME_PASSWORD = {"Maintenance SR": "Maintenance NK"}  # Got 2026-12-07
+
+
 def _parse_users(text):
-    out = {}
+    raw = {}
     for part in (text or "").split(","):
         if ":" in part:
             name, pw = part.split(":", 1)
             if name.strip() and pw.strip():   # ไม่มีรหัสผ่าน = ไม่ให้เข้า (กันพิมพ์ลืมแล้วเข้าได้โดยไม่ใส่รหัส)
-                out[name.strip()] = pw.strip()
+                raw[name.strip()] = pw.strip()
+    out = {}
+    for name, pw in raw.items():
+        new = USER_RENAMES.get(name, name)
+        if new != name and new in raw:
+            continue
+        out.setdefault(new, pw)
+    for name, src in USER_SAME_PASSWORD.items():
+        if src in out and name not in out:
+            out[name] = out[src]
     return out
 
 
