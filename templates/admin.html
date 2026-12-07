@@ -37,6 +37,14 @@
       {% endif %}
     </div>
 
+    <div class="card" id="accounts">
+      <h3>ผู้ใช้ที่เข้าระบบได้ ({{ accounts|length }})</h3>
+      <p class="muted">ตอนล็อกอิน พิมพ์ชื่อตัวเล็ก/ตัวใหญ่ได้ · รหัสผ่านต้องตรงทุกตัว · เพิ่ม/แก้ยูสที่ Vercel &gt; Environment Variables</p>
+      <div class="tscroll"><table class="t"><thead><tr><th>ชื่อผู้ใช้</th><th>สิทธิ์</th></tr></thead><tbody>
+      {% for a in accounts %}<tr><td>{{ a.name }}</td><td>{{ a.role }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </div>
+
     {% if pending %}
     <div class="card">
       <h3>รายการที่รอส่ง (50 รายการแรก)</h3>

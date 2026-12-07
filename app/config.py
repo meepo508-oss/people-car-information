@@ -114,6 +114,23 @@ def users():
     return {**_parse_users(DASH_USERS), **_parse_users(APP_USERS)}
 
 
+
+def find_user(typed, table):
+    """ชื่อที่พิมพ์ตอนล็อกอิน -> ชื่อจริงใน table (ไม่สนตัวเล็ก/ใหญ่ และเว้นวรรคเกิน) หรือ None"""
+    want = " ".join(str(typed or "").split())
+    if want in table:
+        return want
+    hits = [u for u in table if " ".join(u.split()).casefold() == want.casefold()]
+    return hits[0] if len(hits) == 1 else None
+
+
+def user_list():
+    """รายชื่อผู้ใช้สำหรับหน้าผู้ดูแล (ไม่มีรหัสผ่าน)"""
+    adm, dash = admins(), dash_only_users()
+    return [{"name": n, "role": "ผู้ดูแล" if n in adm else "ดูแดชบอร์ดรถอย่างเดียว" if n in dash else "ผู้ใช้ทั่วไป"}
+            for n in users()]
+
+
 def dash_only_users():
     """ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ"""
     return set(_parse_users(DASH_USERS)) - set(_parse_users(APP_USERS))

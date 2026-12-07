@@ -852,6 +852,15 @@ def test_user_renames(client, monkeypatch):
     assert login(client, "Maintenance", "m1").status_code == 200
     assert login(client, "Maintenance SR", "m1").status_code == 302
     assert 'class="dashonly"' in client.get("/").get_data(as_text=True)
+    client.get("/logout")
+    assert login(client, "  maintenance   nk ", "m1").status_code == 302      # ตัวเล็ก/เว้นวรรคเกิน ได้
+    assert 'class="dashonly"' in client.get("/").get_data(as_text=True)
+    client.get("/logout")
+    assert login(client, "MAINTENANCE NK", "M1").status_code == 200           # รหัสผ่านต้องตรงทุกตัว
+    assert config.find_user("maintenance", config.users()) is None
+    login(client)
+    page = client.get("/admin").get_data(as_text=True)
+    assert "Maintenance NK" in page and "Maintenance SR" in page and "ดูแดชบอร์ดรถอย่างเดียว" in page and "m1" not in page
     # ถ้าตั้งชื่อใหม่/รหัสของตัวเองไว้ใน env แล้ว ใช้ของ env และชื่อเดิมยังเข้าไม่ได้
     monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,Maintenance NK:n2,Maintenance SR:s3")
     u = config.users()

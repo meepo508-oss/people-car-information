@@ -64,12 +64,12 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 def login():
     err = ""
     if request.method == "POST":
-        name = request.form.get("user", "").strip()
         pw = request.form.get("password", "")
         users = config.users()
+        name = config.find_user(request.form.get("user", ""), users)   # ตัวเล็ก/ใหญ่ เว้นวรรคเกิน ไม่เป็นไร
         if not users:
             err = "ยังไม่ได้ตั้งค่าผู้ใช้ (APP_USERS)"
-        elif name in users and hmac.compare_digest(users[name].encode(), pw.encode()):
+        elif name and hmac.compare_digest(users[name].encode(), pw.encode()):
             session.clear()
             session.permanent = True
             session["user"] = name
@@ -280,7 +280,8 @@ def admin():
     return render_template("admin.html", user=current_user(), status=service.sync_status(), pending=pending,
                            msg=msg, err=err, sheets_on=config.sheets_enabled(),
                            sheet_url="https://docs.google.com/spreadsheets/d/" + config.SPREADSHEET_ID,
-                           sa_email=config.service_account_email(), grid=grid_res, gfrom=gf, gto=gt)
+                           sa_email=config.service_account_email(), grid=grid_res, gfrom=gf, gto=gt,
+                           accounts=config.user_list())
 
 
 def db_pending():
