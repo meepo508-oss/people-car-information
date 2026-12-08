@@ -2673,6 +2673,20 @@ const JOB_ACT = {
   new: ['ใหม่', 'ok'], add: ['เพิ่มปลายทาง', 'ok'], same: ['บันทึกแล้ว', 'has'], other: ['มีสถานะอื่นอยู่ (ไม่ทับ)', 'warn']
 };
 const jobKey = (e) => e.date + '|' + e.key;
+const JOB_TYPE = { 'สถานี': 'ปั๊ม (สถานี)' };   // ชื่อประเภทงานในไฟล์ -> ชื่อที่ทีมเรียก
+
+// สรุปงานในไฟล์: แต่ละวัน แต่ละประเภทงาน กี่คัน กี่เที่ยว กี่จุดส่ง
+function jobSummaryHtml(sum) {
+  if (!sum || !sum.length) return '';
+  const one = sum.length === 1, dl = (d) => d ? `${thDate(d)} (${TH_DOW[dow(d)]})` : 'ไม่มีวันที่';
+  const body = sum.map((s) => `${one ? '' : `<tr class="g"><td colspan="4">📅 ${dl(s.date)}</td></tr>`}
+    ${s.rows.map((x) => `<tr><td>${esc(JOB_TYPE[x.type] || x.type)}</td><td class="num"><b>${x.vehicles}</b></td><td class="num">${x.trips}</td><td class="num">${x.stops}</td></tr>`).join('')}
+    ${s.rows.length > 1 ? `<tr class="tot"><td>รวม${one ? '' : ' ' + dl(s.date)}</td><td class="num">${s.total.vehicles}</td><td class="num">${s.total.trips}</td><td class="num">${s.total.stops}</td></tr>` : ''}`).join('');
+  return `<div class="card"><h3>สรุปงานในไฟล์${one ? ' · ' + dl(sum[0].date) : ''}</h3>
+    <div class="sub">นับทุกคันในไฟล์ (รวมคันที่ไม่บันทึก) · 1 Reference No. = 1 เที่ยว · จุดส่ง = จำนวนปลายทาง · รถคันเดียววิ่งหลายประเภทงาน ช่อง "รวม" นับคันเดียว</div>
+    <div class="tscroll jsumw"><table class="t jsum"><thead><tr><th>ประเภทงาน</th><th class="num">รถ (คัน)</th><th class="num">เที่ยว</th><th class="num">จุดส่ง</th></tr></thead>
+    <tbody>${body}</tbody></table></div></div>`;
+}
 
 function readAsB64(f) {
   return new Promise((ok, bad) => {
@@ -2760,6 +2774,7 @@ function renderJobs() {
 
   $('jobOut').innerHTML = `
     <div class="card"><h3>ไฟล์ที่อ่าน</h3><div class="jfiles">${files}</div></div>
+    ${jobSummaryHtml(r.summary)}
     <div class="tiles">
       ${tile('รถที่จะบันทึก', nV, vColor('ปฏิบัติงาน'), `คัน · ใหม่ ${cnt(vs, 'new')} · เพิ่มปลายทาง ${cnt(vs, 'add')}`)}
       ${tile('คนที่จะบันทึก', nP, stColor('W'), `คน · ใหม่ ${cnt(ps, 'new')} · เพิ่มปลายทาง ${cnt(ps, 'add')}`)}

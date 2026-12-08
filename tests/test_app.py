@@ -886,10 +886,10 @@ def job_file(name, rows):
     return {"name": name, "data": base64.b64encode(b.getvalue()).decode()}
 
 
-def jrow(vno, head, tail, dest, seq=1.0, n1="", n2="", c1=None, c2=None, when="2026-12-08 09:00"):
+def jrow(vno, head, tail, dest, seq=1.0, n1="", n2="", c1=None, c2=None, when="2026-12-08 09:00", ref="REF", typ="โอนคลัง"):
     from datetime import datetime
     w = datetime.fromisoformat(when) if when else None
-    return ["โอนคลัง", 1, "REF", w, "TOP", w, seq, "Z01", dest, "Fleet SR", vno, head, tail, n1, n2, c1, c2, "", "", 2]
+    return [typ, 1, ref, w, "TOP", w, seq, "Z01", dest, "Fleet SR", vno, head, tail, n1, n2, c1, c2, "", "", 2]
 
 
 def test_job_upload(client):
@@ -904,8 +904,8 @@ def test_job_upload(client):
         jrow("R01", "กท70-1111", "70-2222", "คลังขอนแก่น", seq=2.0, n1="สมชาย ใจดี", c1="E001"),
         jrow(None, "กท70-1111", "70-2222", "คลังปักธงชัย", seq=1.0, n1="สมชาย ใจดี", c1="E001",
              n2="นาย สมศักดิ์ รักงาน"),                       # ไม่มีเบอร์รถ -> หาด้วยทะเบียนหัว / คนไม่มีรหัส -> หาด้วยชื่อ
-        jrow("R02", "70-3333", "-", "ปั๊มศรีราชา", n1="มานี มีนา"),   # R02 ไม่ใช่ Fleet SR -> ไม่บันทึกรถ (คนบันทึก)
-        jrow(999.0, "กท70-9999", "70-0000", "คลังลำปาง", n1="คนนอก ระบบ", c1=99999.0),
+        jrow("R02", "70-3333", "-", "ปั๊มศรีราชา", n1="มานี มีนา", ref="T2", typ="สถานี"),   # R02 ไม่ใช่ Fleet SR -> ไม่บันทึกรถ (คนบันทึก)
+        jrow(999.0, "กท70-9999", "70-0000", "คลังลำปาง", n1="คนนอก ระบบ", c1=99999.0, ref="T3"),
         jrow("R01", "", "", "ไม่มีวันที่", when=None),
     ])
     bad = {"name": "ไม่ใช่excel.xlsx", "data": "aGVsbG8="}
@@ -928,6 +928,11 @@ def test_job_upload(client):
     assert ppl["ชื่อ:มานี มีนา"]["entry"]["note"] == "ปั๊มศรีราชา"
     assert [m["code"] for m in res["missPeople"]] == ["99999"]
     assert res["left"] == [{"date": "2026-12-08", "vehicles": 0, "people": 0}]
+    # สรุปงาน: โอนคลัง = R01 (2 จุดส่ง ทะเบียน/เบอร์รถ = คันเดียวกัน) + 999 / สถานี = R02 (ไม่ใช่ Fleet SR ก็นับ)
+    assert res["summary"] == [{"date": "2026-12-08", "rows": [
+        {"type": "โอนคลัง", "vehicles": 2, "trips": 2, "stops": 3},
+        {"type": "สถานี", "vehicles": 1, "trips": 1, "stops": 1}],
+        "total": {"vehicles": 3, "trips": 3, "stops": 4}}]
     # บันทึก (หน้าเว็บส่งเฉพาะที่ติ๊ก: ใหม่) แล้วอ่านใหม่ = บันทึกแล้ว
     assert call(client, "saveVehicleLogMulti", [v["entry"]]).get_json()["ok"]
     assert call(client, "saveAttendanceMulti", [ppl["E001"]["entry"]]).get_json()["ok"]

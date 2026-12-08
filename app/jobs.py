@@ -25,6 +25,8 @@ SEP = " / "
 # หัวตารางในไฟล์งาน (เทียบแบบตัดช่องว่าง/จุด/วงเล็บ) - ต้องมี เบอร์รถ หรือ ทะเบียนหัว
 JOB_HEADERS = {
     "TYPE": ("ประเภทงาน",),
+    "REF": ("REFERENCENO", "REFNO", "REFERENCE", "เลขที่อ้างอิง"),
+    "ROUND": ("รอบงาน",),
     "LOAD": ("วันที่เวลาโหลดPLANNED", "วันที่เวลาโหลด", "วันที่โหลด", "วันที่"),
     "SEQ": ("ลำดับปลายทาง",),
     "DEST": ("ปลายทาง", "ชื่อปลายทาง"),
@@ -138,7 +140,8 @@ def parse_file(raw):
                 if not vno and not hp and not drivers:
                     continue
                 seq = _cell(g("SEQ"))
-                out.append({"type": _cell(g("TYPE")), "date": _date(g("LOAD")), "vno": vno, "head": hp,
+                out.append({"type": _cell(g("TYPE")), "ref": _cell(g("REF")), "round": _cell(g("ROUND")),
+                            "date": _date(g("LOAD")), "vno": vno, "head": hp,
                             "tail": _cell(g("TAIL")), "dest": _cell(g("DEST")),
                             "seq": float(seq) if re.match(r"^\d+(\.\d+)?$", seq) else 99, "drivers": drivers})
             return out
@@ -210,7 +213,7 @@ def preview(files, override_date=""):
             p_by_name.setdefault(name_norm(p["name"]), p)
 
     # ---------- อ่านไฟล์ ----------
-    file_info, veh, ppl, miss_v, miss_p, nonfleet = [], {}, {}, {}, {}, {}
+    file_info, veh, ppl, miss_v, miss_p, nonfleet, summ = [], {}, {}, {}, {}, {}, {}
     for name, raw in decoded:
         info = {"name": name, "rows": 0, "types": [], "dates": [], "vehicles": 0, "drivers": 0, "error": ""}
         file_info.append(info)
@@ -255,6 +258,15 @@ def preview(files, override_date=""):
                         e["files"].append(name)
                     if how == "เบอร์รถ" and r["head"] and plate_norm(r["head"]) != plate_norm(v["head"]):
                         e["warn"] = f"ทะเบียนหัวในไฟล์ {r['head']} ไม่ตรงข้อมูลรถ ({v['head']})"
+            # ---- สรุปงาน: คัน / เที่ยว (1 Reference No. = 1 เที่ยว) / จุดส่ง ----
+            sm = summ.setdefault((d, r["type"] or "ไม่ระบุประเภทงาน"), {"v": set(), "t": set(), "s": set()})
+            vid = v["key"] if v else (r["vno"] or plate_norm(r["head"]) or r["head"])
+            trip = r["ref"] or (f"{vid}#{r['round']}" if vid else "")
+            if vid:
+                sm["v"].add(vid)
+            if trip:
+                sm["t"].add(trip)
+                sm["s"].add((trip, r["seq"], dest))
             # ---- คน ----
             for code, pname in r["drivers"]:
                 ds.add(code or pname)
@@ -345,10 +357,21 @@ def preview(files, override_date=""):
                      "vehicles": sum(1 for k in fleet_keys if k not in in_v and (d, k) not in old_v),
                      "people": sum(1 for p in people if p["key"] not in in_p and (d, p["key"]) not in old_p)})
 
+    # สรุปจำนวนรถ / เที่ยว / จุดส่ง ต่อวัน ต่อประเภทงาน (นับทุกคันในไฟล์ รวมรถที่ไม่บันทึก)
+    order = {"โอนคลัง": 0, "สถานี": 1, "B100": 2}
+    summary = []
+    for d in sorted({k[0] for k in summ}):
+        ts = sorted((k[1] for k in summ if k[0] == d), key=lambda t: (order.get(t.upper() if t.isascii() else t, 9), t))
+        rows = [{"type": t, "vehicles": len(summ[(d, t)]["v"]), "trips": len(summ[(d, t)]["t"]),
+                 "stops": len(summ[(d, t)]["s"])} for t in ts]
+        summary.append({"date": d, "rows": rows,
+                        "total": {"vehicles": len(set().union(*(summ[(d, t)]["v"] for t in ts))),
+                                  "trips": sum(x["trips"] for x in rows), "stops": sum(x["stops"] for x in rows)}})
+
     by_date = lambda m: sorted(m.values(), key=lambda x: (x["date"], _num(x.get("vno", "")), x.get("name", "")))  # noqa: E731
     return {"files": file_info, "dates": dates, "vehicles": v_out, "people": p_out,
             "missVehicles": by_date(miss_v), "missPeople": by_date(miss_p), "nonFleet": by_date(nonfleet),
-            "left": left, "fleetTotal": len(fleet_keys), "peopleTotal": len(people)}
+            "left": left, "fleetTotal": len(fleet_keys), "peopleTotal": len(people), "summary": summary}
 
 
 def _num(s):
