@@ -170,7 +170,7 @@ function hxHtml(kind, L, lab) {
   const nm = kind === 'att' ? stName : (x) => x, col = kind === 'att' ? stColor : vgCol;
   const chip = (x) => `<span class="hxc"><i style="background:${col(x)}"></i>${esc(nm(x))}</span>`;
   const MAX = 6, cut = L.length > MAX ? L.length - (MAX - 1) : 0;   // ยาวเกิน: โชว์บรรทัดแรก + 4 บรรทัดล่าสุด
-  return `<div class="tt-hh">ประวัติการแก้ไข${lab ? ' · ' + esc(lab) : ''} (${new Set(L.map((x) => x[2])).size} คน)</div>` + L.map(([st, n, by, at, c], i) => {
+  return `<div class="tt-hh">ประวัติการแก้ไข${lab ? ' · ' + esc(lab) : ''} (${new Set(L.map((x) => String(x[2] || '').replace(/\s*\(.*\)$/, ''))).size} คน)</div>` + L.map(([st, n, by, at, c], i) => {
     if (cut && i > 0 && i < cut) return i === 1 ? `<div class="hx more">⋯ ซ่อน ${cut - 1} รายการตรงกลาง</div>` : '';
     const last = i === L.length - 1, pv = i ? L[i - 1][0] : '';
     const what = !st && !n ? '<span class="hxc del">ลบข้อมูล</span>'
@@ -409,12 +409,15 @@ function segHtml(kind, cur, field, only) {
   }).join('') + '</div>';
 }
 
+/** บันทึกล่าสุดมาจากแท็บอัพไฟล์ (ผู้บันทึก = "ชื่อ (อัพไฟล์)") หรือคนกดเอง */
+const srcTag = (sv) => (sv && /\(อัพไฟล์\)$/.test(sv.by || '') ? '<small class="srcf" title="บันทึกล่าสุดมาจากการอัพไฟล์ Excel">📤 จากไฟล์</small>' : '');
+
 function attItemHtml(x) {
   const e = eff('att', x.key);
   const sv = S.att.saved[x.key];
   const by = sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at, hk: { k: 'att', d: S.att.date, key: x.key } }) : '';
   return `<div class="item att${isDirty('att', x.key) ? ' dirty' : ''}" data-key="${esc(x.key)}">
-    <div class="who"><b>${esc(x.name)}</b>${x.seq ? `<small>พขร.${esc(x.seq)}</small>` : ''}</div>
+    <div class="who"><b>${esc(x.name)}</b>${x.seq ? `<small>พขร.${esc(x.seq)}</small>` : ''}${srcTag(sv)}</div>
     ${segHtml('att', e.status, 'status', isSun(S.att.date) ? SUN_OK : null)}
     <div class="note"><input type="text" data-note="note" placeholder="หมายเหตุ" value="${esc(e.note)}"${by}></div>
     ${stripHtml(x)}
@@ -498,7 +501,7 @@ function renderDay(kind, onlyKey) {
         <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}"${by(sf === 'status' ? 'h' : 't')}>
       </div>`;
     return `<div class="item veh${dirty}" data-key="${esc(x.key)}">
-      <div class="who"><b>รถ ${esc(x.vno)}</b><small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small><small><a class="lnk calbtn" data-cal title="ดู/กรอกเป็นปฏิทิน">📅 ปฏิทิน</a></small>
+      <div class="who"><b>รถ ${esc(x.vno)}</b>${srcTag(sv)}<small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small><small><a class="lnk calbtn" data-cal title="ดู/กรอกเป็นปฏิทิน">📅 ปฏิทิน</a></small>
         <button class="allok${e.status === V_OK && (!hasTail(x) || e.tstatus === V_OK) ? ' on' : ''}" data-allok title="ติ๊ก ${V_OK} ทั้งหัวและหางพร้อมกัน (กดอีกครั้งเพื่อล้าง)">✓ ${V_OK}${hasTail(x) ? 'ทั้งหัว+หาง' : ''}</button></div>
       ${part('หัว', x.head, e.status, e.note, 'status', 'note')}
       ${hasTail(x) ? part('หาง', x.tail, e.tstatus, e.tnote, 'tstatus', 'tnote') : '<div class="part none muted">ไม่มีหาง</div>'}
@@ -2853,7 +2856,7 @@ async function jobSave() {
     [['veh', x.vEntries], ['att', x.pEntries]].forEach(([k, es]) => es.forEach((e) => {
       if (e.date !== S[k].date) return;
       if (!e.status && !e.tstatus) delete S[k].saved[e.key];
-      else S[k].saved[e.key] = { ...(S[k].saved[e.key] || {}), ...e, by: S.boot.user || '' };
+      else S[k].saved[e.key] = { ...(S[k].saved[e.key] || {}), ...e, by: x.by || S.boot.user || '' };
       delete S[k].edit[e.key];
     }));
     renderDay('att'); renderDay('veh');

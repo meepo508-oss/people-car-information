@@ -989,6 +989,7 @@ def test_job_replace(client):
     assert vlog("R01")["note"] == "คลังA / คลังB" and vlog("R01")["tnote"] == "คลังA / คลังB"
     assert vlog("R02")["note"] == "ปั๊มX" and att("E001")["note"] == "คลังA / คลังB" and att("ชื่อ:มานี มีนา")["status"] == "W"
     assert out["veh"]["saved"] == 2 and len(out["pEntries"]) == 2
+    assert out["by"].endswith(" (อัพไฟล์)") and vlog("R01")["by"] == out["by"] and att("E001")["by"] == out["by"]
     # B: สถานี รอบ 1 (คนละประเภทงาน) = รวมปลายทาง ไม่แทน
     fb = job_file("สถานี.xlsx", [jrow("R01", "กท70-1111", "70-2222", "ปั๊มY", c1="E001", ref="B1", typ="สถานี")])
     res, _ = run([fb])
@@ -1023,6 +1024,9 @@ def test_job_replace(client):
     assert v["R01"]["action"] == "other" and v["R02"]["action"] == "new"
     assert vlog("R01")["status"] == "CM" and vlog("R02")["note"] == "ปั๊มZ"
     assert v["R01"]["conflict"] == "other" and v["R01"]["old"]["by"] == "admin" and v["R01"]["old"]["at"]
+    # ประวัติ: อัพไฟล์ แล้วคนกดแก้เอง = 2 บรรทัด แยกกันชัด
+    hb = [r[5] for r in service.get_history("veh", "2026-12-08", "2026-12-08", "R01") if r[2] == "h"]
+    assert hb[-1] == "admin" and any(b.endswith("(อัพไฟล์)") for b in hb)
     assert v["R02"]["conflict"] == "" and all(not e["conflict"] for e in res["people"])
     # โอนคลังฉบับแก้ที่ไม่มี E001 แล้ว แต่ E001 มีหมายเหตุที่พิมพ์เอง -> ยัง W (แจ้งว่าไม่ตรง) / มานี ล้างได้ (ไม่แจ้ง)
     fc2 = job_file("โอนคลัง-แก้2.xlsx", [jrow("R02", "70-3333", "-", "ปั๊มQ", ref="A2")])

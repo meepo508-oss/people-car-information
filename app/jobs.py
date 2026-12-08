@@ -28,6 +28,7 @@ MAX_BYTES = 4 * 1024 * 1024          # รวมทุกไฟล์ (Vercel �
 SEP = " / "
 TYPE_ORDER = {"โอนคลัง": 0, "สถานี": 1, "B100": 2}
 NO_TYPE = "ไม่ระบุประเภทงาน"
+FILE_BY = "อัพไฟล์"   # ผู้บันทึก = "ชื่อ (อัพไฟล์)" แยกจากที่คนกดเอง (Got 2026-12-08) แบบเดียวกับ grid.IMPORT_BY
 
 # หัวตารางในไฟล์งาน (เทียบแบบตัดช่องว่าง/จุด/วงเล็บ) - ต้องมี เบอร์รถ หรือ ทะเบียนหัว
 JOB_HEADERS = {
@@ -481,15 +482,16 @@ def save(user, files, override_date, vkeys, pkeys):
     jk = lambda e: f'{e["date"]}|{e["key"]}'  # noqa: E731
     ve = [e for e in res["vehicles"] if e["action"] != "same" and jk(e) in vk]
     pe = [e for e in res["people"] if e["action"] != "same" and jk(e) in pk]
-    at = now_()
+    at, by = now_(), f"{user} ({FILE_BY})"
     rows = []
     for kind, lst, picked in (("v", res["vehicles"], ve), ("p", res["people"], pe)):
         ids = {id(x) for x in picked}
         for e in lst:
             its = e["_new"] if e["action"] == "same" or id(e) in ids else e["_old"] if e["action"] in ("add", "drop") else {}
             for (d, t, rd), x in its.items():
-                rows.append((d, t, rd, kind, e["key"], Jsonb([[a, b] for a, b in x]), user, at))
-    out = {"veh": None, "att": None, "vEntries": [e["entry"] for e in ve], "pEntries": [e["entry"] for e in pe]}
+                rows.append((d, t, rd, kind, e["key"], Jsonb([[a, b] for a, b in x]), by, at))
+    out = {"veh": None, "att": None, "by": by,
+           "vEntries": [e["entry"] for e in ve], "pEntries": [e["entry"] for e in pe]}
     with db.transaction():
         for d, t, rd in res["_batches"]:
             db.execute("delete from job_items where date=%s and jtype=%s and jround=%s", (d, t, rd))
@@ -499,9 +501,9 @@ def save(user, files, override_date, vkeys, pkeys):
                                    values (%s,%s,%s,%s,%s,%s,%s,%s)
                                    on conflict (date, jtype, jround, kind, key) do update set dests=excluded.dests""", rows)
         if ve:
-            out["veh"] = service.save_vehicle_log_multi(user, [dict(e["entry"]) for e in ve])
+            out["veh"] = service.save_vehicle_log_multi(by, [dict(e["entry"]) for e in ve])
         if pe:
-            out["att"] = service.save_attendance_multi(user, [dict(e["entry"]) for e in pe])
+            out["att"] = service.save_attendance_multi(by, [dict(e["entry"]) for e in pe])
     return out
 
 
