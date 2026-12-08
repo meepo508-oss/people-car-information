@@ -2688,7 +2688,7 @@ function jobSummaryHtml(sum) {
     ${s.rows.map((x) => `<tr><td>${esc(JOB_TYPE[x.type] || x.type)}</td><td class="num"><b>${x.vehicles}</b></td><td class="num">${x.trips}</td><td class="num">${x.stops}</td></tr>`).join('')}
     ${s.rows.length > 1 ? `<tr class="tot"><td>รวม${one ? '' : ' ' + dl(s.date)}</td><td class="num">${s.total.vehicles}</td><td class="num">${s.total.trips}</td><td class="num">${s.total.stops}</td></tr>` : ''}`).join('');
   return `<div class="card"><h3>สรุปงานในไฟล์${one ? ' · ' + dl(sum[0].date) : ''}</h3>
-    <div class="sub">นับทุกคันในไฟล์ (รวมคันที่ไม่บันทึก) · 1 Reference No. = 1 เที่ยว · จุดส่ง = จำนวนปลายทาง · รถคันเดียววิ่งหลายประเภทงาน ช่อง "รวม" นับคันเดียว</div>
+    <div class="sub">นับทุกคันในไฟล์ (รวมคันที่ไม่บันทึก) · 1 Reference No. = 1 เที่ยว (ไฟล์ที่ไม่มี Reference No. เช่น ตารางจัดส่งปั๊ม = 1 แถว 1 เที่ยว) · จุดส่ง = จำนวนปลายทาง · รถคันเดียววิ่งหลายประเภทงาน ช่อง "รวม" นับคันเดียว</div>
     <div class="tscroll jsumw"><table class="t jsum"><thead><tr><th>ประเภทงาน</th><th class="num">รถ (คัน)</th><th class="num">เที่ยว</th><th class="num">จุดส่ง</th></tr></thead>
     <tbody>${body}</tbody></table></div></div>`;
 }
@@ -2778,7 +2778,7 @@ function renderJobs() {
   const dth = multi ? '<th>วันที่</th>' : '';
   const files = r.files.map((f) => f.error
     ? `<div>📄 <b>${esc(f.name)}</b> · <span class="bad">${esc(f.error)}</span></div>`
-    : `<div>📄 <b>${esc(f.name)}</b> · ${esc(f.types.join(', ') || '-')} · ${f.rows} แถว · รถ ${f.vehicles} คัน · พขร. ${f.drivers} คน · วันที่โหลด ${f.dates.map(thDate).join(', ') || '-'}</div>`).join('');
+    : `<div>📄 <b>${esc(f.name)}</b> · ${esc(f.types.map((t) => JOB_TYPE[t] || t).join(', ') || '-')} · ${f.rows} จุดส่ง · รถ ${f.vehicles} คัน · พขร. ${f.drivers} คน · วันที่โหลด ${f.dates.map(thDate).join(', ') || '-'}</div>`).join('');
   const lastSame = (a) => [...a].sort((x, y) => (x.action === 'same') - (y.action === 'same'));   // ที่จะเปลี่ยนขึ้นก่อน ที่บันทึกแล้วไว้ท้าย
   const vs = lastSame(r.vehicles), ps = lastSame(r.people);
   const nV = vs.filter((e) => e.action !== 'same' && jobOn('v', e)).length, nP = ps.filter((e) => e.action !== 'same' && jobOn('p', e)).length;
@@ -2829,7 +2829,7 @@ function renderJobs() {
        <div class="small muted" style="margin-top:6px">นับหลังบันทึกรายการในไฟล์นี้แล้ว (ไม่รวมที่บันทึกไว้ก่อนหน้า)</div></div>` : ''}
     <div class="card"><h3>รถ (${vs.length} คัน)</h3><div class="sub">ติ๊ก = บันทึก · "มีสถานะอื่นอยู่" เช่น CM / PM จะไม่ทับ ถ้าต้องการทับให้ติ๊กเอง · รถในไฟล์ที่ไม่ใช่ Fleet SR ไม่บันทึก · "ลบ" = มาจากไฟล์เก่า แต่ไม่มีในไฟล์ใหม่</div>
       ${vs.length ? tbl('', `<th class="ck">${allCk('v', vs)}</th>${dth}<th>เบอร์รถ</th><th>ทะเบียน</th><th>ปลายทาง → หมายเหตุ</th><th>ตอนนี้</th><th>จะบันทึก</th>`, vRows) : '<div class="muted">ไม่มีรถที่ตรงกับข้อมูลรถ</div>'}</div>
-    <div class="card"><h3>คน (${ps.length} คน)</h3><div class="sub">จับคู่ด้วยรหัสพนักงานก่อน ถ้าไม่มีรหัสใช้ชื่อ · ลา / OFF ที่บันทึกไว้แล้วจะไม่ทับ</div>
+    <div class="card"><h3>คน (${ps.length} คน)</h3><div class="sub">จับคู่ด้วยรหัสพนักงาน / รหัส SAP ก่อน ถ้าไม่มีรหัสใช้ชื่อ · ลา / OFF ที่บันทึกไว้แล้วจะไม่ทับ</div>
       ${ps.length ? tbl('', `<th class="ck">${allCk('p', ps)}</th>${dth}<th>ชื่อ</th><th>เบอร์รถ (ในไฟล์)</th><th>ปลายทาง → หมายเหตุ</th><th>ตอนนี้</th><th>จะบันทึก</th>`, pRows) : '<div class="muted">ไม่มีคนที่ตรงกับข้อมูลคน</div>'}</div>
     ${miss || r.nonFleet.length ? `<div class="card"><h3>ไม่บันทึก (ไม่พบในระบบ / ไม่ใช่ Fleet SR)</h3><div class="sub">ถ้าเป็นรถ/คนใหม่ ให้เพิ่มในหน้าข้อมูลรถ/ข้อมูลคนก่อน แล้วอัพไฟล์ใหม่</div>
       ${tbl('', `${dth}<th>รถ / คน</th><th>ปลายทาง</th><th>เหตุผล</th><th>ไฟล์</th>`, missRows(r.missVehicles, 'v') + missRows(r.nonFleet, 'v') + missRows(r.missPeople, 'p'))}</div>` : ''}

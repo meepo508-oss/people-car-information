@@ -33,16 +33,17 @@ FILE_BY = "อัพไฟล์"   # ผู้บันทึก = "ชื่�
 # หัวตารางในไฟล์งาน (เทียบแบบตัดช่องว่าง/จุด/วงเล็บ) - ต้องมี เบอร์รถ หรือ ทะเบียนหัว
 JOB_HEADERS = {
     "TYPE": ("ประเภทงาน",),
-    "REF": ("REFERENCENO", "REFNO", "REFERENCE", "เลขที่อ้างอิง"),
+    "REF": ("REFERENCENO", "REFNO", "REFERENCE", "เลขที่อ้างอิง", "SHIPMENTNO", "SHIPMENT"),
     "ROUND": ("รอบงาน",),
-    "LOAD": ("วันที่เวลาโหลดPLANNED", "วันที่เวลาโหลด", "วันที่โหลด", "วันที่"),
+    "LOAD": ("วันที่เวลาโหลดPLANNED", "วันที่เวลาโหลด", "วันที่โหลด", "เวลาถึงจุดโหลด", "วันที่"),
     "SEQ": ("ลำดับปลายทาง",),
     "DEST": ("ปลายทาง", "ชื่อปลายทาง"),
     "VNO": ("เบอร์รถ",),
-    "HEAD": ("ทะเบียนหัว", "ทะเบียนรถ", "ทะเบียน"),
-    "TAIL": ("ทะเบียนหาง",),
-    "N1": ("ชื่อพขร1", "ชื่อพขร", "พขร1"),
-    "N2": ("ชื่อพขร2", "พขร2"),
+    "HEAD": ("ทะเบียนหัว", "ทะเบียนรถ", "ทะเบียน", "หัว"),
+    "TAIL": ("ทะเบียนหาง", "หาง"),
+    # ตารางจัดส่ง งานรวมปั๊ม: ชื่อคนโหลด / ชื่อ-สกุล 2 (คอลัมน์ พขร.1 / พขร.2 ในไฟล์นั้นเป็นเลข 1-2 ไม่ใช่ชื่อ)
+    "N1": ("ชื่อพขร1", "ชื่อพขร", "ชื่อคนโหลด", "ชื่อสกุล1", "พขร1"),
+    "N2": ("ชื่อพขร2", "ชื่อสกุล2", "พขร2"),
     "C1": ("รหัสพขร1", "รหัสพขร"),
     "C2": ("รหัสพขร2",),
 }
@@ -112,8 +113,30 @@ def _decode(f):
     return name, raw
 
 
-def parse_file(raw):
-    """อ่านแถวงานจากไฟล์ Excel -> [{type, date, vno, head, tail, dest, seq, drivers:[(code, name)]}]"""
+def _title_info(texts):
+    """ประเภทงาน / รอบ / วันที่ จากหัวกระดาษ + ชื่อไฟล์ (ไฟล์ที่ไม่มีคอลัมน์เหล่านี้ เช่น "ตารางจัดส่ง งานรวมปั๊ม ... รอบ1")"""
+    s = " ".join(str_(x) for x in texts if x is not None)
+    t = "B100" if re.search(r"B100", s, re.I) else "โอนคลัง" if "โอนคลัง" in s else "สถานี" if re.search("ปั๊ม|สถานี", s) else ""
+    m = re.search(r"รอบ\s*(\d+)", s)
+    dm = re.search(r"\d{1,2}[/.]\d{1,2}[/.]\d{4}", s)
+    return t, (m[1] if m else ""), (_date(dm[0]) if dm else "")
+
+
+def _match_headers(h, c, only_empty=None):
+    for k, names in JOB_HEADERS.items():
+        if k in c:
+            continue
+        for j, x in enumerate(h):
+            if x and x in names and j not in c.values() and not (only_empty and j < len(only_empty) and only_empty[j]):
+                c[k] = j
+                break
+    return c
+
+
+def parse_file(raw, name=""):
+    """อ่านแถวงานจากไฟล์ Excel -> [{type, ref, round, trip, date, vno, head, tail, dest, seq, drivers:[(code, name)]}]
+    รองรับ 2 แบบ: ไฟล์งานขนส่ง (1 แถว = 1 จุดส่ง มี Reference No.) / ตารางจัดส่ง งานรวมปั๊ม
+    (1 แถว = 1 เที่ยว ปลายทางคั่นด้วย + / หัวตาราง 2 แถว / ประเภทงาน-รอบ-วันที่ อยู่ในหัวกระดาษ)"""
     from openpyxl import load_workbook
     try:
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
@@ -122,36 +145,57 @@ def parse_file(raw):
     try:
         for ws in wb.worksheets:
             rows = ws.iter_rows(values_only=True)
-            col = None
+            col, top, h = None, [], []
             for i, r in enumerate(rows):
                 if i >= 15:
                     break
                 h = [_hnorm(x) for x in r]
-                c = {}
-                for k, names in JOB_HEADERS.items():
-                    for j, x in enumerate(h):
-                        if x and x in names and j not in c.values():
-                            c[k] = j
-                            break
+                c = _match_headers(h, {})
                 if ("VNO" in c or "HEAD" in c) and ("DEST" in c or "N1" in c or "C1" in c):
                     col = c
                     break
+                top.extend(x for x in r if x not in (None, ""))
             if col is None:
                 continue
+            ttype, tround, tdate = _title_info(top + [name])
+            nxt = next(rows, None)
+            if nxt is not None:   # หัวตาราง 2 แถว (เช่น ทะเบียน -> หัว / หาง): เติมเฉพาะคอลัมน์ที่แถวบนว่าง
+                n0 = len(col)
+                _match_headers([_hnorm(x) for x in nxt], col, only_empty=h)
+                if len(col) > n0:
+                    nxt = None   # แถวนี้เป็นหัวตารางย่อย ไม่ใช่ข้อมูล
+            hdr = {x for names in JOB_HEADERS.values() for x in names}
             out = []
-            for r in rows:
+            for rn, r in enumerate(([nxt] if nxt is not None else []) + [x for x in rows]):
                 r = list(r)
                 g = lambda k: r[col[k]] if k in col and col[k] < len(r) else None  # noqa: E731
                 vno, hp = _cell(g("VNO")), _cell(g("HEAD"))
-                drivers = [(code_norm(_cell(g(c))), _cell(g(n))) for c, n in (("C1", "N1"), ("C2", "N2"))]
-                drivers = [d for d in drivers if d[0] or d[1]]
+                if _hnorm(vno) in hdr or _hnorm(hp) in hdr:
+                    continue   # หัวตารางซ้ำ (เช่น พิมพ์หลายหน้า)
+                drivers = []
+                for ck, nk in (("C1", "N1"), ("C2", "N2")):
+                    code, nm = code_norm(_cell(g(ck))), _cell(g(nk))
+                    if re.fullmatch(r"[\d.\s]*", nm):
+                        nm = ""   # ตัวเลขล้วน ไม่ใช่ชื่อ
+                    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z-]*", code or "0"):
+                        code = ""   # #N/A, - ฯลฯ (ไม่ใช่รหัส)
+                    if code or nm:
+                        drivers.append((code, nm))
                 if not vno and not hp and not drivers:
                     continue
-                seq = _cell(g("SEQ"))
-                out.append({"type": _cell(g("TYPE")), "ref": _cell(g("REF")), "round": _cell(g("ROUND")),
-                            "date": _date(g("LOAD")), "vno": vno, "head": hp,
-                            "tail": _cell(g("TAIL")), "dest": _cell(g("DEST")),
-                            "seq": float(seq) if re.match(r"^\d+(\.\d+)?$", seq) else 99, "drivers": drivers})
+                seq, dest_raw, ref = _cell(g("SEQ")), _cell(g("DEST")), _cell(g("REF"))
+                dest_raw = re.sub(r"\s+", " ", dest_raw).strip()
+                dests = [x.strip() for x in dest_raw.split("+")] if "+" in dest_raw else [dest_raw]
+                dests = [x for x in dests if x] or [""]
+                # เที่ยว: Reference No. / ไม่มี = 1 แถว 1 เที่ยว (รถ + เวลาโหลด + ปลายทาง ซ้ำกัน = เที่ยวเดียวกัน)
+                trip = ref or f"{vno or plate_norm(hp)}|{_cell(g('LOAD'))}|{dest_raw}"
+                base = {"type": _cell(g("TYPE")) or ttype, "ref": ref, "round": _cell(g("ROUND")) or tround,
+                        "trip": trip, "date": _date(g("LOAD")) or tdate, "vno": vno, "head": hp,
+                        "tail": _cell(g("TAIL")), "drivers": drivers}
+                for n, d in enumerate(dests):
+                    # ไม่มีคอลัมน์ ลำดับปลายทาง = เรียงตามแถวในไฟล์
+                    s_ = float(seq) if re.match(r"^\d+(\.\d+)?$", seq) else 1000 + rn
+                    out.append({**base, "dest": d, "seq": s_ + n / 100 if len(dests) > 1 else s_})
             return out
         raise AppError('ไม่พบหัวตาราง "เบอร์รถ" / "ทะเบียนหัว" ในไฟล์')
     finally:
@@ -253,9 +297,10 @@ def analyze(files, override_date=""):
             n = str_(r["cells"][ac["NAME"]]) if "NAME" in ac else ""
             if n:
                 a_vno[n] = str_(r["cells"][ac["VNO"]])
-    people = [{"key": r["key"], "name": pg(r, "NAME"), "code": pg(r, "CODE"),
+    people = [{"key": r["key"], "name": pg(r, "NAME"), "code": pg(r, "CODE"), "sap": pg(r, "SAP"),
                "vno": pg(r, "VNO") or a_vno.get(pg(r, "NAME"), "")} for r in pm["rows"] if r["key"]]
     p_by_code = {code_norm(p["code"]): p for p in people if code_norm(p["code"])}
+    p_by_sap = {code_norm(p["sap"]): p for p in people if code_norm(p["sap"])}   # ตารางจัดส่ง งานรวมปั๊ม ใช้รหัส SAP
     p_by_name = {}
     for p in people:
         if name_norm(p["name"]):
@@ -267,7 +312,7 @@ def analyze(files, override_date=""):
         info = {"name": name, "rows": 0, "types": [], "dates": [], "vehicles": 0, "drivers": 0, "error": ""}
         file_info.append(info)
         try:
-            rows = parse_file(raw)
+            rows = parse_file(raw, name)
         except AppError as e:
             info["error"] = str(e)
             continue
@@ -312,7 +357,7 @@ def analyze(files, override_date=""):
             # ---- สรุปงาน: คัน / เที่ยว (1 Reference No. = 1 เที่ยว) / จุดส่ง ----
             sm = summ.setdefault((d, r["type"] or NO_TYPE), {"v": set(), "t": set(), "s": set()})
             vid = v["key"] if v else (r["vno"] or plate_norm(r["head"]) or r["head"])
-            trip = r["ref"] or (f"{vid}#{r['round']}" if vid else "")
+            trip = r["trip"] if vid or r["ref"] else ""
             if vid:
                 sm["v"].add(vid)
             if trip:
@@ -323,6 +368,8 @@ def analyze(files, override_date=""):
                 ds.add(code or pname)
                 p = p_by_code.get(code) if code else None
                 how = "รหัส"
+                if not p and code and p_by_sap.get(code):
+                    p, how = p_by_sap[code], "รหัส SAP"
                 if not p and pname:
                     p, how = p_by_name.get(name_norm(pname)), "ชื่อ"
                 if not p:

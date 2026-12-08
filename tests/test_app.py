@@ -1047,6 +1047,68 @@ def test_job_replace(client):
     assert "รูปแบบ" in call(client, "saveJobUpload", [fl], "", "x", []).get_json()["error"]
 
 
+def pump_file(name, rows, title="รายงานการรับน้ำมันที่ TOP   วันที่09/12/2026 รอบ1"):
+    """ตารางจัดส่ง งานรวมปั๊ม: หัวกระดาษ 2 แถว + หัวตาราง 2 แถว (ทะเบียน -> หัว / หาง) + แถวกลุ่ม KK"""
+    import base64
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["ตารางจัดส่ง งานปั๊ม"])
+    ws.append([title])
+    ws.append(["คลัง", "ลำดับ", "จุดรับงาน", "เวลาถึงจุดโหลด", "ปลายทาง", "เบอร์รถ", "ชื่อคนโหลด", "ชื่อ-สกุล 2",
+               "พขร.1", "พขร.2", "ทะเบียน", None, "Shipment No.", "รหัสพขร.1", "รหัสพขร.2"])
+    ws.append([None] * 10 + ["หัว", "หาง"])
+    ws.append(["KK", "KK", "จุดรับงาน", "เวลาถึงจุดโหลด", "KK ติดต่อสอบถามเส้นทาง", None, "", "", 1, 2, "", "", None, "", ""])
+    for r in rows:
+        ws.append(r)
+    b = io.BytesIO()
+    wb.save(b)
+    return {"name": name, "data": base64.b64encode(b.getvalue()).decode()}
+
+
+def test_job_pump_format(client):
+    """ไฟล์แบบ ตารางจัดส่ง งานรวมปั๊ม: 1 แถว = 1 เที่ยว ปลายทางคั่น + / รหัส SAP / ประเภท-รอบ-วันที่ จากหัวกระดาษ"""
+    from datetime import datetime
+    from psycopg.types.json import Jsonb
+    from app import jobs
+    for k in ("R01", "R02"):
+        r = db.one("select cells from master_rows where kind='vehicles' and key=%s", (k,))
+        cells = list(r["cells"]) + [""] * 10
+        cells[8] = "Fleet SR"
+        db.execute("update master_rows set cells=%s where kind='vehicles' and key=%s", (Jsonb(cells), k))
+    login(client)
+    t = lambda h: datetime(2026, 12, 9, h)  # noqa: E731
+    rows = [
+        [None, 1, "TOP", t(11), "ปั๊มA+ปั๊มB  B20", "R01", "สมชาย ใจดี", "สมศักดิ์ รักงาน", 2, 1, "กท70-1111", "70-2222",
+         None, 5001, "#N/A"],                                       # รหัส SAP 5001 = สมชาย / #N/A -> หาด้วยชื่อ
+        [None, 2, "TOP", t(1), "ปั๊มC ด่วน", "R01", "สมชาย ใจดี", "", 1, "", "กท70-1111", "70-2222", None, 5001, ""],
+        [None, 3, "TOP", t(8), "ปั๊มD", None, "มานี มีนา", 2, 1, "", "70-3333", "-", None, "", ""],   # ไม่มีเบอร์รถ / ชื่อ 2 เป็นเลข
+    ]
+    f = pump_file("ตารางจัดส่ง งานรวมปั๊ม 09.12.2026 รอบ1.xlsx", rows)
+    import base64
+    parsed = jobs.parse_file(base64.b64decode(f["data"]), f["name"])
+    assert len(parsed) == 4 and {(r["date"], r["type"], r["round"]) for r in parsed} == {("2026-12-09", "สถานี", "1")}
+    assert [r["dest"] for r in parsed] == ["ปั๊มA", "ปั๊มB B20", "ปั๊มC ด่วน", "ปั๊มD"]
+    assert parsed[3]["drivers"] == [("", "มานี มีนา")]
+    res = call(client, "previewJobFiles", [f], "").get_json()["result"]
+    assert res["dates"] == ["2026-12-09"]
+    assert res["summary"] == [{"date": "2026-12-09", "rows": [{"type": "สถานี", "vehicles": 2, "trips": 3, "stops": 4}],
+                               "total": {"vehicles": 2, "trips": 3, "stops": 4}}]
+    veh = {e["key"]: e for e in res["vehicles"]}
+    assert veh["R01"]["entry"]["note"] == "ปั๊มA / ปั๊มB B20 / ปั๊มC ด่วน" and veh["R02"]["entry"]["note"] == "ปั๊มD"
+    ppl = {e["key"]: e for e in res["people"]}
+    assert ppl["E001"]["by"] == "รหัส SAP" and ppl["E002"]["by"] == "ชื่อ" and ppl["ชื่อ:มานี มีนา"]["by"] == "ชื่อ"
+    assert ppl["E001"]["entry"]["status"] == "W" and not res["missPeople"]
+    # ชื่อไฟล์ไม่มีวันที่/รอบ ก็อ่านจากหัวกระดาษได้ / ไม่มีวันที่เลย = ใช้ช่อง ลงวันที่
+    assert {(r["date"], r["round"]) for r in jobs.parse_file(base64.b64decode(f["data"]), "x.xlsx")} == {("2026-12-09", "1")}
+    g = pump_file("ตารางจัดส่ง งานปั๊ม.xlsx", [[None, 1, "TOP", None, "ปั๊มE", "R01", "สมชาย ใจดี", "", 1, "", "", "", None, "", ""]],
+                  title="รายงานการรับน้ำมัน")
+    res = call(client, "previewJobFiles", [g], "").get_json()["result"]
+    assert not res["vehicles"] and any("วันที่" in m["why"] for m in res["missVehicles"])
+    res = call(client, "previewJobFiles", [g], "2026-12-10").get_json()["result"]
+    assert res["vehicles"][0]["entry"]["note"] == "ปั๊มE" and res["summary"][0]["rows"][0]["type"] == "สถานี"
+
+
 def test_job_parse_formats():
     from app import jobs
     assert jobs._date("08/12/2569 09:00") == "2026-12-08" and jobs._date("2026-12-08") == "2026-12-08"
