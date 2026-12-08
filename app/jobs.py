@@ -398,8 +398,13 @@ def analyze(files, override_date=""):
             act = "same"
         else:
             act = "new" if not o else "add" if dl else "drop"
-        e.update(action=act, entry=new, track=act == "same" and bool(e["_new"]) and not e["_old"],
-                 old={"status": os_, "note": on, "tstatus": ot, "tnote": otn, "by": str_(o["by"])} if o else None)
+        # ไม่ตรงกับที่กรอกไว้ (Got 2026-12-08: ให้แจ้งเตือนพร้อมรายละเอียด)
+        # other = ในไฟล์มีงาน แต่กรอกไว้เป็นสถานะอื่น / manual = ไม่มีในไฟล์ใหม่ แต่ยังเป็นปฏิบัติงานเพราะมีหมายเหตุที่พิมพ์เอง
+        conflict = "other" if act == "other" else \
+            "manual" if act == "drop" and V_OK in (new["status"], new["tstatus"]) else ""
+        e.update(action=act, entry=new, track=act == "same" and bool(e["_new"]) and not e["_old"], conflict=conflict,
+                 old={"status": os_, "note": on, "tstatus": ot, "tnote": otn, "by": str_(o["by"]), "at": str_(o["at"])}
+                 if o else None)
         v_out.append(e)
 
     p_out = []
@@ -426,8 +431,9 @@ def analyze(files, override_date=""):
             act = "same"
         else:
             act = "new" if not o else "add" if dl else "drop"
-        e.update(action=act, entry=new, track=act == "same" and bool(e["_new"]) and not e["_old"],
-                 old={"status": os_, "note": on, "by": str_(o["by"])} if o else None)
+        conflict = "other" if act == "other" else "manual" if act == "drop" and new["status"] in P_OK else ""
+        e.update(action=act, entry=new, track=act == "same" and bool(e["_new"]) and not e["_old"], conflict=conflict,
+                 old={"status": os_, "note": on, "by": str_(o["by"]), "at": str_(o["at"])} if o else None)
         p_out.append(e)
     # ไม่มีในไฟล์ใหม่ และไม่ต้องเปลี่ยนอะไร -> ไม่ต้องแสดง (แต่ save() ยังลบงานเก่าใน job_items ให้)
     hidden_v = [e for e in v_out if e.pop("_drop_same", False)]

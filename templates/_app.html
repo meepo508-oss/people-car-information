@@ -2533,11 +2533,12 @@ function askRemovePerson(name, row, code) {
 }
 
 /** กล่องยืนยันในหน้าเว็บ (แทน confirm() ของเบราว์เซอร์ ซึ่งบางแอป/มือถือบล็อกไว้ ทำให้กดแล้วไม่เกิดอะไร) */
-function askConfirm(msg, okText, danger) {
+function askConfirm(msg, okText, danger, noText) {
   return new Promise((resolve) => {
     const d = $('askDlg');
     $('askMsg').textContent = msg;
     $('askOk').textContent = okText || 'ตกลง';
+    $('askNo').textContent = noText || 'ยกเลิก';
     $('askOk').className = 'btn ' + (danger ? 'danger' : 'primary');
     const done = (v) => { d.removeEventListener('close', onClose); $('askOk').onclick = $('askNo').onclick = null; if (d.open) d.close(); resolve(v); };
     const onClose = () => done(false);
@@ -2668,7 +2669,7 @@ function bindAssign() {
 
 /* ============================== อัพงานการทำงาน รถ/คน ============================== */
 // Got 2026-12-08: อัพไฟล์ Excel งานขนส่ง -> รถที่มีในไฟล์ = ปฏิบัติงาน, คน = W, หมายเหตุ = ปลายทาง (ดูก่อนแล้วกดบันทึก)
-const JOB = { files: [], res: null, ck: { v: {}, p: {} }, busy: false };
+const JOB = { files: [], res: null, ck: { v: {}, p: {} }, busy: false, alertNext: false };
 const JOB_ACT = {
   new: ['ใหม่', 'ok'], add: ['อัปเดตปลายทาง', 'ok'], same: ['บันทึกแล้ว', 'has'], other: ['มีสถานะอื่นอยู่ (ไม่ทับ)', 'warn'],
   drop: ['ลบ (ไม่มีในไฟล์ใหม่)', 'bad']
@@ -2706,6 +2707,7 @@ async function jobPick(list) {
     JOB.files = await Promise.all(fs.slice(0, 10).map(async (f) => ({ name: f.name, data: await readAsB64(f) })));
   } catch (e) { return toast(errMsg(e), true); }
   $('jobNames').textContent = JOB.files.map((f) => f.name).join(', ');
+  JOB.alertNext = true;
   await jobPreview();
 }
 
@@ -2719,6 +2721,13 @@ async function jobPreview(keepChecks) {
     JOB.res = await call('previewJobFiles', JOB.files, d);
     if (!keepChecks) JOB.ck = { v: {}, p: {} };
     renderJobs();
+    // ไม่ตรงกับที่กรอกไว้ -> เด้งเตือนทันทีหลังเลือกไฟล์ / เปลี่ยนวันที่ (ไม่เด้งซ้ำหลังกดบันทึก)
+    const nc = JOB.res.vehicles.filter((e) => e.conflict).length + JOB.res.people.filter((e) => e.conflict).length;
+    if (JOB.alertNext && nc) {
+      setTimeout(() => askConfirm(`⚠️ พบ ${nc} รายการที่ข้อมูลที่อัพเข้ามา กับ ที่กรอกไว้ ไม่ตรงกัน (เช่น ในไฟล์มีงาน แต่กรอกไว้เป็น CM / ลา) · ระบบยังไม่ทับให้ ดูรายละเอียดแล้วเลือกเองได้`, 'ดูรายละเอียด', false, 'ปิด')
+        .then((ok) => { const c = $('jobConflicts'); if (ok && c) window.scrollTo({ top: c.getBoundingClientRect().top + window.scrollY - 100, behavior: 'smooth' }); }), 50);
+    }
+    JOB.alertNext = false;
   } catch (e) {
     JOB.res = null; $('jobOut').innerHTML = `<div class="card"><b style="color:var(--bad)">อ่านไฟล์ไม่สำเร็จ:</b> ${esc(errMsg(e))}</div>`;
   } finally { loading(false); }
@@ -2735,6 +2744,30 @@ function jobStatusHtml(t, st, note, tst, tnote, hasT, dest) {
   return one(st, note, hasT ? 'หัว ' : '') + (hasT ? one(tst, tnote, 'หาง ') : '');
 }
 
+/** กล่องแจ้งเตือน: ข้อมูลที่อัพเข้ามา กับ ที่กรอกไว้ ไม่ตรงกัน (พร้อมรายละเอียด + ติ๊กเพื่อใช้ข้อมูลในไฟล์) */
+function jobConflictHtml(vs, ps, multi) {
+  const conf = [...vs.filter((e) => e.conflict).map((e) => ['v', e]), ...ps.filter((e) => e.conflict).map((e) => ['p', e])];
+  if (!conf.length) return '';
+  const atTxt = (a) => a ? `${thDate(a.slice(0, 10))} ${a.slice(11, 16)}` : '';
+  const rows = conf.map(([t, e]) => {
+    const o = e.old || {}, ht = t === 'v' && !!String(e.tail || '').replace(/[-\s]/g, '');
+    const who = t === 'v' ? `<b>รถ ${esc(e.vno)}</b><div class="small">${esc(e.head)}${ht ? ' · หาง ' + esc(e.tail) : ''}</div>`
+      : `<b>${esc(e.name)}</b><div class="small">${esc(e.code || '')}${e.jobVno ? ' · ในไฟล์ขับรถ ' + esc(e.jobVno) : ''}</div>`;
+    const fst = t === 'v' ? 'ปฏิบัติงาน' : (e.entry.status || 'W');
+    const file = e.dest ? `<span class="stp"><span class="dot" style="background:${t === 'v' ? vColor(fst) : stColor(fst)}"></span>${esc(fst)}</span><div class="small">${esc(e.dest)}</div>`
+      : '<span class="muted">ไม่มีในไฟล์ใหม่</span>';
+    const now = jobStatusHtml(t, o.status, o.note, o.tstatus, o.tnote, ht) + `<div class="small">กรอกโดย ${esc(o.by || '-')}${o.at ? ' · ' + esc(atTxt(o.at)) : ''}</div>`;
+    const why = e.conflict === 'other' ? 'ในไฟล์มีงาน แต่ที่กรอกไว้เป็นสถานะอื่น' : 'ไม่มีในไฟล์ใหม่ แต่ยังเป็นปฏิบัติงาน เพราะมีหมายเหตุที่พิมพ์เอง';
+    const what = e.conflict === 'other'
+      ? `<label class="stp jpick"><input type="checkbox" data-jck="${t}" data-k="${esc(jobKey(e))}"${jobOn(t, e) ? ' checked' : ''}> ใช้ข้อมูลในไฟล์ (ทับ)</label>`
+      : `<button type="button" class="btn sm" data-jgo="${t === 'v' ? 'veh' : 'att'}" data-d="${e.date}">ไปแก้เอง</button>`;
+    return `<tr>${multi ? `<td>${esc(shortDay(e.date))}</td>` : ''}<td>${who}</td><td>${file}</td><td>${now}</td><td class="dst">${why}</td><td>${what}</td></tr>`;
+  }).join('');
+  return `<div class="card jwarn" id="jobConflicts"><h3>⚠️ ข้อมูลที่อัพเข้ามา กับ ที่กรอกไว้ ไม่ตรงกัน (${conf.length} รายการ)</h3>
+    <div class="sub">ระบบยังไม่ทับที่กรอกไว้ · ถ้าข้อมูลในไฟล์ถูก ให้ติ๊ก "ใช้ข้อมูลในไฟล์" แล้วกดบันทึก · ถ้าที่กรอกไว้ถูกอยู่แล้ว ไม่ต้องทำอะไร</div>
+    <div class="tscroll"><table class="t jt"><thead><tr>${multi ? '<th>วันที่</th>' : ''}<th>รถ / คน</th><th>ในไฟล์</th><th>ที่กรอกไว้</th><th>ไม่ตรงกันเพราะ</th><th>เลือก</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
 function renderJobs() {
   const r = JOB.res; if (!r) return;
   const multi = r.dates.length > 1;
@@ -2746,6 +2779,7 @@ function renderJobs() {
   const lastSame = (a) => [...a].sort((x, y) => (x.action === 'same') - (y.action === 'same'));   // ที่จะเปลี่ยนขึ้นก่อน ที่บันทึกแล้วไว้ท้าย
   const vs = lastSame(r.vehicles), ps = lastSame(r.people);
   const nV = vs.filter((e) => e.action !== 'same' && jobOn('v', e)).length, nP = ps.filter((e) => e.action !== 'same' && jobOn('p', e)).length;
+  const nC = vs.filter((e) => e.conflict).length + ps.filter((e) => e.conflict).length;
   const nT = vs.filter((e) => e.track).length + ps.filter((e) => e.track).length;   // บันทึกครบแล้ว แต่ยังไม่ได้จำว่ามาจากไฟล์นี้
   const cnt = (a, k) => a.filter((e) => e.action === k).length;
   const miss = r.missVehicles.length + r.missPeople.length;
@@ -2777,11 +2811,12 @@ function renderJobs() {
 
   $('jobOut').innerHTML = `
     <div class="card"><h3>ไฟล์ที่อ่าน</h3><div class="jfiles">${files}</div></div>
+    ${jobConflictHtml(vs, ps, multi)}
     ${jobSummaryHtml(r.summary)}
     <div class="tiles">
       ${tile('รถที่จะบันทึก', nV, vColor('ปฏิบัติงาน'), `คัน · ใหม่ ${cnt(vs, 'new')} · อัปเดต ${cnt(vs, 'add')}${cnt(vs, 'drop') ? ` · ลบ ${cnt(vs, 'drop')}` : ''}`)}
       ${tile('คนที่จะบันทึก', nP, stColor('W'), `คน · ใหม่ ${cnt(ps, 'new')} · อัปเดต ${cnt(ps, 'add')}${cnt(ps, 'drop') ? ` · ลบ ${cnt(ps, 'drop')}` : ''}`)}
-      ${tile('มีสถานะอื่นอยู่แล้ว', cnt(vs, 'other') + cnt(ps, 'other'), null, `รถ ${cnt(vs, 'other')} · คน ${cnt(ps, 'other')} (ไม่ทับ เว้นแต่ติ๊ก)`)}
+      ${tile('ไม่ตรงกับที่กรอกไว้', nC, nC ? cssVar('--bad') : null, `รถ ${vs.filter((e) => e.conflict).length} · คน ${ps.filter((e) => e.conflict).length} (ไม่ทับ เว้นแต่ติ๊ก)`)}
       ${tile('ไม่พบในระบบ', miss, miss ? cssVar('--bad') : null, `รถ ${r.missVehicles.length} · คน ${r.missPeople.length}${r.nonFleet.length ? ` · ไม่ใช่ Fleet SR ${r.nonFleet.length}` : ''}`)}
     </div>
     ${r.left.length ? `<div class="card"><h3>ที่ไม่มีในไฟล์ (ปล่อยว่าง ให้กรอกเอง)</h3>${r.left.map((l) =>
@@ -2834,7 +2869,7 @@ async function jobSave() {
 
 function bindJobs() {
   $('jobFiles').addEventListener('change', (e) => { jobPick(e.target.files); e.target.value = ''; });
-  $('jobDate').addEventListener('change', () => jobPreview());
+  $('jobDate').addEventListener('change', () => { JOB.alertNext = true; jobPreview(); });
   $('jobDateClr').addEventListener('click', () => { $('jobDate').value = ''; jobPreview(); });
   const drop = $('jobDrop');
   ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('drag'); }));

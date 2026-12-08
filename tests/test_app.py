@@ -1022,6 +1022,16 @@ def test_job_replace(client):
     v = {e["key"]: e for e in res["vehicles"]}
     assert v["R01"]["action"] == "other" and v["R02"]["action"] == "new"
     assert vlog("R01")["status"] == "CM" and vlog("R02")["note"] == "ปั๊มZ"
+    assert v["R01"]["conflict"] == "other" and v["R01"]["old"]["by"] == "admin" and v["R01"]["old"]["at"]
+    assert v["R02"]["conflict"] == "" and all(not e["conflict"] for e in res["people"])
+    # โอนคลังฉบับแก้ที่ไม่มี E001 แล้ว แต่ E001 มีหมายเหตุที่พิมพ์เอง -> ยัง W (แจ้งว่าไม่ตรง) / มานี ล้างได้ (ไม่แจ้ง)
+    fc2 = job_file("โอนคลัง-แก้2.xlsx", [jrow("R02", "70-3333", "-", "ปั๊มQ", ref="A2")])
+    res = call(client, "previewJobFiles", [fc2], "").get_json()["result"]
+    p = {e["key"]: e for e in res["people"]}
+    assert p["E001"]["action"] == "drop" and p["E001"]["conflict"] == "manual"
+    assert p["E001"]["entry"] == {**p["E001"]["entry"], "status": "W", "note": "เบิกเงิน"}
+    assert p["ชื่อ:มานี มีนา"]["action"] == "drop" and p["ชื่อ:มานี มีนา"]["conflict"] == ""
+    assert "R01" not in {e["key"] for e in res["vehicles"]}                     # CM อยู่แล้ว ไม่มีอะไรต้องเปลี่ยน
     # บันทึกด้วยเวอร์ชันก่อน (ไม่มี job_items) -> ตรงแล้วแต่ยังไม่ได้จำ -> กดบันทึกเพื่อจำ
     service.save_vehicle_log_multi("admin", [{"date": "2026-12-10", "key": "R02", "head": "70-3333", "status": "ปฏิบัติงาน", "note": "ปั๊มX"}])
     fl = job_file("เก่า.xlsx", [jrow("R02", "70-3333", "-", "ปั๊มX", ref="L1", when="2026-12-10 08:00")])
