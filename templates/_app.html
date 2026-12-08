@@ -2670,7 +2670,8 @@ function bindAssign() {
 // Got 2026-12-08: อัพไฟล์ Excel งานขนส่ง -> รถที่มีในไฟล์ = ปฏิบัติงาน, คน = W, หมายเหตุ = ปลายทาง (ดูก่อนแล้วกดบันทึก)
 const JOB = { files: [], res: null, ck: { v: {}, p: {} }, busy: false };
 const JOB_ACT = {
-  new: ['ใหม่', 'ok'], add: ['เพิ่มปลายทาง', 'ok'], same: ['บันทึกแล้ว', 'has'], other: ['มีสถานะอื่นอยู่ (ไม่ทับ)', 'warn']
+  new: ['ใหม่', 'ok'], add: ['อัปเดตปลายทาง', 'ok'], same: ['บันทึกแล้ว', 'has'], other: ['มีสถานะอื่นอยู่ (ไม่ทับ)', 'warn'],
+  drop: ['ลบ (ไม่มีในไฟล์ใหม่)', 'bad']
 };
 const jobKey = (e) => e.date + '|' + e.key;
 const JOB_TYPE = { 'สถานี': 'ปั๊ม (สถานี)' };   // ชื่อประเภทงานในไฟล์ -> ชื่อที่ทีมเรียก
@@ -2723,7 +2724,7 @@ async function jobPreview(keepChecks) {
   } finally { loading(false); }
 }
 
-const jobOn = (t, e) => { const v = JOB.ck[t][jobKey(e)]; return v == null ? (e.action === 'new' || e.action === 'add') : v; };
+const jobOn = (t, e) => { const v = JOB.ck[t][jobKey(e)]; return v == null ? (e.action === 'new' || e.action === 'add' || e.action === 'drop') : v; };
 
 /** สถานะ (+ หมายเหตุ ถ้าไม่ใช่ปลายทางเดียวกับในไฟล์) · หัวกับหางเหมือนกัน = แสดงบรรทัดเดียว */
 function jobStatusHtml(t, st, note, tst, tnote, hasT, dest) {
@@ -2742,8 +2743,10 @@ function renderJobs() {
   const files = r.files.map((f) => f.error
     ? `<div>📄 <b>${esc(f.name)}</b> · <span class="bad">${esc(f.error)}</span></div>`
     : `<div>📄 <b>${esc(f.name)}</b> · ${esc(f.types.join(', ') || '-')} · ${f.rows} แถว · รถ ${f.vehicles} คัน · พขร. ${f.drivers} คน · วันที่โหลด ${f.dates.map(thDate).join(', ') || '-'}</div>`).join('');
-  const vs = r.vehicles, ps = r.people;
+  const lastSame = (a) => [...a].sort((x, y) => (x.action === 'same') - (y.action === 'same'));   // ที่จะเปลี่ยนขึ้นก่อน ที่บันทึกแล้วไว้ท้าย
+  const vs = lastSame(r.vehicles), ps = lastSame(r.people);
   const nV = vs.filter((e) => e.action !== 'same' && jobOn('v', e)).length, nP = ps.filter((e) => e.action !== 'same' && jobOn('p', e)).length;
+  const nT = vs.filter((e) => e.track).length + ps.filter((e) => e.track).length;   // บันทึกครบแล้ว แต่ยังไม่ได้จำว่ามาจากไฟล์นี้
   const cnt = (a, k) => a.filter((e) => e.action === k).length;
   const miss = r.missVehicles.length + r.missPeople.length;
   const vHasT = (e) => !!String(e.tail || '').replace(/[-\s]/g, '');
@@ -2754,9 +2757,9 @@ function renderJobs() {
       <td class="ck">${same ? '✓' : `<input type="checkbox" data-jck="v" data-k="${esc(jobKey(e))}"${on ? ' checked' : ''} aria-label="บันทึกรถ ${esc(e.vno)}">`}</td>${dcol(e)}
       <td><b>${esc(e.vno)}</b><div class="small">${esc(e.vtype || '')}</div></td>
       <td>${esc(e.head)}${ht ? `<div class="small">หาง ${esc(e.tail)}</div>` : ''}${e.warn ? `<div class="warnline">${esc(e.warn)}</div>` : ''}</td>
-      <td class="dst">${esc(e.dest || '-')}</td>
+      <td class="dst">${e.dest ? esc(e.dest) : '<span class="muted">ไม่มีในไฟล์ใหม่</span>'}</td>
       <td>${e.old ? jobStatusHtml('v', o.status, o.note, o.tstatus, o.tnote, ht) : '<span class="muted">ยังว่าง</span>'}</td>
-      <td><span class="badge ${act[1]}">${act[0]}</span>${same ? '' : `<div style="margin-top:4px">${jobStatusHtml('v', x.status, x.note, x.tstatus, x.tnote, ht, e.dest)}</div>`}</td></tr>`;
+      <td><span class="badge ${act[1]}">${act[0]}</span>${same ? '' : `<div style="margin-top:4px">${x.status || x.tstatus ? jobStatusHtml('v', x.status, x.note, x.tstatus, x.tnote, ht, e.dest) : '<span class="muted">ว่าง (กรอกเอง)</span>'}</div>`}</td></tr>`;
   }).join('');
   const pRows = ps.map((e) => {
     const o = e.old || {}, act = JOB_ACT[e.action], on = jobOn('p', e), same = e.action === 'same', x = e.entry;
@@ -2764,9 +2767,9 @@ function renderJobs() {
       <td class="ck">${same ? '✓' : `<input type="checkbox" data-jck="p" data-k="${esc(jobKey(e))}"${on ? ' checked' : ''} aria-label="บันทึก ${esc(e.name)}">`}</td>${dcol(e)}
       <td><b>${esc(e.name)}</b><div class="small">${esc(e.code || '')}${e.by === 'ชื่อ' ? ' · จับคู่ด้วยชื่อ' : ''}</div>${e.warn ? `<div class="warnline">${esc(e.warn)}</div>` : ''}</td>
       <td>${esc(e.jobVno || '-')}${e.vno && e.jobVno && e.vno !== e.jobVno ? `<div class="small">ประจำรถ ${esc(e.vno)}</div>` : ''}</td>
-      <td class="dst">${esc(e.dest || '-')}</td>
+      <td class="dst">${e.dest ? esc(e.dest) : '<span class="muted">ไม่มีในไฟล์ใหม่</span>'}</td>
       <td>${e.old ? jobStatusHtml('p', o.status, o.note) : '<span class="muted">ยังว่าง</span>'}</td>
-      <td><span class="badge ${act[1]}">${act[0]}</span>${same ? '' : `<div style="margin-top:4px">${jobStatusHtml('p', x.status, x.note, '', '', false, e.dest)}</div>`}</td></tr>`;
+      <td><span class="badge ${act[1]}">${act[0]}</span>${same ? '' : `<div style="margin-top:4px">${x.status ? jobStatusHtml('p', x.status, x.note, '', '', false, e.dest) : '<span class="muted">ว่าง (กรอกเอง)</span>'}</div>`}</td></tr>`;
   }).join('');
   const missRows = (a, t) => a.map((m) => `<tr>${multi ? `<td>${m.date ? esc(shortDay(m.date)) : '-'}</td>` : ''}<td>${t === 'v' ? `<b>${esc(m.vno || '-')}</b> ${esc(m.head || '')}` : `<b>${esc(m.name || '-')}</b> <span class="small">${esc(m.code || '')}</span>`}</td><td class="dst">${esc(m.dest || '-')}</td><td>${esc(m.why)}</td><td class="small">${esc(m.file)}</td></tr>`).join('');
   const tbl = (cls, head, body) => `<div class="tscroll"><table class="t jt ${cls}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -2776,8 +2779,8 @@ function renderJobs() {
     <div class="card"><h3>ไฟล์ที่อ่าน</h3><div class="jfiles">${files}</div></div>
     ${jobSummaryHtml(r.summary)}
     <div class="tiles">
-      ${tile('รถที่จะบันทึก', nV, vColor('ปฏิบัติงาน'), `คัน · ใหม่ ${cnt(vs, 'new')} · เพิ่มปลายทาง ${cnt(vs, 'add')}`)}
-      ${tile('คนที่จะบันทึก', nP, stColor('W'), `คน · ใหม่ ${cnt(ps, 'new')} · เพิ่มปลายทาง ${cnt(ps, 'add')}`)}
+      ${tile('รถที่จะบันทึก', nV, vColor('ปฏิบัติงาน'), `คัน · ใหม่ ${cnt(vs, 'new')} · อัปเดต ${cnt(vs, 'add')}${cnt(vs, 'drop') ? ` · ลบ ${cnt(vs, 'drop')}` : ''}`)}
+      ${tile('คนที่จะบันทึก', nP, stColor('W'), `คน · ใหม่ ${cnt(ps, 'new')} · อัปเดต ${cnt(ps, 'add')}${cnt(ps, 'drop') ? ` · ลบ ${cnt(ps, 'drop')}` : ''}`)}
       ${tile('มีสถานะอื่นอยู่แล้ว', cnt(vs, 'other') + cnt(ps, 'other'), null, `รถ ${cnt(vs, 'other')} · คน ${cnt(ps, 'other')} (ไม่ทับ เว้นแต่ติ๊ก)`)}
       ${tile('ไม่พบในระบบ', miss, miss ? cssVar('--bad') : null, `รถ ${r.missVehicles.length} · คน ${r.missPeople.length}${r.nonFleet.length ? ` · ไม่ใช่ Fleet SR ${r.nonFleet.length}` : ''}`)}
     </div>
@@ -2786,37 +2789,42 @@ function renderJobs() {
        <button type="button" class="btn sm" data-jgo="veh" data-d="${l.date}">🚚 ไปกรอกสถานะรถ</button>
        <button type="button" class="btn sm" data-jgo="att" data-d="${l.date}">📝 ไปกรอกวันทำงาน</button></div>`).join('')}
        <div class="small muted" style="margin-top:6px">นับหลังบันทึกรายการในไฟล์นี้แล้ว (ไม่รวมที่บันทึกไว้ก่อนหน้า)</div></div>` : ''}
-    <div class="card"><h3>รถ (${vs.length} คัน)</h3><div class="sub">ติ๊ก = บันทึก · "มีสถานะอื่นอยู่" เช่น CM / PM จะไม่ทับ ถ้าต้องการทับให้ติ๊กเอง · รถในไฟล์ที่ไม่ใช่ Fleet SR ไม่บันทึก</div>
+    <div class="card"><h3>รถ (${vs.length} คัน)</h3><div class="sub">ติ๊ก = บันทึก · "มีสถานะอื่นอยู่" เช่น CM / PM จะไม่ทับ ถ้าต้องการทับให้ติ๊กเอง · รถในไฟล์ที่ไม่ใช่ Fleet SR ไม่บันทึก · "ลบ" = มาจากไฟล์เก่า แต่ไม่มีในไฟล์ใหม่</div>
       ${vs.length ? tbl('', `<th class="ck">${allCk('v', vs)}</th>${dth}<th>เบอร์รถ</th><th>ทะเบียน</th><th>ปลายทาง → หมายเหตุ</th><th>ตอนนี้</th><th>จะบันทึก</th>`, vRows) : '<div class="muted">ไม่มีรถที่ตรงกับข้อมูลรถ</div>'}</div>
     <div class="card"><h3>คน (${ps.length} คน)</h3><div class="sub">จับคู่ด้วยรหัสพนักงานก่อน ถ้าไม่มีรหัสใช้ชื่อ · ลา / OFF ที่บันทึกไว้แล้วจะไม่ทับ</div>
       ${ps.length ? tbl('', `<th class="ck">${allCk('p', ps)}</th>${dth}<th>ชื่อ</th><th>เบอร์รถ (ในไฟล์)</th><th>ปลายทาง → หมายเหตุ</th><th>ตอนนี้</th><th>จะบันทึก</th>`, pRows) : '<div class="muted">ไม่มีคนที่ตรงกับข้อมูลคน</div>'}</div>
     ${miss || r.nonFleet.length ? `<div class="card"><h3>ไม่บันทึก (ไม่พบในระบบ / ไม่ใช่ Fleet SR)</h3><div class="sub">ถ้าเป็นรถ/คนใหม่ ให้เพิ่มในหน้าข้อมูลรถ/ข้อมูลคนก่อน แล้วอัพไฟล์ใหม่</div>
       ${tbl('', `${dth}<th>รถ / คน</th><th>ปลายทาง</th><th>เหตุผล</th><th>ไฟล์</th>`, missRows(r.missVehicles, 'v') + missRows(r.nonFleet, 'v') + missRows(r.missPeople, 'p'))}</div>` : ''}
-    <div class="jsave"><span class="msg" id="jobMsg">${nV || nP ? `จะบันทึก รถ ${nV} คัน · คน ${nP} คน` : 'ไม่มีรายการที่ต้องบันทึก'}</span>
+    <div class="jsave"><span class="msg" id="jobMsg">${nV || nP ? `จะบันทึก รถ ${nV} คัน · คน ${nP} คน` : nT ? 'ข้อมูลตรงกับไฟล์แล้ว · กดบันทึกเพื่อจำว่ามาจากไฟล์นี้ (อัพไฟล์แก้ไขครั้งหน้าจะแทนให้)' : 'ไม่มีรายการที่ต้องบันทึก'}</span>
       <button type="button" class="btn" id="jobCancel">ล้าง</button>
-      <button type="button" class="btn primary" id="jobSave"${nV || nP ? '' : ' disabled'}>💾 บันทึก รถ ${nV} · คน ${nP}</button></div>`;
+      <button type="button" class="btn primary" id="jobSave"${nV || nP || nT ? '' : ' disabled'}>💾 ${nV || nP ? `บันทึก รถ ${nV} · คน ${nP}` : 'บันทึก'}</button></div>`;
 }
 
 async function jobSave() {
   const r = JOB.res; if (!r || JOB.busy) return;
-  const ve = r.vehicles.filter((e) => e.action !== 'same' && jobOn('v', e)).map((e) => e.entry);
-  const pe = r.people.filter((e) => e.action !== 'same' && jobOn('p', e)).map((e) => e.entry);
-  if (!ve.length && !pe.length) return;
-  const over = r.vehicles.filter((e) => e.action === 'other' && jobOn('v', e)).length + r.people.filter((e) => e.action === 'other' && jobOn('p', e)).length;
-  if (over && !(await askConfirm(`มี ${over} รายการที่จะทับสถานะเดิม (เช่น CM / ลา) ใช่ไหม?`, 'ทับและบันทึก', true))) return;
+  const pick = (t, a) => a.filter((e) => e.action !== 'same' && jobOn(t, e));
+  const pv = pick('v', r.vehicles), pp = pick('p', r.people);
+  if (!pv.length && !pp.length && !r.vehicles.some((e) => e.track) && !r.people.some((e) => e.track)) return;
+  const n = (k) => pv.filter((e) => e.action === k).length + pp.filter((e) => e.action === k).length;
+  const over = n('other'), drop = n('drop');
+  const warn = [over ? `ทับสถานะเดิม (เช่น CM / ลา) ${over} รายการ` : '', drop ? `ลบของไฟล์เก่าที่ไม่มีในไฟล์ใหม่ ${drop} รายการ (กลับเป็นว่าง)` : ''].filter(Boolean);
+  if (warn.length && !(await askConfirm(`จะ${warn.join(' และ')} ใช่ไหม?`, 'ยืนยันและบันทึก', true))) return;
   JOB.busy = true; $('jobSave').disabled = true; $('jobMsg').textContent = 'กำลังบันทึก…';
   try {
-    let hv = 0, hp = 0;
-    if (ve.length) { const x = await call('saveVehicleLogMulti', ve); hxSaved('veh', x.hist); hv = x.saved; }
-    if (pe.length) { const x = await call('saveAttendanceMulti', pe); hxSaved('att', x.hist); hp = x.saved; }
-    // หน้าบันทึกรายวันที่เปิดค้างไว้ตรงกับวันที่ในไฟล์ -> อัปเดตให้เห็นทันที
-    [['veh', ve], ['att', pe]].forEach(([k, es]) => es.forEach((e) => {
+    const x = await call('saveJobUpload', JOB.files, $('jobDate').value || '', pv.map(jobKey), pp.map(jobKey));
+    if (x.veh) hxSaved('veh', x.veh.hist);
+    if (x.att) hxSaved('att', x.att.hist);
+    // หน้าบันทึกรายวันที่เปิดค้างไว้ตรงกับวันที่ในไฟล์ -> อัปเดตให้เห็นทันที (ว่าง = ลบออก)
+    [['veh', x.vEntries], ['att', x.pEntries]].forEach(([k, es]) => es.forEach((e) => {
       if (e.date !== S[k].date) return;
-      S[k].saved[e.key] = { ...(S[k].saved[e.key] || {}), ...e, by: S.boot.user || '' }; delete S[k].edit[e.key];
+      if (!e.status && !e.tstatus) delete S[k].saved[e.key];
+      else S[k].saved[e.key] = { ...(S[k].saved[e.key] || {}), ...e, by: S.boot.user || '' };
+      delete S[k].edit[e.key];
     }));
     renderDay('att'); renderDay('veh');
     S.dash = null; S.cm.cache = {};
-    toast(`บันทึกแล้ว: รถ ${hv} คัน · คน ${hp} คน`);
+    const dv = x.vEntries.filter((e) => !e.status && !e.tstatus).length, dp = x.pEntries.filter((e) => !e.status).length;
+    toast(`บันทึกแล้ว: รถ ${x.vEntries.length - dv} คัน · คน ${x.pEntries.length - dp} คน${dv + dp ? ` · ล้าง ${dv + dp} รายการ` : ''}`);
     await jobPreview();
   } catch (e) {
     $('jobMsg').textContent = 'บันทึกไม่สำเร็จ: ' + errMsg(e); toast('บันทึกไม่สำเร็จ: ' + errMsg(e), true);

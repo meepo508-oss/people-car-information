@@ -4,8 +4,11 @@
 - รถที่อยู่ในไฟล์ (จับคู่ด้วยเบอร์รถ ถ้าไม่เจอใช้ทะเบียนหัว) = ปฏิบัติงาน + หมายเหตุ = ปลายทาง
 - คนที่อยู่ในไฟล์ (จับคู่ด้วยรหัส ถ้าไม่เจอใช้ชื่อ) = W (วันอาทิตย์ = WH) + หมายเหตุ = ปลายทาง
 - ที่ไม่มีในไฟล์ ไม่แตะ (ปล่อยว่างให้กรอกเอง)
-- ที่บันทึกไว้แล้วเป็นสถานะเดียวกัน = เพิ่มปลายทางต่อท้ายหมายเหตุ / เป็นสถานะอื่น (เช่น CM, SL) = ไม่ทับ เว้นแต่ผู้ใช้ติ๊กเอง
-หน้าเว็บบันทึกผ่าน saveVehicleLogMulti / saveAttendanceMulti เดิม (มีประวัติแก้ไข + ส่งไปชีตเหมือนกรอกมือ)
+- ที่บันทึกไว้แล้วเป็นสถานะเดียวกัน = รวมปลายทางในหมายเหตุ / เป็นสถานะอื่น (เช่น CM, SL) = ไม่ทับ เว้นแต่ผู้ใช้ติ๊กเอง
+- อัพไฟล์ใหม่ที่ วันที่ + ประเภทงาน + รอบงาน ซ้ำกับที่เคยอัพ = แทนของเดิม (Got 2026-12-08):
+  ปลายทางจากไฟล์เก่าถูกเอาออก / รถ-คนที่ไม่มีในไฟล์ใหม่ถูกล้าง (เฉพาะที่ยังเป็น ปฏิบัติงาน / W จากไฟล์)
+  จำว่าอะไรมาจากไฟล์ไหนในตาราง job_items / ที่กรอกมือ (สถานะอื่น หรือหมายเหตุที่พิมพ์เอง) ไม่ถูกลบ
+บันทึกผ่าน save() -> service.save_vehicle_log_multi / save_attendance_multi เดิม (มีประวัติแก้ไข + ส่งไปชีตเหมือนกรอกมือ)
 """
 import base64
 import binascii
@@ -13,14 +16,18 @@ import io
 import re
 from datetime import date, datetime
 
-from . import config, db
-from .service import AppError, read_master, str_, validate_date
+from psycopg.types.json import Jsonb
+
+from . import config, db, service
+from .service import AppError, now_, read_master, str_, validate_date
 
 V_OK = "ปฏิบัติงาน"
 P_OK = ("W", "WH")
 MAX_FILES = 10
 MAX_BYTES = 4 * 1024 * 1024          # รวมทุกไฟล์ (Vercel รับคำขอได้ไม่เกิน ~4.5 MB)
 SEP = " / "
+TYPE_ORDER = {"โอนคลัง": 0, "สถานี": 1, "B100": 2}
+NO_TYPE = "ไม่ระบุประเภทงาน"
 
 # หัวตารางในไฟล์งาน (เทียบแบบตัดช่องว่าง/จุด/วงเล็บ) - ต้องมี เบอร์รถ หรือ ทะเบียนหัว
 JOB_HEADERS = {
@@ -168,7 +175,48 @@ def _has_tail(t):
     return bool(str_(t).strip("- "))
 
 
+def _tord(t):
+    return (TYPE_ORDER.get(t.upper() if t.isascii() else t, 9), t)
+
+
+def _split(note):
+    return [x.strip() for x in str_(note).split("/") if x.strip()]
+
+
+def _dests(items):
+    """{(วันที่, ประเภทงาน, รอบ): [(ลำดับ, ปลายทาง)]} -> ปลายทางเรียงตามประเภทงาน / รอบ / ลำดับ (ไม่ซ้ำ)"""
+    out = []
+    for b in sorted(items, key=lambda b: (_tord(b[1]), _num(b[2]))):
+        for _, x in sorted(items[b], key=lambda t: t[0]):
+            if x and x not in out:
+                out.append(x)
+    return out
+
+
+def _part(old_st, old_note, ok, new_st, dl, jobparts):
+    """สถานะ/หมายเหตุใหม่ของ 1 ช่อง (หัว / หาง / คน) หรือ None = มีสถานะอื่นอยู่ (ไม่แตะ)
+    - หมายเหตุที่พิมพ์เอง (ไม่ใช่ปลายทางจากไฟล์) เก็บไว้
+    - ไม่มีงานเหลือ และไม่มีหมายเหตุที่พิมพ์เอง = ล้างช่อง"""
+    if old_st and old_st not in ok:
+        return None
+    man = [x for x in _split(old_note) if x not in jobparts] if old_st else []
+    if not dl and not man:
+        return ("", "")
+    if not jobparts:   # ยังไม่เคยอัพไฟล์ให้ช่องนี้ (กรอกมือ / บันทึกก่อนมีระบบแทน) -> ต่อท้ายของเดิม
+        return (old_st or new_st, _merge_note(SEP.join(man), dl))
+    return (old_st or new_st, _merge_note(SEP.join(dl), man))   # ปลายทางจากไฟล์ก่อน แล้วต่อด้วยที่พิมพ์เอง
+
+
 def preview(files, override_date=""):
+    res = analyze(files, override_date)
+    res.pop("_batches")
+    for e in res["vehicles"] + res["people"]:
+        e.pop("_new")
+        e.pop("_old")
+    return res
+
+
+def analyze(files, override_date=""):
     if not isinstance(files, list) or not files:
         raise AppError("กรุณาเลือกไฟล์ Excel อย่างน้อย 1 ไฟล์")
     if len(files) > MAX_FILES:
@@ -213,7 +261,7 @@ def preview(files, override_date=""):
             p_by_name.setdefault(name_norm(p["name"]), p)
 
     # ---------- อ่านไฟล์ ----------
-    file_info, veh, ppl, miss_v, miss_p, nonfleet, summ = [], {}, {}, {}, {}, {}, {}
+    file_info, veh, ppl, miss_v, miss_p, nonfleet, summ, batches = [], {}, {}, {}, {}, {}, {}, set()
     for name, raw in decoded:
         info = {"name": name, "rows": 0, "types": [], "dates": [], "vehicles": 0, "drivers": 0, "error": ""}
         file_info.append(info)
@@ -234,6 +282,8 @@ def preview(files, override_date=""):
                                                                "why": "ไม่มีวันที่โหลดในไฟล์ (ใส่ช่อง \"ลงวันที่\")"})
                 continue
             dest = r["dest"]
+            batch = (d, r["type"] or NO_TYPE, r["round"])   # อัพซ้ำ batch เดิม = แทนของเดิม
+            batches.add(batch)
             # ---- รถ ----
             v = v_by_no.get(r["vno"]) if r["vno"] else None
             how = "เบอร์รถ"
@@ -252,14 +302,14 @@ def preview(files, override_date=""):
                 else:
                     e = veh.setdefault((d, v["key"]), {"date": d, "key": v["key"], "vno": v["vno"], "head": v["head"],
                                                       "tail": v["tail"], "vtype": v["vtype"], "sup": v["sup"],
-                                                      "dests": [], "files": [], "by": how, "warn": ""})
-                    e["dests"].append((r["seq"], dest))
+                                                      "items": {}, "files": [], "by": how, "warn": ""})
+                    e["items"].setdefault(batch, []).append((r["seq"], dest))
                     if name not in e["files"]:
                         e["files"].append(name)
                     if how == "เบอร์รถ" and r["head"] and plate_norm(r["head"]) != plate_norm(v["head"]):
                         e["warn"] = f"ทะเบียนหัวในไฟล์ {r['head']} ไม่ตรงข้อมูลรถ ({v['head']})"
             # ---- สรุปงาน: คัน / เที่ยว (1 Reference No. = 1 เที่ยว) / จุดส่ง ----
-            sm = summ.setdefault((d, r["type"] or "ไม่ระบุประเภทงาน"), {"v": set(), "t": set(), "s": set()})
+            sm = summ.setdefault((d, r["type"] or NO_TYPE), {"v": set(), "t": set(), "s": set()})
             vid = v["key"] if v else (r["vno"] or plate_norm(r["head"]) or r["head"])
             trip = r["ref"] or (f"{vid}#{r['round']}" if vid else "")
             if vid:
@@ -281,81 +331,119 @@ def preview(files, override_date=""):
                     m["dest"] = _merge_note(m["dest"], [dest])
                     continue
                 e = ppl.setdefault((d, p["key"]), {"date": d, "key": p["key"], "name": p["name"], "code": p["code"],
-                                                  "vno": p["vno"], "jobVno": r["vno"], "dests": [], "files": [],
+                                                  "vno": p["vno"], "jobVno": r["vno"], "items": {}, "files": [],
                                                   "by": how, "warn": ""})
-                e["dests"].append((r["seq"], dest))
+                e["items"].setdefault(batch, []).append((r["seq"], dest))
                 if name not in e["files"]:
                     e["files"].append(name)
                 if how == "รหัส" and pname and name_norm(pname) != name_norm(p["name"]):
                     e["warn"] = f"ชื่อในไฟล์ {pname} ไม่ตรงข้อมูลคน"
         info["vehicles"], info["drivers"] = len(vs), len(ds)
 
-    # ---------- เทียบกับที่บันทึกไว้แล้ว ----------
-    dates = sorted({k[0] for k in veh} | {k[0] for k in ppl})
-    old_v, old_p = {}, {}
+    # ---------- เทียบกับที่บันทึกไว้แล้ว + งานจากไฟล์ที่เคยอัพ ----------
+    dates = sorted({b[0] for b in batches})
+    old_v, old_p, old_items = {}, {}, {}
     if dates:
         for r in db.query("select * from vehicle_log where date = any(%s)", (dates,)):
             old_v[(r["date"], r["key"])] = r
         for r in db.query("select * from attendance where date = any(%s)", (dates,)):
             old_p[(r["date"], r["key"])] = r
+        for r in db.query("select * from job_items where date = any(%s)", (dates,)):
+            old_items.setdefault((r["date"], r["kind"], r["key"]), {})[(r["date"], r["jtype"], r["jround"])] = \
+                [(float(x[0]), str_(x[1])) for x in r["dests"]]
+    # รถ / คน ที่อยู่ในไฟล์เก่า (batch เดียวกัน) แต่ไม่มีในไฟล์ใหม่ -> อาจต้องล้าง
+    vmap, pmap = {v["key"]: v for v in vehicles}, {p["key"]: p for p in people}
+    for (d, kind, key), its in old_items.items():
+        if not any(b in batches for b in its):
+            continue
+        if kind == "v" and (d, key) not in veh and key in vmap:
+            v = vmap[key]
+            veh[(d, key)] = {"date": d, "key": key, "vno": v["vno"], "head": v["head"], "tail": v["tail"],
+                             "vtype": v["vtype"], "sup": v["sup"], "items": {}, "files": [], "by": "", "warn": ""}
+        elif kind == "p" and (d, key) not in ppl and key in pmap:
+            p = pmap[key]
+            ppl[(d, key)] = {"date": d, "key": key, "name": p["name"], "code": p["code"], "vno": p["vno"],
+                             "jobVno": "", "items": {}, "files": [], "by": "", "warn": ""}
 
-    def dest_list(e):
-        out = []
-        for _, x in sorted(e.pop("dests"), key=lambda t: t[0]):
-            if x and x not in out:
-                out.append(x)
-        return out
+    def job_ctx(kind, e):
+        """ปลายทางรวม (ไฟล์ใหม่ + ไฟล์อื่นที่ไม่ได้แทน) และคำที่มาจากไฟล์ (ไว้แยกหมายเหตุที่พิมพ์เอง)"""
+        its = old_items.get((e["date"], kind, e["key"]), {})
+        e["_new"] = e.pop("items")
+        e["_old"] = {b: x for b, x in its.items() if b in batches}
+        dl = _dests({**{b: x for b, x in its.items() if b not in batches}, **e["_new"]})
+        e["dest"] = SEP.join(_dests(e["_new"]))
+        return dl, {w for x in its.values() for _, dd in x for w in _split(dd)}
 
     v_out = []
     for k, e in sorted(veh.items(), key=lambda kv: (kv[0][0], _num(kv[1]["vno"]))):
-        dl = dest_list(e)
+        dl, jp = job_ctx("v", e)
         tail = _has_tail(e["tail"])
         o = old_v.get(k)
+        if not o and not dl:
+            continue
         os_, ot = (config.vst(o["status"]), config.vst(o["tstatus"])) if o else ("", "")
         on, otn = (str_(o["note"]), str_(o["tnote"])) if o else ("", "")
-        others = [s for s in ((os_,) + ((ot,) if tail else ())) if s and s != V_OK]
+        h = _part(os_, on, (V_OK,), V_OK, dl, jp)
+        t = _part(ot, otn, (V_OK,), V_OK, dl, jp) if tail else None
         new = {"date": e["date"], "key": e["key"], "head": e["head"], "tail": e["tail"],
-               "status": V_OK, "note": _merge_note(on if os_ == V_OK else "", dl),
-               "tstatus": V_OK if tail else "", "tnote": _merge_note(otn if ot == V_OK else "", dl) if tail else ""}
-        if not tail and o:   # รถไม่มีหาง แต่เคยบันทึกหางไว้ -> คงไว้
-            new["tstatus"], new["tnote"] = ot, otn
-        force = {**new, "note": SEP.join(dl), "tnote": SEP.join(dl) if tail else new["tnote"]}   # ติ๊กทับสถานะอื่น
-        if not o:
-            act = "new"
-        elif others:
-            act = "other"
+               "status": h[0] if h else os_, "note": h[1] if h else on,
+               "tstatus": t[0] if t else ot, "tnote": t[1] if t else otn}   # รถไม่มีหาง แต่เคยบันทึกหางไว้ -> คงไว้
+        if (h is None or (tail and t is None)) and dl:
+            act = "other"   # ติ๊กทับสถานะอื่น -> ปฏิบัติงาน + ปลายทาง
+            new = {**new, "status": V_OK, "note": SEP.join(dl),
+                   **({"tstatus": V_OK, "tnote": SEP.join(dl)} if tail else {})}
         elif (new["status"], new["note"], new["tstatus"], new["tnote"]) == (os_, on, ot, otn):
+            if not e["_new"]:
+                e["_drop_same"] = True   # ไม่มีในไฟล์ใหม่ และไม่มีอะไรต้องเปลี่ยน (เช่น เปลี่ยนเป็น CM ไปแล้ว)
             act = "same"
         else:
-            act = "add"
-        e.update(dest=SEP.join(dl), action=act, entry=force if act == "other" else new,
+            act = "new" if not o else "add" if dl else "drop"
+        e.update(action=act, entry=new, track=act == "same" and bool(e["_new"]) and not e["_old"],
                  old={"status": os_, "note": on, "tstatus": ot, "tnote": otn, "by": str_(o["by"])} if o else None)
         v_out.append(e)
 
     p_out = []
     for k, e in sorted(ppl.items(), key=lambda kv: (kv[0][0], _num(kv[1]["vno"] or kv[1]["jobVno"]), kv[1]["name"])):
-        dl = dest_list(e)
-        st = "WH" if date.fromisoformat(e["date"]).weekday() == 6 else "W"   # วันอาทิตย์ = WH
+        dl, jp = job_ctx("p", e)
         o = old_p.get(k)
+        if not o and not dl:
+            continue
+        st = "WH" if date.fromisoformat(e["date"]).weekday() == 6 else "W"   # วันอาทิตย์ = WH
         os_, on = (str_(o["status"]), str_(o["note"])) if o else ("", "")
+        h = _part(os_, on, P_OK, st, dl, jp)
         new = {"date": e["date"], "key": e["key"], "name": e["name"], "vno": e["vno"] or e["jobVno"],
-               "status": os_ if os_ in P_OK else st, "note": _merge_note(on if os_ in P_OK else "", dl)}
-        act = "new" if not o else "other" if os_ not in P_OK else "same" if (new["status"], new["note"]) == (os_, on) else "add"
-        if act == "other":   # ติ๊กทับสถานะอื่น (เช่น SL) เป็น W
-            new = {**new, "status": st, "note": SEP.join(dl)}
-        e.update(dest=SEP.join(dl), action=act, entry=new,
+               "status": h[0] if h else os_, "note": h[1] if h else on}
+        if h is None:
+            if not dl:
+                e["_drop_same"] = True
+                act = "same"
+            else:
+                act = "other"   # ติ๊กทับสถานะอื่น (เช่น SL) เป็น W
+                new = {**new, "status": st, "note": SEP.join(dl)}
+        elif (new["status"], new["note"]) == (os_, on):
+            if not e["_new"]:
+                e["_drop_same"] = True
+            act = "same"
+        else:
+            act = "new" if not o else "add" if dl else "drop"
+        e.update(action=act, entry=new, track=act == "same" and bool(e["_new"]) and not e["_old"],
                  old={"status": os_, "note": on, "by": str_(o["by"])} if o else None)
         p_out.append(e)
+    # ไม่มีในไฟล์ใหม่ และไม่ต้องเปลี่ยนอะไร -> ไม่ต้องแสดง (แต่ save() ยังลบงานเก่าใน job_items ให้)
+    hidden_v = [e for e in v_out if e.pop("_drop_same", False)]
+    hidden_p = [e for e in p_out if e.pop("_drop_same", False)]
+    v_out = [e for e in v_out if e not in hidden_v]
+    p_out = [e for e in p_out if e not in hidden_p]
 
     # รถ Fleet SR / คน ที่ไม่มีในไฟล์ และยังไม่ได้บันทึก (ต้องกรอกเอง) ต่อวัน
     fleet_keys = [v["key"] for v in vehicles if v["fleet"]]
     left = []
+    after_v = {(e["date"], e["key"]): bool(e["entry"]["status"] or e["entry"]["tstatus"]) for e in v_out}
+    after_p = {(e["date"], e["key"]): bool(e["entry"]["status"]) for e in p_out}
     for d in dates:
-        in_v = {k[1] for k in veh if k[0] == d}
-        in_p = {k[1] for k in ppl if k[0] == d}
         left.append({"date": d,
-                     "vehicles": sum(1 for k in fleet_keys if k not in in_v and (d, k) not in old_v),
-                     "people": sum(1 for p in people if p["key"] not in in_p and (d, p["key"]) not in old_p)})
+                     "vehicles": sum(1 for k in fleet_keys if not after_v.get((d, k), (d, k) in old_v)),
+                     "people": sum(1 for p in people if not after_p.get((d, p["key"]), (d, p["key"]) in old_p))})
 
     # สรุปจำนวนรถ / เที่ยว / จุดส่ง ต่อวัน ต่อประเภทงาน (นับทุกคันในไฟล์ รวมรถที่ไม่บันทึก)
     order = {"โอนคลัง": 0, "สถานี": 1, "B100": 2}
@@ -371,7 +459,44 @@ def preview(files, override_date=""):
     by_date = lambda m: sorted(m.values(), key=lambda x: (x["date"], _num(x.get("vno", "")), x.get("name", "")))  # noqa: E731
     return {"files": file_info, "dates": dates, "vehicles": v_out, "people": p_out,
             "missVehicles": by_date(miss_v), "missPeople": by_date(miss_p), "nonFleet": by_date(nonfleet),
-            "left": left, "fleetTotal": len(fleet_keys), "peopleTotal": len(people), "summary": summary}
+            "left": left, "fleetTotal": len(fleet_keys), "peopleTotal": len(people), "summary": summary,
+            "_batches": sorted(batches)}
+
+
+def save(user, files, override_date, vkeys, pkeys):
+    """บันทึกรายการที่ติ๊ก (คำนวณใหม่จากไฟล์ที่เซิร์ฟเวอร์ ไม่เชื่อค่าจากหน้าเว็บ) + จำงานของ batch นี้ใน job_items
+    job_items ของ batch ในไฟล์ (วันที่ + ประเภทงาน + รอบ) ถูกแทนทั้งชุด:
+    - ที่บันทึก / ตรงอยู่แล้ว = งานจากไฟล์ใหม่
+    - ที่ไม่ติ๊ก (อัปเดต / ลบ) = คงงานเก่าไว้ (หมายเหตุยังเป็นของเดิม) / ที่เหลือ = ไม่มี"""
+    if not isinstance(vkeys, list) or not isinstance(pkeys, list):
+        raise AppError("รูปแบบข้อมูลไม่ถูกต้อง")
+    res = analyze(files, override_date)
+    vk, pk = {str_(x) for x in vkeys}, {str_(x) for x in pkeys}
+    jk = lambda e: f'{e["date"]}|{e["key"]}'  # noqa: E731
+    ve = [e for e in res["vehicles"] if e["action"] != "same" and jk(e) in vk]
+    pe = [e for e in res["people"] if e["action"] != "same" and jk(e) in pk]
+    at = now_()
+    rows = []
+    for kind, lst, picked in (("v", res["vehicles"], ve), ("p", res["people"], pe)):
+        ids = {id(x) for x in picked}
+        for e in lst:
+            its = e["_new"] if e["action"] == "same" or id(e) in ids else e["_old"] if e["action"] in ("add", "drop") else {}
+            for (d, t, rd), x in its.items():
+                rows.append((d, t, rd, kind, e["key"], Jsonb([[a, b] for a, b in x]), user, at))
+    out = {"veh": None, "att": None, "vEntries": [e["entry"] for e in ve], "pEntries": [e["entry"] for e in pe]}
+    with db.transaction():
+        for d, t, rd in res["_batches"]:
+            db.execute("delete from job_items where date=%s and jtype=%s and jround=%s", (d, t, rd))
+        if rows:
+            with db.conn().cursor() as cur:
+                cur.executemany("""insert into job_items (date, jtype, jround, kind, key, dests, by, at)
+                                   values (%s,%s,%s,%s,%s,%s,%s,%s)
+                                   on conflict (date, jtype, jround, kind, key) do update set dests=excluded.dests""", rows)
+        if ve:
+            out["veh"] = service.save_vehicle_log_multi(user, [dict(e["entry"]) for e in ve])
+        if pe:
+            out["att"] = service.save_attendance_multi(user, [dict(e["entry"]) for e in pe])
+    return out
 
 
 def _num(s):

@@ -118,6 +118,7 @@ API = {
     "assignDriver": lambda r, key, name: service.assign_driver(_u(), r, key, name),
     "getSyncStatus": lambda: service.sync_status(),
     "previewJobFiles": lambda files, d=None: jobs.preview(files, d or ""),
+    "saveJobUpload": lambda files, d, vk, pk: jobs.save(_u(), files, d or "", vk, pk),
 }
 
 

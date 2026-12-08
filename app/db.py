@@ -67,6 +67,15 @@ create table if not exists edit_history (
   n int not null default 1
 );
 create index if not exists edit_history_cell on edit_history (kind, date, key);
+-- งานจากไฟล์ที่อัพ (แท็บ อัพงานการทำงาน) ไว้รู้ว่าปลายทาง / สถานะไหนมาจากไฟล์ เมื่ออัพไฟล์ batch เดิมซ้ำจะแทนของเดิม
+create table if not exists job_items (
+  date text not null, jtype text not null, jround text not null default '',
+  kind text not null,               -- 'v' รถ | 'p' คน
+  key text not null,
+  dests jsonb not null,             -- [[ลำดับปลายทาง, ปลายทาง], ...]
+  by text not null default '', at text not null default '',
+  primary key (date, jtype, jround, kind, key)
+);
 create table if not exists sync_queue (
   id bigserial primary key,
   op text not null,

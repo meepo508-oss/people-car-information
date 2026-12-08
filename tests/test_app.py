@@ -959,6 +959,80 @@ def test_job_upload(client):
     assert "วันที่" in call(client, "previewJobFiles", [f2], "13/12/2026").get_json()["error"]
 
 
+def test_job_replace(client):
+    """อัพไฟล์ batch เดิม (วันที่ + ประเภทงาน + รอบ) ซ้ำ = แทนของเดิม ไม่แตะที่กรอกมือ"""
+    from psycopg.types.json import Jsonb
+    for k in ("R01", "R02"):
+        r = db.one("select cells from master_rows where kind='vehicles' and key=%s", (k,))
+        cells = list(r["cells"]) + [""] * 10
+        cells[8] = "Fleet SR"
+        db.execute("update master_rows set cells=%s where kind='vehicles' and key=%s", (Jsonb(cells), k))
+    login(client)
+    service.save_attendance_multi("admin", [{"date": "2026-12-08", "key": "E002", "name": "สมศักดิ์ รักงาน", "status": "SL", "note": "ป่วย"}])
+    vlog = lambda k: service.get_vehicle_log("2026-12-08").get(k)  # noqa: E731
+    att = lambda k: service.get_attendance("2026-12-08").get(k)    # noqa: E731
+    def run(files, d="", skip=()):
+        res = call(client, "previewJobFiles", files, d).get_json()["result"]
+        jk = lambda e: f'{e["date"]}|{e["key"]}'  # noqa: E731
+        vk = [jk(e) for e in res["vehicles"] if e["action"] in ("new", "add", "drop") and e["key"] not in skip]
+        pk = [jk(e) for e in res["people"] if e["action"] in ("new", "add", "drop") and e["key"] not in skip]
+        j = call(client, "saveJobUpload", files, d, vk, pk).get_json()
+        assert j["ok"], j
+        return res, j["result"]
+
+    # A: โอนคลัง รอบ 1
+    fa = job_file("โอนคลัง.xlsx", [jrow("R01", "กท70-1111", "70-2222", "คลังB", seq=2.0, c1="E001", ref="A1"),
+                                   jrow("R01", "กท70-1111", "70-2222", "คลังA", seq=1.0, c1="E001", ref="A1"),
+                                   jrow("R02", "70-3333", "-", "ปั๊มX", n1="มานี มีนา", ref="A2")])
+    res, out = run([fa])
+    assert {e["key"]: e["action"] for e in res["vehicles"]} == {"R01": "new", "R02": "new"}
+    assert vlog("R01")["note"] == "คลังA / คลังB" and vlog("R01")["tnote"] == "คลังA / คลังB"
+    assert vlog("R02")["note"] == "ปั๊มX" and att("E001")["note"] == "คลังA / คลังB" and att("ชื่อ:มานี มีนา")["status"] == "W"
+    assert out["veh"]["saved"] == 2 and len(out["pEntries"]) == 2
+    # B: สถานี รอบ 1 (คนละประเภทงาน) = รวมปลายทาง ไม่แทน
+    fb = job_file("สถานี.xlsx", [jrow("R01", "กท70-1111", "70-2222", "ปั๊มY", c1="E001", ref="B1", typ="สถานี")])
+    res, _ = run([fb])
+    assert res["vehicles"][0]["action"] == "add"
+    assert vlog("R01")["note"] == "คลังA / คลังB / ปั๊มY" and att("E001")["note"] == "คลังA / คลังB / ปั๊มY"
+    # หมายเหตุที่พิมพ์เอง
+    service.save_attendance_multi("admin", [{**att("E001"), "date": "2026-12-08", "key": "E001", "note": "คลังA / คลังB / ปั๊มY / เบิกเงิน"}])
+    # C: โอนคลัง รอบ 1 ฉบับแก้ = แทนของเดิม (R02 / มานี ไม่มีแล้ว) · ไม่ติ๊กมานี
+    fc = job_file("โอนคลัง-แก้.xlsx", [jrow("R01", "กท70-1111", "70-2222", "คลังC", c1="E001", ref="A1")])
+    res, out = run([fc], skip=("ชื่อ:มานี มีนา",))
+    v = {e["key"]: e for e in res["vehicles"]}
+    p = {e["key"]: e for e in res["people"]}
+    assert v["R01"]["action"] == "add" and v["R01"]["entry"]["note"] == "คลังC / ปั๊มY"
+    assert v["R02"]["action"] == "drop" and v["R02"]["dest"] == "" and v["R02"]["entry"]["status"] == ""
+    assert p["E001"]["entry"]["note"] == "คลังC / ปั๊มY / เบิกเงิน"          # ที่พิมพ์เองยังอยู่
+    assert p["ชื่อ:มานี มีนา"]["action"] == "drop" and "E002" not in p      # SL ที่กรอกมือไม่เกี่ยว
+    assert res["summary"][0]["rows"] == [{"type": "โอนคลัง", "vehicles": 1, "trips": 1, "stops": 1}]
+    assert vlog("R01")["note"] == "คลังC / ปั๊มY" and vlog("R02") is None            # R02 ถูกล้าง
+    assert att("ชื่อ:มานี มีนา")["note"] == "ปั๊มX" and att("E002")["status"] == "SL"   # ไม่ติ๊ก = คงเดิม
+    assert out["veh"]["deleted"] == 1 and [e["status"] for e in out["vEntries"] if e["key"] == "R02"] == [""]
+    keys = {(r["kind"], r["key"]) for r in db.query("select kind, key from job_items where jtype='โอนคลัง'")}
+    assert keys == {("v", "R01"), ("p", "E001"), ("p", "ชื่อ:มานี มีนา")}
+    # อัพซ้ำไฟล์เดิม = ตรงแล้ว / มานี ยังรอลบ
+    res = call(client, "previewJobFiles", [fc], "").get_json()["result"]
+    assert [e["action"] for e in res["vehicles"]] == ["same"] and not res["vehicles"][0]["track"]
+    assert {e["key"]: e["action"] for e in res["people"]} == {"E001": "same", "ชื่อ:มานี มีนา": "drop"}
+    # รถเปลี่ยนเป็น CM เองแล้ว อัพ สถานี ฉบับแก้ที่ไม่มี R01 -> ไม่ทับ CM (มีสถานะอื่นอยู่)
+    service.save_vehicle_log_multi("admin", [{**vlog("R01"), "date": "2026-12-08", "key": "R01", "status": "CM", "tstatus": "CM"}])
+    fb2 = job_file("สถานี-แก้.xlsx", [jrow("R02", "70-3333", "-", "ปั๊มZ", ref="B2", typ="สถานี")])
+    res, _ = run([fb2])
+    v = {e["key"]: e for e in res["vehicles"]}
+    assert v["R01"]["action"] == "other" and v["R02"]["action"] == "new"
+    assert vlog("R01")["status"] == "CM" and vlog("R02")["note"] == "ปั๊มZ"
+    # บันทึกด้วยเวอร์ชันก่อน (ไม่มี job_items) -> ตรงแล้วแต่ยังไม่ได้จำ -> กดบันทึกเพื่อจำ
+    service.save_vehicle_log_multi("admin", [{"date": "2026-12-10", "key": "R02", "head": "70-3333", "status": "ปฏิบัติงาน", "note": "ปั๊มX"}])
+    fl = job_file("เก่า.xlsx", [jrow("R02", "70-3333", "-", "ปั๊มX", ref="L1", when="2026-12-10 08:00")])
+    res = call(client, "previewJobFiles", [fl], "").get_json()["result"]
+    assert res["vehicles"][0]["action"] == "same" and res["vehicles"][0]["track"]
+    assert call(client, "saveJobUpload", [fl], "", [], []).get_json()["ok"]
+    assert not call(client, "previewJobFiles", [fl], "").get_json()["result"]["vehicles"][0]["track"]
+    # ผิดรูปแบบ
+    assert "รูปแบบ" in call(client, "saveJobUpload", [fl], "", "x", []).get_json()["error"]
+
+
 def test_job_parse_formats():
     from app import jobs
     assert jobs._date("08/12/2569 09:00") == "2026-12-08" and jobs._date("2026-12-08") == "2026-12-08"
