@@ -865,3 +865,99 @@ def test_user_renames(client, monkeypatch):
     monkeypatch.setattr(config, "DASH_USERS", "Maintenance:m1,Maintenance NK:n2,Maintenance SR:s3")
     u = config.users()
     assert u["Maintenance NK"] == "n2" and u["Maintenance SR"] == "s3" and "Maintenance" not in u
+
+
+# ---------------------------------------------------------------- อัพงานการทำงาน รถ/คน (Got 2026-12-08)
+JOB_HEAD = ["ประเภทงาน", "รอบงาน", "Reference No.", "วันที่เวลาโหลด (Planned)", "ต้นทาง", "วันที่เวลาจัดส่ง (Planned)",
+            "ลำดับปลายทาง", "รหัสปลายทาง", "ปลายทาง", "คลังรับผิดชอบ", "เบอร์รถ", "ทะเบียนหัว", "ทะเบียนหาง",
+            "ชื่อพขร. 1", "ชื่อพขร. 2", "รหัสพขร. 1", "รหัสพขร. 2", "เบอร์โทรพขร. 1", "เบอร์โทรพขร. 2", "จำนวนพขร."]
+
+
+def job_file(name, rows):
+    import base64
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(JOB_HEAD)
+    for r in rows:
+        ws.append(r)
+    b = io.BytesIO()
+    wb.save(b)
+    return {"name": name, "data": base64.b64encode(b.getvalue()).decode()}
+
+
+def jrow(vno, head, tail, dest, seq=1.0, n1="", n2="", c1=None, c2=None, when="2026-12-08 09:00"):
+    from datetime import datetime
+    w = datetime.fromisoformat(when) if when else None
+    return ["โอนคลัง", 1, "REF", w, "TOP", w, seq, "Z01", dest, "Fleet SR", vno, head, tail, n1, n2, c1, c2, "", "", 2]
+
+
+def test_job_upload(client):
+    from psycopg.types.json import Jsonb
+    r = db.one("select cells from master_rows where kind='vehicles' and key='R01'")
+    cells = list(r["cells"]) + [""] * 10
+    cells[8] = "Fleer SR"   # R01 อยู่กลุ่ม Fleet SR, R02 ไม่ใช่
+    db.execute("update master_rows set cells=%s where kind='vehicles' and key='R01'", (Jsonb(cells),))
+    login(client)
+    service.save_attendance_multi("admin", [{"date": "2026-12-08", "key": "E002", "name": "สมศักดิ์ รักงาน", "status": "SL", "note": "ป่วย"}])
+    f1 = job_file("2026-12-08_โอนคลัง.xlsx", [
+        jrow("R01", "กท70-1111", "70-2222", "คลังขอนแก่น", seq=2.0, n1="สมชาย ใจดี", c1="E001"),
+        jrow(None, "กท70-1111", "70-2222", "คลังปักธงชัย", seq=1.0, n1="สมชาย ใจดี", c1="E001",
+             n2="นาย สมศักดิ์ รักงาน"),                       # ไม่มีเบอร์รถ -> หาด้วยทะเบียนหัว / คนไม่มีรหัส -> หาด้วยชื่อ
+        jrow("R02", "70-3333", "-", "ปั๊มศรีราชา", n1="มานี มีนา"),   # R02 ไม่ใช่ Fleet SR -> ไม่บันทึกรถ (คนบันทึก)
+        jrow(999.0, "กท70-9999", "70-0000", "คลังลำปาง", n1="คนนอก ระบบ", c1=99999.0),
+        jrow("R01", "", "", "ไม่มีวันที่", when=None),
+    ])
+    bad = {"name": "ไม่ใช่excel.xlsx", "data": "aGVsbG8="}
+    j = call(client, "previewJobFiles", [f1, bad], "").get_json()
+    assert j["ok"], j
+    res = j["result"]
+    assert res["files"][1]["error"] and res["files"][0]["rows"] == 5 and res["dates"] == ["2026-12-08"]
+    [v] = res["vehicles"]
+    assert v["key"] == "R01" and v["action"] == "new" and v["dest"] == "คลังปักธงชัย / คลังขอนแก่น"
+    assert v["entry"] == {"date": "2026-12-08", "key": "R01", "head": "70-1111", "tail": "70-2222", "status": "ปฏิบัติงาน",
+                          "note": "คลังปักธงชัย / คลังขอนแก่น", "tstatus": "ปฏิบัติงาน", "tnote": "คลังปักธงชัย / คลังขอนแก่น"}
+    assert [m["vno"] for m in res["nonFleet"]] == ["R02"]
+    assert {m["vno"] for m in res["missVehicles"]} == {"999", "R01"}            # 999 ไม่มีในข้อมูลรถ / แถวไม่มีวันที่
+    assert any("วันที่" in m["why"] for m in res["missVehicles"])
+    ppl = {p["key"]: p for p in res["people"]}
+    assert ppl["E001"]["action"] == "new" and ppl["E001"]["entry"]["status"] == "W" and ppl["E001"]["by"] == "รหัส"
+    assert ppl["E001"]["entry"]["note"] == "คลังปักธงชัย / คลังขอนแก่น" and ppl["E001"]["entry"]["vno"] == "R01"
+    assert ppl["E002"]["action"] == "other" and ppl["E002"]["by"] == "ชื่อ" and ppl["E002"]["old"]["status"] == "SL"
+    assert ppl["E002"]["entry"]["status"] == "W"                                  # ถ้าติ๊กทับ
+    assert ppl["ชื่อ:มานี มีนา"]["entry"]["note"] == "ปั๊มศรีราชา"
+    assert [m["code"] for m in res["missPeople"]] == ["99999"]
+    assert res["left"] == [{"date": "2026-12-08", "vehicles": 0, "people": 0}]
+    # บันทึก (หน้าเว็บส่งเฉพาะที่ติ๊ก: ใหม่) แล้วอ่านใหม่ = บันทึกแล้ว
+    assert call(client, "saveVehicleLogMulti", [v["entry"]]).get_json()["ok"]
+    assert call(client, "saveAttendanceMulti", [ppl["E001"]["entry"]]).get_json()["ok"]
+    assert service.get_vehicle_log("2026-12-08")["R01"]["note"] == "คลังปักธงชัย / คลังขอนแก่น"
+    res = call(client, "previewJobFiles", [f1], "").get_json()["result"]
+    assert res["vehicles"][0]["action"] == "same" and {p["key"]: p["action"] for p in res["people"]}["E001"] == "same"
+    # ไฟล์ที่ 2 วันเดียวกัน = เพิ่มปลายทางต่อท้าย ไม่ลบของเดิม
+    f2 = job_file("2026-12-08_สถานี.xlsx", [jrow("R01", "กท70-1111", "70-2222", "ลำปาง", c1=None, n1="สมชาย ใจดี")])
+    res = call(client, "previewJobFiles", [f2], "").get_json()["result"]
+    assert res["vehicles"][0]["action"] == "add"
+    assert res["vehicles"][0]["entry"]["note"] == "คลังปักธงชัย / คลังขอนแก่น / ลำปาง"
+    assert res["people"][0]["action"] == "add" and res["people"][0]["entry"]["note"] == "คลังปักธงชัย / คลังขอนแก่น / ลำปาง"
+    # รถมีสถานะอื่นอยู่ (CM) -> ไม่ทับ เว้นแต่ติ๊ก
+    service.save_vehicle_log_multi("admin", [{"date": "2026-12-09", "key": "R01", "status": "CM", "note": "ซ่อมแอร์"}])
+    res = call(client, "previewJobFiles", [f2], "2026-12-09").get_json()["result"]
+    assert res["vehicles"][0]["action"] == "other" and res["vehicles"][0]["old"]["status"] == "CM"
+    assert res["vehicles"][0]["entry"]["status"] == "ปฏิบัติงาน" and res["vehicles"][0]["entry"]["note"] == "ลำปาง"
+    # ลงวันที่เอง เป็นวันอาทิตย์ -> คน = WH
+    res = call(client, "previewJobFiles", [f2], "2026-12-13").get_json()["result"]
+    assert res["dates"] == ["2026-12-13"] and res["people"][0]["entry"]["status"] == "WH"
+    assert call(client, "saveAttendanceMulti", [res["people"][0]["entry"]]).get_json()["ok"]
+    # ผิดรูปแบบ
+    assert "อย่างน้อย" in call(client, "previewJobFiles", [], "").get_json()["error"]
+    assert "วันที่" in call(client, "previewJobFiles", [f2], "13/12/2026").get_json()["error"]
+
+
+def test_job_parse_formats():
+    from app import jobs
+    assert jobs._date("08/12/2569 09:00") == "2026-12-08" and jobs._date("2026-12-08") == "2026-12-08"
+    assert jobs._date("") == "" and jobs._date("31/02/2026") == ""
+    assert jobs.plate_norm("กท700-3209") == jobs.plate_norm("700-3209") == "7003209"
+    assert jobs.code_norm("63000352.0") == "63000352" and jobs.code_norm("0176151") == "176151"
+    assert jobs._merge_note("A / B", ["B", "C"]) == "A / B / C"

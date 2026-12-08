@@ -29,6 +29,7 @@
       <button data-tab="people"><span class="ic" aria-hidden="true">👤</span>ข้อมูลคน</button>
       <button data-tab="vehicles"><span class="ic" aria-hidden="true">🚛</span>ข้อมูลรถ</button>
       <button data-tab="assign"><span class="ic" aria-hidden="true">🔄</span>พขร.ประจำรถ</button>
+      <button data-tab="jobs"><span class="ic" aria-hidden="true">📤</span>อัพงานการทำงาน รถ/คน</button>
     </nav>
   </header>
 
@@ -170,6 +171,25 @@
       <div class="list" id="aList"></div>
       <datalist id="aNames"></datalist>
       <datalist id="aVnos"></datalist>
+    </section>
+
+    <!-- ============ อัพงานการทำงาน รถ/คน ============ -->
+    <section id="tab-jobs" class="hidden">
+      <div class="card jobpick" id="jobDrop">
+        <h3>อัพงานการทำงาน รถ/คน</h3>
+        <div class="sub">อัพไฟล์ Excel งานขนส่ง (เช่น B100 / สถานี / โอนคลัง · เลือกได้หลายไฟล์พร้อมกัน) แล้วระบบจะเติมให้:
+          <b>รถ</b> ที่มีเบอร์รถ/ทะเบียนในไฟล์ = <b>ปฏิบัติงาน</b> · <b>คน</b> ที่มีรหัส/ชื่อในไฟล์ = <b>W</b> (วันอาทิตย์ = WH) · หมายเหตุ = <b>ปลายทาง</b>
+          · รถ/คนที่ไม่มีในไฟล์ ปล่อยว่างไว้ให้กรอกเอง · ดูรายการก่อน แล้วกดบันทึก</div>
+        <div class="jobform">
+          <label class="btn primary jfile">📂 เลือกไฟล์ Excel<input type="file" id="jobFiles" multiple accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+          <span id="jobNames" class="muted">ยังไม่ได้เลือกไฟล์ (หรือลากไฟล์มาวางตรงนี้)</span>
+          <span class="grow"></span>
+          <label class="jdate">ลงวันที่ <input type="date" id="jobDate"></label>
+          <button type="button" class="btn sm hidden" id="jobDateClr">ใช้วันที่ในไฟล์</button>
+        </div>
+        <div class="muted jhint" id="jobDateHint">ไม่ใส่วันที่ = ใช้ "วันที่เวลาโหลด" ในไฟล์</div>
+      </div>
+      <div id="jobOut"></div>
     </section>
   </main>
 

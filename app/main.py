@@ -9,7 +9,7 @@ from functools import wraps
 from flask import (Flask, Response, abort, jsonify, redirect, render_template, request, session,
                    url_for)
 
-from . import config, service, sync
+from . import config, jobs, service, sync
 from .service import AppError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -117,6 +117,7 @@ API = {
     "deleteAssignVehicle": lambda v, keys: _admin_only(service.delete_assign_vehicle, _u(), v, keys),
     "assignDriver": lambda r, key, name: service.assign_driver(_u(), r, key, name),
     "getSyncStatus": lambda: service.sync_status(),
+    "previewJobFiles": lambda files, d=None: jobs.preview(files, d or ""),
 }
 
 

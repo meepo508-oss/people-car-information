@@ -616,4 +616,32 @@ table.rsum tr.sep td{border-top:2px solid var(--line-strong)}
 /* Driver ratio ตามกลุ่มรถ */
 table.rgrp tr.g td{font-weight:700;background:var(--surface-2);border-top:2px solid var(--line-strong)}
 table.rgrp tr.s td:first-child{padding-left:28px;color:var(--ink-2)}
+
+/* ---------- อัพงานการทำงาน รถ/คน ---------- */
+nav.tabs button[data-tab="jobs"]:not(.on){background:var(--tab-3)}
+@media (min-width:900px){nav.tabs button[data-tab="jobs"]{white-space:normal;text-align:left;line-height:1.3}}
+.jobpick.drag{outline:3px dashed var(--accent);outline-offset:-6px}
+.jobform{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.jobform .grow{flex:1}
+.jfile{position:relative;overflow:hidden;cursor:pointer}
+.jfile input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}
+.jdate input{font:inherit;padding:4px 8px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink)}
+.jhint{font-size:13px;margin-top:6px}
+.jfiles{display:flex;flex-direction:column;gap:4px;font-size:14px}
+.jfiles .bad{color:var(--bad);font-weight:600}
+.jleft{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;padding:4px 0}
+.jleft+.jleft{border-top:1px solid var(--line)}
+table.jt td{vertical-align:top}
+table.jt td.ck,table.jt th.ck{width:34px;text-align:center}
+table.jt input[type=checkbox]{width:18px;height:18px;cursor:pointer}
+table.jt tr.off td{opacity:.55}
+table.jt tr.same td{color:var(--ink-2)}
+table.jt .dst{min-width:160px;max-width:340px;white-space:normal}
+table.jt .stp{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+table.jt .small{font-size:12px;color:var(--ink-2)}
+table.jt .warnline{font-size:12px;color:var(--bad)}
+.jsave{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end;
+  padding:10px 14px;margin:0 -2px 10px;background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;box-shadow:var(--shadow)}
+.jsave .msg{flex:1;font-size:14px;color:var(--ink-2)}
+@media (max-width:600px){.jobform .grow{display:none}table.jt .dst{min-width:120px}.jsave .msg{flex:1 1 100%}}
 </style>

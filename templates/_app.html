@@ -2666,12 +2666,177 @@ function bindAssign() {
   });
 }
 
+/* ============================== อัพงานการทำงาน รถ/คน ============================== */
+// Got 2026-12-08: อัพไฟล์ Excel งานขนส่ง -> รถที่มีในไฟล์ = ปฏิบัติงาน, คน = W, หมายเหตุ = ปลายทาง (ดูก่อนแล้วกดบันทึก)
+const JOB = { files: [], res: null, ck: { v: {}, p: {} }, busy: false };
+const JOB_ACT = {
+  new: ['ใหม่', 'ok'], add: ['เพิ่มปลายทาง', 'ok'], same: ['บันทึกแล้ว', 'has'], other: ['มีสถานะอื่นอยู่ (ไม่ทับ)', 'warn']
+};
+const jobKey = (e) => e.date + '|' + e.key;
+
+function readAsB64(f) {
+  return new Promise((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',').pop());
+    r.onerror = () => bad(new Error('อ่านไฟล์ ' + f.name + ' ไม่ได้'));
+    r.readAsDataURL(f);
+  });
+}
+
+async function jobPick(list) {
+  const fs = [...(list || [])].filter((f) => /\.xls[xm]$/i.test(f.name));
+  if (!fs.length) { if (list && list.length) toast('รองรับเฉพาะไฟล์ Excel (.xlsx)', true); return; }
+  if (fs.reduce((a, f) => a + f.size, 0) > 4 * 1024 * 1024) return toast('ไฟล์ใหญ่เกินไป (รวมกันได้ไม่เกิน 4 MB)', true);
+  try {
+    JOB.files = await Promise.all(fs.slice(0, 10).map(async (f) => ({ name: f.name, data: await readAsB64(f) })));
+  } catch (e) { return toast(errMsg(e), true); }
+  $('jobNames').textContent = JOB.files.map((f) => f.name).join(', ');
+  await jobPreview();
+}
+
+async function jobPreview(keepChecks) {
+  if (!JOB.files.length) { $('jobOut').innerHTML = ''; return; }
+  const d = $('jobDate').value || '';
+  $('jobDateClr').classList.toggle('hidden', !d);
+  $('jobDateHint').textContent = d ? `ทุกแถวในไฟล์จะลงวันที่ ${thDate(d)} (${TH_DOW[dow(d)]})` : 'ไม่ใส่วันที่ = ใช้ "วันที่เวลาโหลด" ในไฟล์';
+  loading(true, 'กำลังอ่านไฟล์…');
+  try {
+    JOB.res = await call('previewJobFiles', JOB.files, d);
+    if (!keepChecks) JOB.ck = { v: {}, p: {} };
+    renderJobs();
+  } catch (e) {
+    JOB.res = null; $('jobOut').innerHTML = `<div class="card"><b style="color:var(--bad)">อ่านไฟล์ไม่สำเร็จ:</b> ${esc(errMsg(e))}</div>`;
+  } finally { loading(false); }
+}
+
+const jobOn = (t, e) => { const v = JOB.ck[t][jobKey(e)]; return v == null ? (e.action === 'new' || e.action === 'add') : v; };
+
+/** สถานะ (+ หมายเหตุ ถ้าไม่ใช่ปลายทางเดียวกับในไฟล์) · หัวกับหางเหมือนกัน = แสดงบรรทัดเดียว */
+function jobStatusHtml(t, st, note, tst, tnote, hasT, dest) {
+  if (!st && !tst) return '<span class="muted">-</span>';
+  const one = (s, n, lbl) => s ? `<div><span class="stp"><span class="dot" style="background:${t === 'v' ? vColor(s) : stColor(s)}"></span>${lbl}${esc(s)}</span>${n && n !== dest ? ` <span class="small">${esc(n)}</span>` : ''}</div>` : '';
+  if (t !== 'v') return one(st, note, '');
+  if (hasT && st === tst && (note || '') === (tnote || '')) return one(st, note, 'หัว+หาง ');
+  return one(st, note, hasT ? 'หัว ' : '') + (hasT ? one(tst, tnote, 'หาง ') : '');
+}
+
+function renderJobs() {
+  const r = JOB.res; if (!r) return;
+  const multi = r.dates.length > 1;
+  const dcol = (e) => multi ? `<td>${e.date ? esc(shortDay(e.date)) : '-'}</td>` : '';
+  const dth = multi ? '<th>วันที่</th>' : '';
+  const files = r.files.map((f) => f.error
+    ? `<div>📄 <b>${esc(f.name)}</b> · <span class="bad">${esc(f.error)}</span></div>`
+    : `<div>📄 <b>${esc(f.name)}</b> · ${esc(f.types.join(', ') || '-')} · ${f.rows} แถว · รถ ${f.vehicles} คัน · พขร. ${f.drivers} คน · วันที่โหลด ${f.dates.map(thDate).join(', ') || '-'}</div>`).join('');
+  const vs = r.vehicles, ps = r.people;
+  const nV = vs.filter((e) => e.action !== 'same' && jobOn('v', e)).length, nP = ps.filter((e) => e.action !== 'same' && jobOn('p', e)).length;
+  const cnt = (a, k) => a.filter((e) => e.action === k).length;
+  const miss = r.missVehicles.length + r.missPeople.length;
+  const vHasT = (e) => !!String(e.tail || '').replace(/[-\s]/g, '');
+
+  const vRows = vs.map((e) => {
+    const o = e.old || {}, act = JOB_ACT[e.action], on = jobOn('v', e), same = e.action === 'same', x = e.entry, ht = vHasT(e);
+    return `<tr class="${same ? 'same' : on ? '' : 'off'}">
+      <td class="ck">${same ? '✓' : `<input type="checkbox" data-jck="v" data-k="${esc(jobKey(e))}"${on ? ' checked' : ''} aria-label="บันทึกรถ ${esc(e.vno)}">`}</td>${dcol(e)}
+      <td><b>${esc(e.vno)}</b><div class="small">${esc(e.vtype || '')}</div></td>
+      <td>${esc(e.head)}${ht ? `<div class="small">หาง ${esc(e.tail)}</div>` : ''}${e.warn ? `<div class="warnline">${esc(e.warn)}</div>` : ''}</td>
+      <td class="dst">${esc(e.dest || '-')}</td>
+      <td>${e.old ? jobStatusHtml('v', o.status, o.note, o.tstatus, o.tnote, ht) : '<span class="muted">ยังว่าง</span>'}</td>
+      <td><span class="badge ${act[1]}">${act[0]}</span>${same ? '' : `<div style="margin-top:4px">${jobStatusHtml('v', x.status, x.note, x.tstatus, x.tnote, ht, e.dest)}</div>`}</td></tr>`;
+  }).join('');
+  const pRows = ps.map((e) => {
+    const o = e.old || {}, act = JOB_ACT[e.action], on = jobOn('p', e), same = e.action === 'same', x = e.entry;
+    return `<tr class="${same ? 'same' : on ? '' : 'off'}">
+      <td class="ck">${same ? '✓' : `<input type="checkbox" data-jck="p" data-k="${esc(jobKey(e))}"${on ? ' checked' : ''} aria-label="บันทึก ${esc(e.name)}">`}</td>${dcol(e)}
+      <td><b>${esc(e.name)}</b><div class="small">${esc(e.code || '')}${e.by === 'ชื่อ' ? ' · จับคู่ด้วยชื่อ' : ''}</div>${e.warn ? `<div class="warnline">${esc(e.warn)}</div>` : ''}</td>
+      <td>${esc(e.jobVno || '-')}${e.vno && e.jobVno && e.vno !== e.jobVno ? `<div class="small">ประจำรถ ${esc(e.vno)}</div>` : ''}</td>
+      <td class="dst">${esc(e.dest || '-')}</td>
+      <td>${e.old ? jobStatusHtml('p', o.status, o.note) : '<span class="muted">ยังว่าง</span>'}</td>
+      <td><span class="badge ${act[1]}">${act[0]}</span>${same ? '' : `<div style="margin-top:4px">${jobStatusHtml('p', x.status, x.note, '', '', false, e.dest)}</div>`}</td></tr>`;
+  }).join('');
+  const missRows = (a, t) => a.map((m) => `<tr>${multi ? `<td>${m.date ? esc(shortDay(m.date)) : '-'}</td>` : ''}<td>${t === 'v' ? `<b>${esc(m.vno || '-')}</b> ${esc(m.head || '')}` : `<b>${esc(m.name || '-')}</b> <span class="small">${esc(m.code || '')}</span>`}</td><td class="dst">${esc(m.dest || '-')}</td><td>${esc(m.why)}</td><td class="small">${esc(m.file)}</td></tr>`).join('');
+  const tbl = (cls, head, body) => `<div class="tscroll"><table class="t jt ${cls}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  const allCk = (t, a) => { const xs = a.filter((e) => e.action !== 'same'); return xs.length ? `<input type="checkbox" data-jall="${t}"${xs.every((e) => jobOn(t, e)) ? ' checked' : ''} aria-label="เลือกทั้งหมด">` : ''; };
+
+  $('jobOut').innerHTML = `
+    <div class="card"><h3>ไฟล์ที่อ่าน</h3><div class="jfiles">${files}</div></div>
+    <div class="tiles">
+      ${tile('รถที่จะบันทึก', nV, vColor('ปฏิบัติงาน'), `คัน · ใหม่ ${cnt(vs, 'new')} · เพิ่มปลายทาง ${cnt(vs, 'add')}`)}
+      ${tile('คนที่จะบันทึก', nP, stColor('W'), `คน · ใหม่ ${cnt(ps, 'new')} · เพิ่มปลายทาง ${cnt(ps, 'add')}`)}
+      ${tile('มีสถานะอื่นอยู่แล้ว', cnt(vs, 'other') + cnt(ps, 'other'), null, `รถ ${cnt(vs, 'other')} · คน ${cnt(ps, 'other')} (ไม่ทับ เว้นแต่ติ๊ก)`)}
+      ${tile('ไม่พบในระบบ', miss, miss ? cssVar('--bad') : null, `รถ ${r.missVehicles.length} · คน ${r.missPeople.length}${r.nonFleet.length ? ` · ไม่ใช่ Fleet SR ${r.nonFleet.length}` : ''}`)}
+    </div>
+    ${r.left.length ? `<div class="card"><h3>ที่ไม่มีในไฟล์ (ปล่อยว่าง ให้กรอกเอง)</h3>${r.left.map((l) =>
+      `<div class="jleft"><span><b>${thDate(l.date)} (${TH_DOW[dow(l.date)]})</b>: รถ Fleet SR ยังว่าง ${l.vehicles} คัน · คนยังว่าง ${l.people} คน</span>
+       <button type="button" class="btn sm" data-jgo="veh" data-d="${l.date}">🚚 ไปกรอกสถานะรถ</button>
+       <button type="button" class="btn sm" data-jgo="att" data-d="${l.date}">📝 ไปกรอกวันทำงาน</button></div>`).join('')}
+       <div class="small muted" style="margin-top:6px">นับหลังบันทึกรายการในไฟล์นี้แล้ว (ไม่รวมที่บันทึกไว้ก่อนหน้า)</div></div>` : ''}
+    <div class="card"><h3>รถ (${vs.length} คัน)</h3><div class="sub">ติ๊ก = บันทึก · "มีสถานะอื่นอยู่" เช่น CM / PM จะไม่ทับ ถ้าต้องการทับให้ติ๊กเอง · รถในไฟล์ที่ไม่ใช่ Fleet SR ไม่บันทึก</div>
+      ${vs.length ? tbl('', `<th class="ck">${allCk('v', vs)}</th>${dth}<th>เบอร์รถ</th><th>ทะเบียน</th><th>ปลายทาง → หมายเหตุ</th><th>ตอนนี้</th><th>จะบันทึก</th>`, vRows) : '<div class="muted">ไม่มีรถที่ตรงกับข้อมูลรถ</div>'}</div>
+    <div class="card"><h3>คน (${ps.length} คน)</h3><div class="sub">จับคู่ด้วยรหัสพนักงานก่อน ถ้าไม่มีรหัสใช้ชื่อ · ลา / OFF ที่บันทึกไว้แล้วจะไม่ทับ</div>
+      ${ps.length ? tbl('', `<th class="ck">${allCk('p', ps)}</th>${dth}<th>ชื่อ</th><th>เบอร์รถ (ในไฟล์)</th><th>ปลายทาง → หมายเหตุ</th><th>ตอนนี้</th><th>จะบันทึก</th>`, pRows) : '<div class="muted">ไม่มีคนที่ตรงกับข้อมูลคน</div>'}</div>
+    ${miss || r.nonFleet.length ? `<div class="card"><h3>ไม่บันทึก (ไม่พบในระบบ / ไม่ใช่ Fleet SR)</h3><div class="sub">ถ้าเป็นรถ/คนใหม่ ให้เพิ่มในหน้าข้อมูลรถ/ข้อมูลคนก่อน แล้วอัพไฟล์ใหม่</div>
+      ${tbl('', `${dth}<th>รถ / คน</th><th>ปลายทาง</th><th>เหตุผล</th><th>ไฟล์</th>`, missRows(r.missVehicles, 'v') + missRows(r.nonFleet, 'v') + missRows(r.missPeople, 'p'))}</div>` : ''}
+    <div class="jsave"><span class="msg" id="jobMsg">${nV || nP ? `จะบันทึก รถ ${nV} คัน · คน ${nP} คน` : 'ไม่มีรายการที่ต้องบันทึก'}</span>
+      <button type="button" class="btn" id="jobCancel">ล้าง</button>
+      <button type="button" class="btn primary" id="jobSave"${nV || nP ? '' : ' disabled'}>💾 บันทึก รถ ${nV} · คน ${nP}</button></div>`;
+}
+
+async function jobSave() {
+  const r = JOB.res; if (!r || JOB.busy) return;
+  const ve = r.vehicles.filter((e) => e.action !== 'same' && jobOn('v', e)).map((e) => e.entry);
+  const pe = r.people.filter((e) => e.action !== 'same' && jobOn('p', e)).map((e) => e.entry);
+  if (!ve.length && !pe.length) return;
+  const over = r.vehicles.filter((e) => e.action === 'other' && jobOn('v', e)).length + r.people.filter((e) => e.action === 'other' && jobOn('p', e)).length;
+  if (over && !(await askConfirm(`มี ${over} รายการที่จะทับสถานะเดิม (เช่น CM / ลา) ใช่ไหม?`, 'ทับและบันทึก', true))) return;
+  JOB.busy = true; $('jobSave').disabled = true; $('jobMsg').textContent = 'กำลังบันทึก…';
+  try {
+    let hv = 0, hp = 0;
+    if (ve.length) { const x = await call('saveVehicleLogMulti', ve); hxSaved('veh', x.hist); hv = x.saved; }
+    if (pe.length) { const x = await call('saveAttendanceMulti', pe); hxSaved('att', x.hist); hp = x.saved; }
+    // หน้าบันทึกรายวันที่เปิดค้างไว้ตรงกับวันที่ในไฟล์ -> อัปเดตให้เห็นทันที
+    [['veh', ve], ['att', pe]].forEach(([k, es]) => es.forEach((e) => {
+      if (e.date !== S[k].date) return;
+      S[k].saved[e.key] = { ...(S[k].saved[e.key] || {}), ...e, by: S.boot.user || '' }; delete S[k].edit[e.key];
+    }));
+    renderDay('att'); renderDay('veh');
+    S.dash = null; S.cm.cache = {};
+    toast(`บันทึกแล้ว: รถ ${hv} คัน · คน ${hp} คน`);
+    await jobPreview();
+  } catch (e) {
+    $('jobMsg').textContent = 'บันทึกไม่สำเร็จ: ' + errMsg(e); toast('บันทึกไม่สำเร็จ: ' + errMsg(e), true);
+    $('jobSave').disabled = false;
+  } finally { JOB.busy = false; }
+}
+
+function bindJobs() {
+  $('jobFiles').addEventListener('change', (e) => { jobPick(e.target.files); e.target.value = ''; });
+  $('jobDate').addEventListener('change', () => jobPreview());
+  $('jobDateClr').addEventListener('click', () => { $('jobDate').value = ''; jobPreview(); });
+  const drop = $('jobDrop');
+  ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
+  ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
+  drop.addEventListener('drop', (e) => jobPick(e.dataTransfer && e.dataTransfer.files));
+  $('jobOut').addEventListener('change', (e) => {
+    const c = e.target.closest('[data-jck]'), a = e.target.closest('[data-jall]');
+    if (c) JOB.ck[c.dataset.jck][c.dataset.k] = c.checked;
+    if (a) (a.dataset.jall === 'v' ? JOB.res.vehicles : JOB.res.people).filter((x) => x.action !== 'same').forEach((x) => { JOB.ck[a.dataset.jall][jobKey(x)] = a.checked; });
+    if (c || a) { const y = window.scrollY; renderJobs(); window.scrollTo(0, y); }
+  });
+  $('jobOut').addEventListener('click', (e) => {
+    if (e.target.closest('#jobSave')) return jobSave();
+    if (e.target.closest('#jobCancel')) { JOB.files = []; JOB.res = null; $('jobOut').innerHTML = ''; $('jobNames').textContent = 'ยังไม่ได้เลือกไฟล์ (หรือลากไฟล์มาวางตรงนี้)'; return; }
+    const g = e.target.closest('[data-jgo]');
+    if (g) { showTab(g.dataset.jgo); changeDate(g.dataset.jgo, g.dataset.d); }
+  });
+}
+
 /* ============================== tabs & events ============================== */
 function showTab(t) {
   if (S.vgFull && t !== 'dash') setVgFull(false);
   S.tab = t;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-  ['att', 'veh', 'cal', 'dash', 'people', 'vehicles', 'assign'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== t));
+  ['att', 'veh', 'cal', 'dash', 'people', 'vehicles', 'assign', 'jobs'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== t));
   if (t === 'assign') renderAssign();
   window.scrollTo(0, 0);
   if ((t === 'people' || t === 'vehicles') && S.masterDirty) renderMasterTables(); // วาดตารางใหญ่เมื่อเปิดแท็บเท่านั้น
@@ -2684,7 +2849,7 @@ function showTab(t) {
 document.addEventListener('DOMContentLoaded', () => {
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
   bindDayList('att'); bindDayList('veh'); bindAssign(); bindAsStrip();
-  bindC1(); bindCm();
+  bindC1(); bindCm(); bindJobs();
   document.querySelectorAll('[data-shift]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.for; changeDate(k, addDays(S[k].date, +b.dataset.shift));
   }));
