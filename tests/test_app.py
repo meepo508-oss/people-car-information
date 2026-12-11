@@ -900,7 +900,7 @@ def test_job_upload(client):
     db.execute("update master_rows set cells=%s where kind='vehicles' and key='R01'", (Jsonb(cells),))
     login(client)
     service.save_attendance_multi("admin", [{"date": "2026-12-08", "key": "E002", "name": "สมศักดิ์ รักงาน", "status": "SL", "note": "ป่วย"}])
-    f1 = job_file("2026-12-08_โอนคลัง.xlsx", [
+    f1 = job_file("งานโอนคลัง.xlsx", [   # ชื่อไฟล์ไม่มีวันที่ -> ใช้วันที่โหลดในแต่ละแถว
         jrow("R01", "กท70-1111", "70-2222", "คลังขอนแก่น", seq=2.0, n1="สมชาย ใจดี", c1="E001"),
         jrow(None, "กท70-1111", "70-2222", "คลังปักธงชัย", seq=1.0, n1="สมชาย ใจดี", c1="E001",
              n2="นาย สมศักดิ์ รักงาน"),                       # ไม่มีเบอร์รถ -> หาด้วยทะเบียนหัว / คนไม่มีรหัส -> หาด้วยชื่อ
@@ -1045,6 +1045,35 @@ def test_job_replace(client):
     assert not call(client, "previewJobFiles", [fl], "").get_json()["result"]["vehicles"][0]["track"]
     # ผิดรูปแบบ
     assert "รูปแบบ" in call(client, "saveJobUpload", [fl], "", "x", []).get_json()["error"]
+
+
+def test_job_file_name_date(client):
+    """Got 2026-12-11: ลงวันที่ตาม ว/ด/ป ในชื่อไฟล์ (ไม่ใช่วันที่โหลด ซึ่งบางแถวเป็นคืนก่อน)"""
+    from app import jobs
+    assert jobs._find_date("2026-12-10_งานขนส่งสถานี_รอบ1.xlsx") == "2026-12-10"
+    assert jobs._find_date("ตารางจัดส่ง งานรวมปั๊ม 11.12.2026 รอบ1.xlsx") == "2026-12-11"
+    assert jobs._find_date("งาน 9-12-2569.xlsx") == "2026-12-09" and jobs._find_date("2026_12_10.xlsx") == "2026-12-10"
+    assert jobs._find_date("งานขนส่ง รอบ1 (2).xlsx") == "" and jobs._find_date("12345-2026.xlsx") == ""
+    assert jobs._find_date("2026-13-40 x 10/12/2026") == "2026-12-10"   # ตัวแรกไม่ใช่วันที่จริง -> ใช้ตัวถัดไป
+    login(client)
+    f = job_file("2026-12-10_งานขนส่งสถานี_รอบ1.xlsx", [
+        jrow("R01", "กท70-1111", "70-2222", "ปั๊มA", c1="E001", ref="S1", typ="สถานี", when="2026-12-09 22:00"),
+        jrow("R01", "กท70-1111", "70-2222", "ปั๊มB", seq=2.0, c1="E001", ref="S1", typ="สถานี", when="2026-12-10 01:00"),
+        jrow("R02", "70-3333", "-", "ปั๊มC", n1="มานี มีนา", ref="S2", typ="สถานี", when=None)])
+    res = call(client, "previewJobFiles", [f], "").get_json()["result"]
+    assert res["dates"] == ["2026-12-10"] and not res["missVehicles"]
+    [fi] = res["files"]
+    assert fi["dates"] == ["2026-12-10"] and fi["dsrc"] == "ชื่อไฟล์" and fi["loadDiff"] == [["2026-12-09", 1]]
+    assert {p["key"]: p["entry"]["note"] for p in res["people"]}["E001"] == "ปั๊มA / ปั๊มB"
+    # ช่องลงวันที่ ชนะทุกอย่าง
+    res = call(client, "previewJobFiles", [f], "2026-12-12").get_json()["result"]
+    assert res["dates"] == ["2026-12-12"] and res["files"][0]["dsrc"] == "ช่องลงวันที่"
+    assert res["files"][0]["loadDiff"] == [["2026-12-09", 1], ["2026-12-10", 1]]
+    # ชื่อไฟล์ไม่มีวันที่ -> วันที่โหลดในแต่ละแถว (แบบเดิม)
+    g = dict(f, name="งานขนส่งสถานี.xlsx")
+    res = call(client, "previewJobFiles", [g], "").get_json()["result"]
+    assert res["dates"] == ["2026-12-09", "2026-12-10"] and res["files"][0]["dsrc"] == "วันที่โหลด"
+    assert any("วันที่" in m["why"] for m in res["missVehicles"])
 
 
 def pump_file(name, rows, title="รายงานการรับน้ำมันที่ TOP   วันที่09/12/2026 รอบ1"):

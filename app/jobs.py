@@ -113,13 +113,23 @@ def _decode(f):
     return name, raw
 
 
+def _find_date(s):
+    """วันที่แรกในข้อความ (ชื่อไฟล์ / หัวกระดาษ): 2026-12-08, 2026_12_08, 08.12.2026, 08/12/2569 ... -> YYYY-MM-DD หรือ """""
+    s = str_(s)
+    for m in re.finditer(r"(?<!\d)(\d{4})[-_.](\d{1,2})[-_.](\d{1,2})(?!\d)|(?<!\d)(\d{1,2})[-_./](\d{1,2})[-_./](\d{4})(?!\d)", s):
+        y, mo, d = (m[1], m[2], m[3]) if m[1] else (m[6], m[5], m[4])
+        d_ = _date(f"{int(d):02d}/{int(mo):02d}/{y}")
+        if d_:
+            return d_
+    return ""
+
+
 def _title_info(texts):
     """ประเภทงาน / รอบ / วันที่ จากหัวกระดาษ + ชื่อไฟล์ (ไฟล์ที่ไม่มีคอลัมน์เหล่านี้ เช่น "ตารางจัดส่ง งานรวมปั๊ม ... รอบ1")"""
     s = " ".join(str_(x) for x in texts if x is not None)
     t = "B100" if re.search(r"B100", s, re.I) else "โอนคลัง" if "โอนคลัง" in s else "สถานี" if re.search("ปั๊ม|สถานี", s) else ""
     m = re.search(r"รอบ\s*(\d+)", s)
-    dm = re.search(r"\d{1,2}[/.]\d{1,2}[/.]\d{4}", s)
-    return t, (m[1] if m else ""), (_date(dm[0]) if dm else "")
+    return t, (m[1] if m else ""), _find_date(s)
 
 
 def _match_headers(h, c, only_empty=None):
@@ -157,7 +167,12 @@ def parse_file(raw, name=""):
                 top.extend(x for x in r if x not in (None, ""))
             if col is None:
                 continue
-            ttype, tround, tdate = _title_info(top + [name])
+            ttype, tround, _ = _title_info(top + [name])
+            # วันที่งาน: ชื่อไฟล์ก่อน (เช่น 2026-12-10_งานขนส่ง..., ตารางจัดส่ง ... 10.12.2026) > หัวกระดาษ > วันที่โหลดในแต่ละแถว
+            # (Got 2026-12-11: ให้ลงตาม ว/ด/ป ของไฟล์ ไม่ใช่วันที่โหลด ซึ่งบางแถวเป็นคืนก่อน / วันถัดไป)
+            fdate, dsrc = _find_date(name), "ชื่อไฟล์"
+            if not fdate:
+                fdate, dsrc = _title_info(top)[2], "หัวกระดาษ"
             nxt = next(rows, None)
             if nxt is not None:   # หัวตาราง 2 แถว (เช่น ทะเบียน -> หัว / หาง): เติมเฉพาะคอลัมน์ที่แถวบนว่าง
                 n0 = len(col)
@@ -190,7 +205,8 @@ def parse_file(raw, name=""):
                 # เที่ยว: Reference No. / ไม่มี = 1 แถว 1 เที่ยว (รถ + เวลาโหลด + ปลายทาง ซ้ำกัน = เที่ยวเดียวกัน)
                 trip = ref or f"{vno or plate_norm(hp)}|{_cell(g('LOAD'))}|{dest_raw}"
                 base = {"type": _cell(g("TYPE")) or ttype, "ref": ref, "round": _cell(g("ROUND")) or tround,
-                        "trip": trip, "date": _date(g("LOAD")) or tdate, "vno": vno, "head": hp,
+                        "trip": trip, "date": fdate or _date(g("LOAD")), "load": _date(g("LOAD")),
+                        "dsrc": dsrc if fdate else "วันที่โหลด", "vno": vno, "head": hp,
                         "tail": _cell(g("TAIL")), "drivers": drivers}
                 for n, d in enumerate(dests):
                     # ไม่มีคอลัมน์ ลำดับปลายทาง = เรียงตามแถวในไฟล์
@@ -309,7 +325,8 @@ def analyze(files, override_date=""):
     # ---------- อ่านไฟล์ ----------
     file_info, veh, ppl, miss_v, miss_p, nonfleet, summ, batches = [], {}, {}, {}, {}, {}, {}, set()
     for name, raw in decoded:
-        info = {"name": name, "rows": 0, "types": [], "dates": [], "vehicles": 0, "drivers": 0, "error": ""}
+        info = {"name": name, "rows": 0, "types": [], "dates": [], "dsrc": "", "loadDiff": [], "vehicles": 0, "drivers": 0,
+                "error": ""}
         file_info.append(info)
         try:
             rows = parse_file(raw, name)
@@ -318,14 +335,20 @@ def analyze(files, override_date=""):
             continue
         info["rows"] = len(rows)
         info["types"] = sorted({r["type"] for r in rows if r["type"]})
-        info["dates"] = sorted({r["date"] for r in rows if r["date"]})
+        info["dates"] = sorted({override_date or r["date"] for r in rows if override_date or r["date"]})
+        info["dsrc"] = "ช่องลงวันที่" if override_date else (rows[0]["dsrc"] if rows else "")
+        diff = {}
+        for r in rows:   # วันที่โหลดในไฟล์ ที่ไม่ตรงกับวันที่ที่ใช้ลง (แจ้งให้รู้ ไม่ได้ใช้)
+            if r["load"] and r["load"] != (override_date or r["date"]):
+                diff[r["load"]] = diff.get(r["load"], 0) + 1
+        info["loadDiff"] = [[k, diff[k]] for k in sorted(diff)]
         vs, ds = set(), set()
         for r in rows:
             d = override_date or r["date"]
             if not d:
                 miss_v.setdefault(("", r["vno"] or r["head"]), {"date": "", "vno": r["vno"], "head": r["head"],
                                                                "dest": r["dest"], "file": name,
-                                                               "why": "ไม่มีวันที่โหลดในไฟล์ (ใส่ช่อง \"ลงวันที่\")"})
+                                                               "why": "ไม่มีวันที่ในชื่อไฟล์ / ในไฟล์ (ใส่ช่อง \"ลงวันที่\")"})
                 continue
             dest = r["dest"]
             batch = (d, r["type"] or NO_TYPE, r["round"])   # อัพซ้ำ batch เดิม = แทนของเดิม

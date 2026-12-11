@@ -2718,7 +2718,7 @@ async function jobPreview(keepChecks) {
   if (!JOB.files.length) { $('jobOut').innerHTML = ''; return; }
   const d = $('jobDate').value || '';
   $('jobDateClr').classList.toggle('hidden', !d);
-  $('jobDateHint').textContent = d ? `ทุกแถวในไฟล์จะลงวันที่ ${thDate(d)} (${TH_DOW[dow(d)]})` : 'ไม่ใส่วันที่ = ใช้ "วันที่เวลาโหลด" ในไฟล์';
+  $('jobDateHint').textContent = d ? `ทุกแถวในไฟล์จะลงวันที่ ${thDate(d)} (${TH_DOW[dow(d)]})` : 'ไม่ใส่วันที่ = ใช้วันที่ในชื่อไฟล์ (เช่น 2026-12-10_งานขนส่ง...) ถ้าชื่อไฟล์ไม่มีวันที่ ใช้หัวกระดาษ / "วันที่เวลาโหลด" ในไฟล์';
   loading(true, 'กำลังอ่านไฟล์…');
   try {
     JOB.res = await call('previewJobFiles', JOB.files, d);
@@ -2778,7 +2778,8 @@ function renderJobs() {
   const dth = multi ? '<th>วันที่</th>' : '';
   const files = r.files.map((f) => f.error
     ? `<div>📄 <b>${esc(f.name)}</b> · <span class="bad">${esc(f.error)}</span></div>`
-    : `<div>📄 <b>${esc(f.name)}</b> · ${esc(f.types.map((t) => JOB_TYPE[t] || t).join(', ') || '-')} · ${f.rows} จุดส่ง · รถ ${f.vehicles} คัน · พขร. ${f.drivers} คน · วันที่โหลด ${f.dates.map(thDate).join(', ') || '-'}</div>`).join('');
+    : `<div>📄 <b>${esc(f.name)}</b> · ${esc(f.types.map((t) => JOB_TYPE[t] || t).join(', ') || '-')} · ${f.rows} จุดส่ง · รถ ${f.vehicles} คัน · พขร. ${f.drivers} คน · ลงวันที่ <b>${f.dates.map(thDate).join(', ') || '-'}</b>${f.dsrc ? ` <span class="muted">(ตาม${esc(f.dsrc)})</span>` : ''}${
+      (f.loadDiff || []).length ? `<div class="muted jload">⚠️ วันที่โหลดในไฟล์ไม่ตรงกับ${esc(f.dsrc)}: ${f.loadDiff.map(([d, n]) => `${thDate(d)} (${n} แถว)`).join(', ')} · ระบบลงวันที่ตาม${esc(f.dsrc)}ทั้งไฟล์ ถ้าต้องการวันอื่น ใส่ช่อง "ลงวันที่"</div>` : ''}</div>`).join('');
   const lastSame = (a) => [...a].sort((x, y) => (x.action === 'same') - (y.action === 'same'));   // ที่จะเปลี่ยนขึ้นก่อน ที่บันทึกแล้วไว้ท้าย
   const vs = lastSame(r.vehicles), ps = lastSame(r.people);
   const nV = vs.filter((e) => e.action !== 'same' && jobOn('v', e)).length, nP = ps.filter((e) => e.action !== 'same' && jobOn('p', e)).length;
