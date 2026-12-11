@@ -1100,6 +1100,7 @@ function bindCm() {
 function setRange(kind) {
   const t = S.boot.today; let from = t, to = t;
   if (kind === 'yday') from = to = addDays(t, -1);
+  if (kind === 'tmr') from = to = addDays(t, 1);
   if (kind === '7') from = addDays(t, -6);
   if (kind === 'month') from = t.slice(0, 8) + '01';
   if (kind === 'prev') {
@@ -1108,13 +1109,13 @@ function setRange(kind) {
   $('dFrom').value = from; $('dTo').value = to;
   markDq();
 }
-/** ไฮไลต์ปุ่ม วันนี้ / เมื่อวาน ที่ตรงกับวันที่ที่เลือกอยู่ */
+/** ไฮไลต์ปุ่ม วันนี้ / เมื่อวาน / พรุ่งนี้ ที่ตรงกับวันที่ที่เลือกอยู่ */
 function markDq() {
   const t = S.boot && S.boot.today; if (!t) return;
   document.querySelectorAll('[data-day]').forEach((b) => b.classList.toggle('on', S[b.dataset.for].date === addDays(t, +b.dataset.day)));
   const f = $('dFrom').value, to = $('dTo').value;
-  document.querySelectorAll('[data-range=today],[data-range=yday]').forEach((b) => {
-    const d = addDays(t, b.dataset.range === 'yday' ? -1 : 0); b.classList.toggle('on', f === d && to === d);
+  document.querySelectorAll('[data-range=today],[data-range=yday],[data-range=tmr]').forEach((b) => {
+    const d = addDays(t, { yday: -1, tmr: 1 }[b.dataset.range] || 0); b.classList.toggle('on', f === d && to === d);
   });
   document.querySelectorAll('[data-xday]').forEach((b) => {
     const d = addDays(t, +b.dataset.xday); b.classList.toggle('on', $('xFrom').value === d && $('xTo').value === d);

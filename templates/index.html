@@ -43,8 +43,9 @@
           <button class="btn icon" data-shift="-1" data-for="att" aria-label="วันก่อนหน้า">‹</button>
           <input type="date" id="attDate">
           <button class="btn icon" data-shift="1" data-for="att" aria-label="วันถัดไป">›</button>
-          <button class="btn sm dq" data-day="0" data-for="att">วันนี้</button>
+          <span class="dqs"><button class="btn sm dq" data-day="0" data-for="att">วันนี้</button>
           <button class="btn sm dq" data-day="-1" data-for="att">เมื่อวาน</button>
+          <button class="btn sm dq" data-day="1" data-for="att">พรุ่งนี้</button></span>
         </div>
         <select id="attSup"><option value="">ทุกหัวหน้างาน</option></select>
         <div class="grow"><input type="search" id="attSearch" placeholder="ค้นหา ชื่อ / เบอร์รถ / ทะเบียน"></div>
@@ -63,8 +64,9 @@
           <button class="btn icon" data-shift="-1" data-for="veh" aria-label="วันก่อนหน้า">‹</button>
           <input type="date" id="vehDate">
           <button class="btn icon" data-shift="1" data-for="veh" aria-label="วันถัดไป">›</button>
-          <button class="btn sm dq" data-day="0" data-for="veh">วันนี้</button>
+          <span class="dqs"><button class="btn sm dq" data-day="0" data-for="veh">วันนี้</button>
           <button class="btn sm dq" data-day="-1" data-for="veh">เมื่อวาน</button>
+          <button class="btn sm dq" data-day="1" data-for="veh">พรุ่งนี้</button></span>
         </div>
         <select id="vehSup"><option value="">ทุกหัวหน้างาน</option></select>
         <div class="grow"><input type="search" id="vehSearch" placeholder="ค้นหา เบอร์รถ / ทะเบียน / ประเภท"></div>
@@ -105,6 +107,7 @@
         <label class="muted">ถึง</label><input type="date" id="dTo">
         <button class="btn sm dq" data-range="today">วันนี้</button>
         <button class="btn sm dq" data-range="yday">เมื่อวาน</button>
+        <button class="btn sm dq" data-range="tmr">พรุ่งนี้</button>
         <button class="btn sm" data-range="7">7 วัน</button>
         <button class="btn sm" data-range="month">เดือนนี้</button>
         <button class="btn sm" data-range="prev">เดือนก่อน</button>
@@ -254,7 +257,7 @@
     <div class="db">
       <p class="muted" style="margin-top:0">ไฟล์มีชีต: ข้อมูลคน, ข้อมูลรถ, บันทึกวันทำงาน, บันทึกสถานะรถ, เป้า Driver ratio, ประวัติแก้ไขข้อมูล<br>บันทึกรายวันจะเอาเฉพาะช่วงวันที่ที่เลือก</p>
       <div class="toolbar"><label class="muted">จาก</label><input type="date" id="xFrom"><label class="muted">ถึง</label><input type="date" id="xTo">
-        <button type="button" class="btn sm dq" data-xday="0">วันนี้</button><button type="button" class="btn sm dq" data-xday="-1">เมื่อวาน</button></div>
+        <button type="button" class="btn sm dq" data-xday="0">วันนี้</button><button type="button" class="btn sm dq" data-xday="-1">เมื่อวาน</button><button type="button" class="btn sm dq" data-xday="1">พรุ่งนี้</button></div>
     </div>
     <div class="df"><span class="msg"></span><button class="btn" id="xlsCancel">ยกเลิก</button><button class="btn primary" id="xlsGo">ดาวน์โหลด</button></div>
   </dialog>
