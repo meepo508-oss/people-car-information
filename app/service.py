@@ -334,7 +334,9 @@ def _hist_add(kind, d, k, part, val, by, at, n=1):
 
 def _hist_record(kind, user, at, d, k, new_row, old, last):
     """เก็บประวัติของ 1 แถว: บันทึกครั้งแรกไม่ต้องเก็บ (อยู่ในตารางหลักอยู่แล้ว)
-    พอมีการแก้ -> เก็บของเดิมเป็นบรรทัดแรก แล้ว คนเดิมแก้ซ้ำ = อัปเดตบรรทัดเดิม (n+1), คนละคน = ต่อท้ายบรรทัดใหม่"""
+    พอมีการแก้ -> เก็บของเดิมเป็นบรรทัดแรก แล้วทุกครั้งที่แก้ (คนเดิมหรือคนละคน) = ต่อท้ายบรรทัดใหม่
+    (Got 2026-12-12: แก้อะไร / เพิ่มหมายเหตุ ต้องเห็นทุกครั้ง หน้าเว็บเทียบกับบรรทัดก่อนหน้าว่าแก้อะไร)
+    บรรทัดเก่าที่ n > 1 มาจากก่อนเปลี่ยนกฎ (คนเดิมแก้ซ้ำ = อัปเดตบรรทัดเดิม)"""
     o = old.get((d, k))
     changed = [(p, _hist_val(kind, o, sf, nf), _hist_val(kind, new_row, sf, nf)) for p, sf, nf in HIST_PARTS[kind]]
     if all(ov == nv for _, ov, nv in changed):
@@ -350,11 +352,7 @@ def _hist_record(kind, user, at, d, k, new_row, old, last):
             if not any(ov):
                 continue   # ช่องนี้เพิ่งกรอกครั้งแรก
             last[lk] = _hist_add(kind, d, k, p, ov, str_(o.get("by")), str_(o.get("at")))
-        if last[lk]["by"] == user:
-            db.execute("update edit_history set status=%s, note=%s, at=%s, n=n+1 where id=%s",
-                       (nv[0], nv[1], at, last[lk]["id"]))
-        else:
-            last[lk] = _hist_add(kind, d, k, p, nv, user, at)
+        last[lk] = _hist_add(kind, d, k, p, nv, user, at)
     old[(d, k)] = new_row
 
 

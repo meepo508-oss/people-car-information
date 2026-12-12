@@ -166,16 +166,35 @@ function hxFix(list, cur) {   // ถ้าค่าปัจจุบันไ�
   if (cur && (cur[0] || cur[1]) && (z[0] !== cur[0] || z[1] !== cur[1])) L.push([cur[0], cur[1], cur[2], cur[3], 1]);
   return L;
 }
+/** บรรทัดที่ i ของประวัติ แก้อะไรจากบรรทัดก่อนหน้า: {full: แสดงค่าเต็ม (บรรทัดแรก / กรอกใหม่หลังลบ), del, st, n} */
+function hxDiff(L, i) {
+  const [st, n] = L[i], p = i ? L[i - 1] : null;
+  if (!st && !n) return { del: true };
+  if (!p || (!p[0] && !p[1])) return { full: true };
+  return { st: st !== p[0] ? [p[0], st] : null, n: n !== p[1] ? [p[1], n] : null };
+}
+function hxNoteShown(L) {   // บรรทัดล่าสุดของประวัติ แสดงหมายเหตุปัจจุบันอยู่แล้วหรือยัง
+  const z = hxDiff(L, L.length - 1);
+  return !!(z.full || z.n || (!z.del && !z.st));
+}
 function hxHtml(kind, L, lab) {
   const nm = kind === 'att' ? stName : (x) => x, col = kind === 'att' ? stColor : vgCol;
   const chip = (x) => `<span class="hxc"><i style="background:${col(x)}"></i>${esc(nm(x))}</span>`;
-  const MAX = 6, cut = L.length > MAX ? L.length - (MAX - 1) : 0;   // ยาวเกิน: โชว์บรรทัดแรก + 4 บรรทัดล่าสุด
-  return `<div class="tt-hh">ประวัติการแก้ไข${lab ? ' · ' + esc(lab) : ''} (${new Set(L.map((x) => String(x[2] || '').replace(/\s*\(.*\)$/, ''))).size} คน)</div>` + L.map(([st, n, by, at, c], i) => {
+  const note = (x, old) => old ? `<s class="hxn old">${esc(x)}</s>` : `<span class="hxn">${esc(x)}</span>`;
+  const lbl = (x) => `<span class="hxl">${x}</span>`, arw = '<span class="arw">→</span>';
+  const MAX = 10, cut = L.length > MAX ? L.length - (MAX - 1) : 0;   // ยาวเกิน: โชว์บรรทัดแรก + 8 บรรทัดล่าสุด
+  return `<div class="tt-hh">ประวัติการแก้ไข${lab ? ' · ' + esc(lab) : ''} (${L.length} ครั้ง · ${new Set(L.map((x) => String(x[2] || '').replace(/\s*\(.*\)$/, ''))).size} คน)</div>` + L.map(([st, n, by, at, c], i) => {
     if (cut && i > 0 && i < cut) return i === 1 ? `<div class="hx more">⋯ ซ่อน ${cut - 1} รายการตรงกลาง</div>` : '';
-    const last = i === L.length - 1, pv = i ? L[i - 1][0] : '';
-    const what = !st && !n ? '<span class="hxc del">ลบข้อมูล</span>'
-      : (st ? (pv && pv !== st ? chip(pv) + '<span class="arw">→</span>' : '') + chip(st) : '') + (n ? `<span class="hxn">${esc(n)}</span>` : '');
-    return `<div class="hx${last ? ' last' : ''}"><span class="no">${i + 1}</span><div><div class="who"><b>${esc(by || '-')}</b>${at ? ' · ' + esc(atTxt(at)) : ''}${c > 1 ? `<em>แก้ ${c} ครั้ง</em>` : ''}${last ? ' (ล่าสุด)' : ''}</div><div class="what">${what}</div></div></div>`;
+    const last = i === L.length - 1, z = hxDiff(L, i), rows = [];
+    if (z.del) rows.push('<span class="hxc del">ลบข้อมูล</span>');
+    else if (z.full) rows.push((st ? chip(st) : '') + (n ? note(n) : ''));
+    else {   // แก้อะไรจากครั้งก่อน (Got 2026-12-12: ทุกครั้ง ทุกอย่าง)
+      if (z.st) rows.push(lbl('สถานะ') + (z.st[0] ? chip(z.st[0]) + arw : '') + (st ? chip(st) : '<span class="hxc del">ว่าง</span>'));
+      if (z.n) rows.push(!z.n[0] ? lbl('เพิ่มหมายเหตุ') + note(n) : !n ? lbl('ลบหมายเหตุ') + note(z.n[0], true)
+        : lbl('แก้หมายเหตุ') + note(z.n[0], true) + arw + note(n));
+      if (!rows.length) rows.push((st ? chip(st) : '') + (n ? note(n) : '') + lbl('(บันทึกซ้ำ ค่าเดิม)'));
+    }
+    return `<div class="hx${last ? ' last' : ''}"><span class="no">${i + 1}</span><div><div class="who"><b>${esc(by || '-')}</b>${at ? ' · ' + esc(atTxt(at)) : ''}${c > 1 ? `<em>แก้ ${c} ครั้ง</em>` : ''}${last ? ' (ล่าสุด)' : ''}</div>${rows.map((r) => `<div class="what">${r}</div>`).join('')}</div></div>`;
   }).join('');
 }
 function hxAttach(o) {   // เติมประวัติจากแคชตอนชี้ (ประวัติอาจโหลดเสร็จหลังวาดหน้า)
@@ -195,7 +214,7 @@ function tipHtml(o) {
     const L = it.hx, showH = !!L && L.length > 1;
     if (showH) hist += hxHtml(o.k, L, multi ? it.l : '');
     else if (L && !multi) solo(L);
-    const noteDup = showH && L[L.length - 1][1] === it.n;   // หมายเหตุอยู่ในบรรทัดล่าสุดของประวัติแล้ว
+    const noteDup = showH && L[L.length - 1][1] === it.n && hxNoteShown(L);   // หมายเหตุอยู่ในบรรทัดล่าสุดของประวัติแล้ว
     return `<div class="tt-i">${it.s ? `<div class="tt-s">${it.l ? `<small>${esc(it.l)}</small>` : ''}<i style="background:${it.c || 'var(--ink-2)'}"></i>${esc(it.s)}</div>` : ''}${it.n && !noteDup ? `<div class="tt-n">หมายเหตุ: ${esc(it.n)}</div>` : ''}</div>`;
   }).join('');
   return (o.h ? `<div class="tt-h">${esc(o.h)}</div>` : '') + body + hist +

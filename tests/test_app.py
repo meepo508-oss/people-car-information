@@ -177,20 +177,20 @@ def test_edit_history(fake):
     # บันทึกซ้ำโดยไม่เปลี่ยนอะไร -> ไม่เก็บ
     service.save_vehicle_log_multi("admin", [dict(row)])
     assert hist() == []
-    # คนเดิมแก้ -> 1 บรรทัด นับ 2 ครั้ง
+    # คนเดิมแก้ (แก้แค่หมายเหตุ) -> ของเดิม + บรรทัดใหม่ (Got 2026-12-12: แก้ทุกครั้งต้องเห็น ไม่รวมบรรทัด)
     service.save_vehicle_log_multi("admin", [{**row, "note": "รอของ"}])
-    assert hist() == [("h", "CM", "รอของ", "admin", 2)]
+    assert hist() == [("h", "CM", "รอเปลี่ยนคลัตช์", "admin", 1), ("h", "CM", "รอของ", "admin", 1)]
     # คนละคนแก้หัว -> ต่อท้ายบรรทัดใหม่ และหาง (ไม่ได้แก้) จำคนบันทึกเดิมไว้
     r = service.save_vehicle_log_multi("สาขา1", [{**row, "status": "BreakDown", "note": "ลากรถ"}])
-    assert hist() == [("h", "CM", "รอของ", "admin", 2), ("h", "BreakDown", "ลากรถ", "สาขา1", 1),
-                      ("t", "จอด", "", "admin", 1)]
+    assert hist()[2:] == [("h", "BreakDown", "ลากรถ", "สาขา1", 1), ("t", "จอด", "", "admin", 1)]
     assert r["hist"]["rows"] == service.get_history("veh", d, d)
-    # คนที่สองแก้ซ้ำ -> แก้บรรทัดของตัวเอง
+    # คนที่สองแก้ซ้ำ -> บรรทัดใหม่อีกบรรทัด
     service.save_vehicle_log_multi("สาขา1", [{**row, "status": "BreakDown", "note": "ลากไปอู่ใหญ่"}])
-    assert hist()[1] == ("h", "BreakDown", "ลากไปอู่ใหญ่", "สาขา1", 2)
-    # คนแรกกลับมาแก้ -> บรรทัดใหม่ต่อท้าย (A, B, A)
+    assert hist()[4] == ("h", "BreakDown", "ลากไปอู่ใหญ่", "สาขา1", 1)
+    # คนแรกกลับมาแก้ -> บรรทัดใหม่ต่อท้าย
     service.save_vehicle_log_multi("admin", [{**row, "status": "ปฏิบัติงาน", "note": "รับรถคืน"}])
-    assert [x[3] for x in hist() if x[0] == "h"] == ["admin", "สาขา1", "admin"]
+    assert [x[3] for x in hist() if x[0] == "h"] == ["admin", "admin", "สาขา1", "สาขา1", "admin"]
+    assert all(x[4] == 1 for x in hist())
     assert service.get_history("veh", d, d, "R02") == []
     # ลบทั้งแถว -> เก็บว่าใครลบ
     service.save_vehicle_log_multi("สาขา1", [{"date": d, "key": "R01", "status": "", "tstatus": ""}])
@@ -201,7 +201,8 @@ def test_edit_history(fake):
     service.save_attendance_multi("admin", [{"date": a, "key": "E001", "status": "W", "note": ""}])
     service.save_attendance_multi("สาขา1", [{"date": a, "key": "E001", "status": "SL", "note": "ไข้"}])
     r = service.save_attendance_multi("สาขา1", [{"date": a, "key": "E001", "status": ""}])
-    assert [x[2:6] + [x[7]] for x in r["hist"]["rows"]] == [["", "W", "", "admin", 1], ["", "", "", "สาขา1", 2]]
+    assert [x[2:6] + [x[7]] for x in r["hist"]["rows"]] == [["", "W", "", "admin", 1], ["", "SL", "ไข้", "สาขา1", 1],
+                                                            ["", "", "", "สาขา1", 1]]
     assert service.get_history("att", "2026-11-01", "2026-11-30") == r["hist"]["rows"]
     with pytest.raises(service.AppError):
         service.get_history("xx", a, a)

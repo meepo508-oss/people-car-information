@@ -56,7 +56,7 @@ create table if not exists people_removed (
   at text, by text, code text, name text, vno text, reason text, note text, row_data text
 );
 -- ประวัติการแก้ไขรายช่อง: เก็บเฉพาะช่องที่ถูกแก้หลังบันทึกครั้งแรก
--- คนเดิมแก้ซ้ำ = อัปเดตบรรทัดเดิม (n+1), คนละคน = เพิ่มบรรทัดใหม่ต่อท้าย
+-- แก้ทุกครั้ง = เพิ่มบรรทัดใหม่ต่อท้าย (ตั้งแต่ 2026-12-12; ก่อนหน้านั้นคนเดิมแก้ซ้ำ = อัปเดตบรรทัดเดิม n+1)
 create table if not exists edit_history (
   id bigserial primary key,
   kind text not null,               -- 'att' | 'veh'
