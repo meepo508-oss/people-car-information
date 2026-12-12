@@ -3166,7 +3166,7 @@ function rtLegTable(o) {
       <td class="num"><b>${rtKm(leg.distance)}</b></td><td class="num">${rtHm(h)}</td><td class="num">${rtHm(cum)}</td></tr>
       <tr class="rr"><td colspan="4" class="rt-roads">${rd.main.map(rtRoadChip).join('<span class="arw">→</span>') || '<span class="muted">ไม่ผ่านทางหลวงหมายเลข</span>'}${rd.other >= 100 ? ` <span class="rd o" title="ถนนที่ไม่มีหมายเลขทางหลวง เช่น ถนนในเมือง ซอย ทางเข้าคลัง">ถนนอื่น <small>${rtKm(rd.other)} กม.</small></span>` : ''}</td></tr>`;
   }).join('');
-  return `<div class="tscroll"><table class="t rt-t"><thead><tr><th>ช่วง</th><th class="num">ระยะทาง (กม.)</th><th class="num">เวลา</th><th class="num">เวลาสะสม</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="tscroll"><table class="t rt-t"><thead><tr><th>ช่วง</th><th class="num">กม.</th><th class="num">เวลา</th><th class="num">เวลาสะสม</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function rtPanel(kind, one) {
   const r = RT.res, o = r[kind], km = o.route.distance, isBest = kind === 'best';
