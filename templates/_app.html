@@ -2944,6 +2944,14 @@ function rtRestore() {
   if (s) { $('rtAuto').checked = !!s.auto; $('rtBack').checked = !!s.back; }
   rtOpt();
 }
+/** ปุ่มรีเฟรช: ล้างช่องที่กรอก + ผลลัพธ์ (กลับเป็นต้นทาง + 3 ดรอปว่าง) */
+function rtClear() {
+  RT.stops = [{}, {}, {}, {}].map(() => ({ name: '', code: '', ll: null }));
+  RT.res = null; RT.sug = { i: -1, on: 0, list: [] };
+  if (RT.map) { RT.map.remove(); RT.map = null; RT.layer = null; }
+  $('rtOut').innerHTML = ''; rtStatus('');
+  rtRender(); rtSave();
+}
 function rtOpt() { $('rtAutoTxt').textContent = $('rtAuto').checked ? 'เปิดอยู่' : 'ปิดอยู่'; }
 
 async function rtOpen() {
@@ -2954,7 +2962,7 @@ async function rtOpen() {
   // ข้อมูลเก่ากว่า 10 นาที -> ดึงจากชีตใหม่เบื้องหลัง (ใช้รายชื่อเดิมไปก่อน) เพิ่มแถวในชีตแล้วไม่ต้องกดรีเฟรชเอง
   if (RT.st && Date.now() - RT.dataAt > RT_STALE * 60000) rtLoad(true, true);
 }
-async function rtLoad(reload, quiet) {
+async function rtLoad(reload, quiet, msg) {
   if (RT.loading) return RT.loading;
   const before = RT.st ? RT.st.rows.length : 0;
   if (quiet) $('rtMeta').insertAdjacentHTML('beforeend', ' <span class="muted rt-upd">· กำลังอัปเดตจากชีต…</span>');
@@ -2966,7 +2974,7 @@ async function rtLoad(reload, quiet) {
       RT.st = st; RT.dataAt = Date.now() - (+st.ageMin || 0) * 60000;
       rtIndex();
       const diff = st.rows.length - before;
-      if (reload && !quiet) toast(`ดึงรายชื่อสถานีแล้ว ${st.rows.length.toLocaleString()} แถว`);
+      if (reload && !quiet) toast(`${msg || ''}ดึงรายชื่อสถานีจากชีตใหม่แล้ว ${st.rows.length.toLocaleString()} แถว`);
       else if (quiet && diff) toast(`อัปเดตรายชื่อสถานีจากชีตแล้ว (${diff > 0 ? '+' : ''}${diff.toLocaleString()} แถว)`);
     } catch (e) {
       if (quiet && RT.st) { console.warn('rtLoad', e); rtMeta(); return; }   // อัปเดตเบื้องหลังไม่สำเร็จ ใช้รายชื่อเดิมต่อ
@@ -3367,7 +3375,7 @@ function bindRoute() {
       rtDrawMap();
     }
   });
-  $('rtReload').addEventListener('click', () => rtLoad(true));
+  $('rtReload').addEventListener('click', () => { if (RT.busy) return; rtClear(); rtLoad(true, false, 'ล้างข้อมูลที่กรอกแล้ว · '); });
 }
 
 function showTab(t) {
