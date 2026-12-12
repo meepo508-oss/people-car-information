@@ -164,6 +164,13 @@ def test_vehicle_log_and_range_and_dashboard(fake):
     d = service.get_dashboard("2026-11-01", "2026-11-30")
     assert [r[:7] for r in d["vehicles"]] == [["2026-11-28", "R01", "ปฏิบัติงาน", "", "CM", "ยางแตก", "admin"]]
     assert len(d["vehicles"][0][7]) == 16
+    # แถบวันที่ทั้งเดือนใต้รถแต่ละคัน (ชื่อสถานะเดิมแปลงเป็นชื่อใหม่, ค่าว่างเป็น "")
+    db.execute("insert into vehicle_log (date, key, status) values ('2026-11-27', 'R02', 'ซ่อม')")
+    vm = service.get_veh_month("2026-11-01", "2026-11-30")
+    assert [r[:7] for r in vm] == [["R01", "2026-11-28", "ปฏิบัติงาน", "", "CM", "ยางแตก", "admin"],
+                                   ["R02", "2026-11-27", "CM", "", "", "", ""]]
+    assert len(vm[0][7]) == 16 and vm[1][7] == ""
+    assert service.get_veh_month("2026-12-01", "2026-12-31") == []
 
 
 def test_edit_history(fake):
@@ -485,6 +492,7 @@ def test_dash_only_user(client, monkeypatch):
     d = call(client, "getDashboard", "2026-11-01", "2026-11-30").get_json()["result"]
     assert d["attendance"] == [] and [r[1:3] for r in d["vehicles"]] == [["R01", "PM"]]
     for fn, args in (("getAttendance", ["2026-11-28"]), ("getAttMonth", ["2026-11-01", "2026-11-30"]),
+                     ("getVehMonth", ["2026-11-01", "2026-11-30"]),
                      ("saveAttendanceMulti", [[]]), ("getLogRange", ["att", "2026-11-01", "2026-11-30", ""])):
         r = call(client, fn, *args)
         assert r.status_code == 403 and "แดชบอร์ดรถ" in r.get_json()["error"], fn

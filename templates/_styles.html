@@ -516,7 +516,40 @@ table.vg td.vc.hn{position:relative}
 .ased .seg button{height:40px;min-width:0;font-size:15px;padding:0 6px}
 .seg button.nos{opacity:.28;cursor:not-allowed;filter:grayscale(.6)}
 .ased .sunnote{font-size:13px;color:#b4235a;background:color-mix(in srgb,#d6336c 9%,var(--surface));border-radius:8px;padding:5px 9px}
-@media (max-width:640px){body.asopen header.top,body.asopen #tab-att .stick{position:static}.ased .vstep{display:none}.ased .seg button{height:38px}}
+@media (max-width:640px){body.asopen header.top,body.asopen #tab-att .stick,body.asopen #tab-veh .stick{position:static}.ased .vstep{display:none}.ased .seg button{height:38px}}
+/* แถบวันที่ทั้งเดือนใต้รถ (หน้าบันทึกสถานะรถ): ช่องละ 1–2 ป้าย บน = หัว ล่าง = หาง (สีเดียวกับตารางรายวันในแดชบอร์ด) */
+.item.veh .mstrip{grid-column:1/-1;min-width:0;display:flex;flex-direction:column;gap:2px;margin-top:2px}
+.mdays.vmd{grid-template-columns:repeat(var(--n),minmax(40px,1fr))}
+.md.vm::after{content:none}
+.md.vm i{display:block;width:calc(100% - 4px);font-style:normal;font-size:11px;font-weight:700;line-height:15px;min-height:15px;margin-top:2px;padding:0 1px;border-radius:4px;overflow:hidden;white-space:nowrap;text-align:center}
+.md.vm i + i{margin-top:1px}
+.md.vm i.e{background:none;color:var(--ink-2);font-weight:400}
+.mstrip .vk{display:inline-block;font-size:11px;font-weight:700;line-height:16px;padding:0 4px;border-radius:4px;margin-right:3px;vertical-align:1px}
+.mstrip .vsep{color:var(--line-strong);margin:0 2px}
+.mstrip .vmlg{font-size:12px;color:var(--ink-2)}
+#vehList .item.veh{content-visibility:auto;contain-intrinsic-size:auto 330px}
+.vsed{width:700px;max-height:calc(100vh - 16px);overflow:auto}
+.vsed.one{width:400px}
+.vsed .vb{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.vsed .vsps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.vsed.one .vsps{grid-template-columns:1fr}
+.vsed .vsp{display:flex;flex-direction:column;gap:6px;min-width:0}
+.vsed .vsl{font-size:15px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-height:30px}
+.vsed .vmix{display:block;font-size:12px;color:#b4235a;margin-top:-3px}
+.vsed .vb button{padding:6px 3px;font-size:13.5px}
+.vsed .allok{border:1px solid var(--st-W);background:color-mix(in srgb,var(--st-W) 10%,var(--surface));color:var(--st-W);border-radius:999px;padding:5px 14px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
+.vsed .allok:hover{background:color-mix(in srgb,var(--st-W) 22%,var(--surface))}
+.vsed .allok.on{background:var(--st-W);color:#fff}
+@media (max-width:640px){
+  .vsed{max-height:calc(100vh - 120px)}   /* มือถือ: เหลือที่ด้านบนให้เห็นแถบวันที่ */
+  .vsed .vsps{grid-template-columns:1fr;gap:8px}
+  .vsed .vb{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+  .vsed .vb button{padding:5px 2px;font-size:12.5px}
+  .vsed .vsl{font-size:14px;min-height:0}
+  .vsed .allok{padding:3px 10px;font-size:13px}
+  .vsed input{padding:6px 9px}
+  .vsed .vf{position:sticky;bottom:-10px;background:var(--surface);padding:8px 0 2px;margin-top:-2px;box-shadow:0 -8px 10px -8px rgba(0,0,0,.18)}
+}
 table.vg td.vc.hn::after{content:'';position:absolute;top:0;right:0;border-style:solid;border-width:0 7px 7px 0;border-color:transparent currentColor transparent transparent;opacity:.7}
 .vgcard.vgfull{position:fixed;inset:0;z-index:35;margin:0;border-radius:0;display:flex;flex-direction:column;overflow:hidden;padding:12px 16px}
 .vgcard.vgfull .vgwrap{flex:1 1 auto;min-height:0;max-height:none}

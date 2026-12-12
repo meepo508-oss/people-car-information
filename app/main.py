@@ -108,6 +108,7 @@ API = {
     "saveVehicleLogMulti": lambda e: service.save_vehicle_log_multi(_u(), e),
     "getLogRange": lambda k, f, t, key=None: service.get_log_range(k, f, t, key),
     "getAttMonth": lambda f, t: service.get_att_month(f, t),
+    "getVehMonth": lambda f, t: service.get_veh_month(f, t),
     "getDashboard": lambda f, t: service.get_dashboard(f, t),
     "getHistory": lambda k, f, t, key=None: service.get_history(k, f, t, key or ""),
     "saveRatioTargets": lambda t: service.save_ratio_targets(_u(), t),

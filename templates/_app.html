@@ -240,10 +240,22 @@ function amTip(b) {   // ช่องในแถบวันที่ใต้ 
   return { h: `${p.name || key} · ${thDate(d)} (${TH_DOW[dow(d)]})`, s: st ? stName(st) : '', c: st ? stColor(st) : '', n, by, at, warn: dirty ? 'ยังไม่ได้กดบันทึก' : '',
     k: 'att', hx: hxFix(hxGet('att', d, key, ''), dirty ? null : [st, n, by, at]) };
 }
+function vmTip(b) {   // ช่องในแถบวันที่ใต้รถ (หัว + หาง)
+  const it = b.closest('.item'); if (!it) return null;
+  const key = it.dataset.key, d = b.dataset.md, [hs, hn, ts, tn] = vmVal(key, d);
+  if (!hs && !hn && !ts && !tn) return null;
+  const v = S.vByNo[key] || {}, dirty = d === S.veh.date && isDirty('veh', key);
+  let by = '', at = '';
+  if (d === S.veh.date) { const sv = S.veh.saved[key]; if (sv && !dirty) { by = sv.by; at = sv.at; } }
+  else { const r = (S.vm.map[key] || {})[d]; if (r) { by = r[4]; at = r[5]; } }
+  const items = [['หัว', v.head, hs, hn, 'h'], ['หาง', v.tail, ts, tn, 't']].filter((x) => x[2] || x[3])
+    .map(([l, plate, st, n, p]) => ({ l: l + (plate ? ' ' + plate : ''), s: st, c: st ? vgCol(st) : '', n, hx: hxFix(hxGet('veh', d, key, p), dirty ? null : [st, n, by, at]) }));
+  return { h: `รถ ${key} · ${thDate(d)} (${TH_DOW[dow(d)]})`, items, by, at, warn: dirty ? 'ยังไม่ได้กดบันทึก' : '', k: 'veh' };
+}
 function tipData(el) {
   if (el.dataset.tip) { try { return hxAttach(JSON.parse(el.dataset.tip)); } catch (e) { return null; } }
   if (el.matches('td.vc[data-k]')) return vgTip(el);
-  if (el.matches('.md[data-md]')) return amTip(el);
+  if (el.matches('.md[data-md]')) return el.closest('#vehList') ? vmTip(el) : amTip(el);
   return null;
 }
 function hideTip() { TT.el = null; const t = $('tip'); if (t) t.classList.add('hidden'); }
@@ -255,7 +267,7 @@ function placeTip(x, y) {
 }
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType !== 'mouse') return;
-  const el = e.target.closest && e.target.closest('[data-tip], #vsTable td.vc[data-k], #attList .md[data-md]');
+  const el = e.target.closest && e.target.closest('[data-tip], #vsTable td.vc[data-k], #attList .md[data-md], #vehList .md[data-md]');
   if (el === TT.el) return;
   hideTip();
   if (!el || VG_ED.drag || AS.drag || e.buttons) return;
@@ -319,10 +331,13 @@ async function reloadAll() {
       S[k].date = boot.day[k].date; S[k].saved = boot.day[k].saved; S[k].edit = {};
       renderDay(k);
     });
-    hxLoad('veh', S.veh.date, S.veh.date);   // ของคนโหลดพร้อมทั้งเดือน (loadAttMonth)
+    if (window.APP_DASH_ONLY) hxLoad('veh', S.veh.date, S.veh.date);   // ปกติโหลดพร้อมทั้งเดือน (loadAttMonth / loadVehMonth)
     $('attDate').value = S.att.date; $('vehDate').value = S.veh.date;
     if (!$('dFrom').value) setRange('month');
-    if (!window.APP_DASH_ONLY) loadAttMonth(true).then(() => { amSyncDay(); renderDay('att'); }).catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true));
+    if (!window.APP_DASH_ONLY) {
+      loadAttMonth(true).then(() => { amSyncDay(); renderDay('att'); }).catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true));
+      loadVehMonth(true).then(() => { vmSyncDay(); renderDay('veh'); }).catch((e) => toast('โหลดข้อมูลรถทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true));
+    }
     S.masterDirty = true;
     if (S.tab === 'people' || S.tab === 'vehicles') renderMasterTables();
     if (S.tab === 'assign') renderAssign();
@@ -337,11 +352,13 @@ async function reloadAll() {
 async function loadDay(kind) {
   const st = S[kind];
   hxLoad(kind, st.date, st.date);
+  const month = window.APP_DASH_ONLY ? null : kind === 'att' ? loadAttMonth() : loadVehMonth();
   const [saved] = await Promise.all([call(kind === 'att' ? 'getAttendance' : 'getVehicleLog', st.date),
-    kind === 'att' ? loadAttMonth().catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true)) : null]);
+    month && month.catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true))]);
   st.saved = saved;
   st.edit = {};
-  if (kind === 'att') { closeAsEd(); amSyncDay(); }
+  closeAsEd();
+  if (kind === 'att') amSyncDay(); else vmSyncDay();
   renderDay(kind);
 }
 
@@ -477,12 +494,13 @@ function renderDay(kind, onlyKey) {
 
   if (!list.length) { $(kind + 'List').innerHTML = '<div class="empty">ไม่พบรายการ</div>'; updateSaveBar(); return; }
 
-  if (kind === 'att' && onlyKey) {
-    const el = $('attList').querySelector(`.item[data-key="${CSS.escape(onlyKey)}"]`), x = S.people.find((p) => p.key === onlyKey);
+  if (onlyKey) {   // วาดใหม่เฉพาะคน/คันนั้น (คงตำแหน่งที่เลื่อนแถบวันที่ไว้)
+    const box = $(kind + 'List'), sel = `.item[data-key="${CSS.escape(onlyKey)}"]`;
+    const el = box.querySelector(sel), x = (kind === 'att' ? S.people : S.fleet).find((p) => p.key === onlyKey);
     if (el && x) {
       const sx = el.querySelector('.mdays'), sl = sx ? sx.scrollLeft : 0;
-      el.outerHTML = attItemHtml(x);
-      const nx = $('attList').querySelector(`.item[data-key="${CSS.escape(onlyKey)}"] .mdays`); if (nx) nx.scrollLeft = sl;
+      el.outerHTML = kind === 'att' ? attItemHtml(x) : vehItemHtml(x);
+      const nx = box.querySelector(sel + ' .mdays'); if (nx) nx.scrollLeft = sl;
       updateSaveBar(); return;
     }
   }
@@ -503,30 +521,33 @@ function renderDay(kind, onlyKey) {
       const rows = ps.map(attItemHtml).join('');
       return `<div class="group"><div class="ghead">${headHtml}</div>${rows}</div>`;
     }).join('');
-    amObserve();
+    amObserve('att');
     updateSaveBar();
     return;
   }
 
-  $(kind + 'List').innerHTML = list.map((x) => {
-    const e = eff(kind, x.key);
-    const sv = S[kind].saved[x.key];
-    const by = (p) => (sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at, hk: { k: kind, d: S[kind].date, key: x.key, p } }) : '');
-    const dirty = isDirty(kind, x.key) ? ' dirty' : '';
-    const drivers = S.people.filter((p) => p.vno === x.vno).map((p) => p.name).join(', ') || '-';
-    const part = (label, plate, st, note, sf, nf) => `<div class="part">
-        <div class="plabel">${label} <b>${esc(plate || '-')}</b></div>
-        ${segHtml(kind, st, sf)}
-        <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}"${by(sf === 'status' ? 'h' : 't')}>
-      </div>`;
-    return `<div class="item veh${dirty}" data-key="${esc(x.key)}">
-      <div class="who"><b>รถ ${esc(x.vno)}</b>${srcTag(sv)}<small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small><small><a class="lnk calbtn" data-cal title="ดู/กรอกเป็นปฏิทิน">📅 ปฏิทิน</a></small>
-        <button class="allok${e.status === V_OK && (!hasTail(x) || e.tstatus === V_OK) ? ' on' : ''}" data-allok title="ติ๊ก ${V_OK} ทั้งหัวและหางพร้อมกัน (กดอีกครั้งเพื่อล้าง)">✓ ${V_OK}${hasTail(x) ? 'ทั้งหัว+หาง' : ''}</button></div>
-      ${part('หัว', x.head, e.status, e.note, 'status', 'note')}
-      ${hasTail(x) ? part('หาง', x.tail, e.tstatus, e.tnote, 'tstatus', 'tnote') : '<div class="part none muted">ไม่มีหาง</div>'}
-    </div>`;
-  }).join('');
+  $('vehList').innerHTML = list.map(vehItemHtml).join('');
+  amObserve('veh');
   updateSaveBar();
+}
+
+function vehItemHtml(x) {
+  const e = eff('veh', x.key);
+  const sv = S.veh.saved[x.key];
+  const by = (p) => (sv ? tipAttr({ h: 'บันทึกล่าสุด', by: sv.by || '-', at: sv.at, hk: { k: 'veh', d: S.veh.date, key: x.key, p } }) : '');
+  const drivers = S.people.filter((p) => p.vno === x.vno).map((p) => p.name).join(', ') || '-';
+  const part = (label, plate, st, note, sf, nf) => `<div class="part">
+      <div class="plabel">${label} <b>${esc(plate || '-')}</b></div>
+      ${segHtml('veh', st, sf)}
+      <input type="text" data-note="${nf}" placeholder="หมายเหตุ${label} / อาการซ่อม / ที่จอด" value="${esc(note)}"${by(sf === 'status' ? 'h' : 't')}>
+    </div>`;
+  return `<div class="item veh${isDirty('veh', x.key) ? ' dirty' : ''}" data-key="${esc(x.key)}">
+    <div class="who"><b>รถ ${esc(x.vno)}</b>${srcTag(sv)}<small>${esc(x.vtype)}${x.sup ? ' · ' + esc(x.sup) : ''}</small><small>พขร.: ${esc(drivers)}</small>
+      <button class="allok${e.status === V_OK && (!hasTail(x) || e.tstatus === V_OK) ? ' on' : ''}" data-allok title="ติ๊ก ${V_OK} ทั้งหัวและหางพร้อมกัน (กดอีกครั้งเพื่อล้าง)">✓ ${V_OK}${hasTail(x) ? 'ทั้งหัว+หาง' : ''}</button></div>
+    ${part('หัว', x.head, e.status, e.note, 'status', 'note')}
+    ${hasTail(x) ? part('หาง', x.tail, e.tstatus, e.tnote, 'tstatus', 'tnote') : '<div class="part none muted">ไม่มีหาง</div>'}
+    ${vStripHtml(x)}
+  </div>`;
 }
 
 function setEdit(kind, key, patch) {
@@ -543,16 +564,16 @@ function bindDayList(kind) {
       const e = eff(kind, key), on = e.status === V_OK && (!hasTail(x) || e.tstatus === V_OK);
       const v = on ? '' : V_OK;
       setEdit(kind, key, hasTail(x) ? { status: v, tstatus: v } : { status: v });
-      renderDay(kind); return;
+      renderDay(kind, key); return;
     }
     const md = ev.target.closest('[data-md]');
-    if (md) { asClick(md.closest('.item').dataset.key, md.dataset.md, ev); return; }
+    if (md) { asClick(kind, md.closest('.item').dataset.key, md.dataset.md, ev); return; }
     const b = ev.target.closest('button[data-s]'); if (!b || b.disabled) return;
     const key = b.closest('.item').dataset.key;
     const field = b.closest('.seg').dataset.field || 'status';
     const s = b.dataset.s;
     setEdit(kind, key, { [field]: eff(kind, key)[field] === s ? '' : s }); // กดซ้ำ = ล้าง
-    renderDay(kind, kind === 'att' ? key : undefined);
+    renderDay(kind, key);
   });
   $(kind + 'List').addEventListener('input', (ev) => {
     if (!ev.target.matches('[data-note]')) return;
@@ -662,41 +683,110 @@ function stripHtml(x) {
 }
 
 /** แถบที่ยาวกว่าจอ (มือถือ): เลื่อนให้เห็นวันที่เปิดอยู่ ตอนแถบนั้นโผล่มาในจอ (ไม่ต้องคำนวณทุกคนทีเดียว) */
-const amIO = 'IntersectionObserver' in window ? new IntersectionObserver((ents) => ents.forEach((en) => {
+const amMkIO = () => ('IntersectionObserver' in window ? new IntersectionObserver((ents, io) => ents.forEach((en) => {
   if (!en.isIntersecting) return;
-  const el = en.target; amIO.unobserve(el);
+  const el = en.target; io.unobserve(el);
   if (el.scrollWidth <= el.clientWidth + 2) return;
   const c = el.querySelector('.md.cur'); if (c) el.scrollLeft = Math.max(0, c.offsetLeft + c.offsetWidth * 2 - el.clientWidth);
-})) : null;
-function amObserve() { if (!amIO) return; amIO.disconnect(); document.querySelectorAll('#attList .mdays').forEach((el) => amIO.observe(el)); }
+})) : null);
+const AM_IO = { att: amMkIO(), veh: amMkIO() };   // หน้าคน / หน้ารถ แยกกัน
+function amObserve(kind) {
+  const io = AM_IO[kind]; if (!io) return;
+  io.disconnect(); document.querySelectorAll(`#${kind}List .mdays`).forEach((el) => io.observe(el));
+}
+
+/* ============================== แถบวันที่ 1–สิ้นเดือน ใต้รถแต่ละคัน (หน้าบันทึกสถานะรถ) ============================== */
+S.vm = { ym: '', map: {} };   // map[key][date] = [หัว, หมายเหตุหัว, หาง, หมายเหตุหาง, คนบันทึก, เวลา] ของเดือนที่เปิดอยู่ (ทุกคัน)
+// ชื่อย่อในช่องวันที่ (ช่องแคบ) - หัวแถบแสดงชื่อเต็มคู่กับชื่อย่อ
+const VM_SHORT = { 'ปฏิบัติงาน': 'ปฏ.', 'จอด': 'จอด', CM: 'CM', 'คลังยืม': 'ยืม', 'ช่วยคลัง': 'ช่วย', PM: 'PM', 'ซ่อมอุบัติเหตุ': 'อุบัติ', BreakDown: 'BD', 'ซ่อม+เช็ค GPS': 'GPS', 'เช็คสภาพรถ': 'เช็ค' };
+const vmK = (s) => 'k-' + (VG_KEY[s] || 'park');   // สีเดียวกับตารางรายวันในแดชบอร์ด
+async function loadVehMonth(force) {
+  const ym = (S.veh.date || S.boot.today).slice(0, 7);
+  if (!force && S.vm.ym === ym) return;
+  const { from, to } = ymRange(ym);
+  hxLoad('veh', from, to);
+  const rows = await call('getVehMonth', from, to);
+  const map = {}; rows.forEach(([k, d, hs, hn, ts, tn, by, at]) => { (map[k] || (map[k] = {}))[d] = [hs || '', hn || '', ts || '', tn || '', by || '', at || '']; });
+  S.vm = { ym, map };
+}
+function vmSyncDay() {   // ข้อมูลวันที่เปิดอยู่ในหน้านี้ = ล่าสุด
+  const d = S.veh.date; if (!d || d.slice(0, 7) !== S.vm.ym) return;
+  Object.values(S.vm.map).forEach((m) => { delete m[d]; });
+  Object.entries(S.veh.saved || {}).forEach(([k, r]) => {
+    if (r.status || r.tstatus) (S.vm.map[k] || (S.vm.map[k] = {}))[d] = [r.status || '', r.note || '', r.tstatus || '', r.tnote || '', r.by || '', r.at || ''];
+  });
+}
+/** [หัว, หมายเหตุหัว, หาง, หมายเหตุหาง] ของ 1 วัน: วันที่เปิดอยู่ใช้ค่าบนหน้า (รวมที่ยังไม่บันทึก) */
+function vmVal(key, d) {
+  if (d === S.veh.date) { const e = eff('veh', key); return [e.status || '', e.note || '', e.tstatus || '', e.tnote || '']; }
+  const r = (S.vm.map[key] || {})[d]; return r ? r.slice(0, 4) : ['', '', '', ''];
+}
+/** อัปเดตแถบวันที่ทั้งเดือน (คน/รถ) หลังบันทึกจากที่อื่น เช่น ปฏิทิน ตารางรายวัน อัพไฟล์ */
+function monthPatch(kind, entries, by, at) {
+  const M = kind === 'att' ? S.am : S.vm; if (!M.ym) return false;
+  let n = 0;
+  entries.forEach((e) => {
+    if (!e || !e.date || e.date.slice(0, 7) !== M.ym) return;
+    const m = M.map[e.key] || (M.map[e.key] = {}); n++;
+    if (kind === 'att') { if (e.status) m[e.date] = [e.status, e.note || '', by || '', at || '']; else delete m[e.date]; }
+    else if (e.status || e.tstatus) m[e.date] = [e.status || '', e.note || '', e.tstatus || '', e.tnote || '', by || '', at || ''];
+    else delete m[e.date];
+  });
+  return n > 0;
+}
+function vStripHtml(x) {
+  if (!S.vm.ym || !S.veh.date || S.veh.date.slice(0, 7) !== S.vm.ym) return '';
+  const { from, to } = ymRange(S.vm.ym), days = daysBetween(from, to), today = S.boot.today, cur = S.veh.date, tl = hasTail(x);
+  const sel = AS.kind === 'veh' && AS.key === x.key ? AS.sel : null, ch = {}, ct = {};
+  let miss = 0;
+  const badge = (st, d) => (st ? `<i class="${vmK(st)}">${esc(VM_SHORT[st] || st)}</i>` : `<i class="e">${d <= today ? '–' : ''}</i>`);
+  const cells = days.map((d) => {
+    const [hs, hn, ts, tn] = vmVal(x.key, d), w = dow(d);
+    if (hs) ch[hs] = (ch[hs] || 0) + 1;
+    if (tl && ts) ct[ts] = (ct[ts] || 0) + 1;
+    if ((!hs || (tl && !ts)) && d <= today) miss++;
+    const cls = ['md vm', (w === 0 || w === 6) && 'we', d === cur && 'cur', d === today && 'td', sel && sel.has(d) && 'sel', (hn || (tl && tn)) && 'hn'].filter(Boolean).join(' ');
+    return `<button type="button" class="${cls}" data-md="${d}" data-w="${TH_DOW[w]}">${+d.slice(8)}${badge(hs, d)}${tl ? badge(ts, d) : ''}</button>`;
+  }).join('');
+  const sum = (c) => VST.filter((st) => c[st]).map((st) => `<span class="vk ${vmK(st)}">${esc(VM_SHORT[st] || st)}</span>${esc(st)} <b>${c[st]}</b>`).join(' · ');
+  const sh = sum(ch), stl = tl ? sum(ct) : '';
+  const txt = !sh && !stl ? 'ยังไม่มีข้อมูล' : !tl || sh === stl ? (tl ? 'หัว+หาง: ' : '') + sh
+    : `หัว: ${sh || '-'} <span class="vsep">|</span> หาง: ${stl || '-'}`;
+  return `<div class="mstrip"><div class="mh"><b>${ymLabel(S.vm.ym)}</b><span>${txt}${miss ? ` · <span class="miss">ยังไม่กรอก <b>${miss}</b> วัน</span>` : ''}</span>${tl ? '<span class="vmlg">ในช่อง: บน = หัว · ล่าง = หาง</span>' : ''}</div>
+    <div class="mdays vmd" style="--n:${days.length}">${cells}</div></div>`;
+}
 
 /* กดช่องวันที่ = กล่องเลือกสถานะ + หมายเหตุ + บันทึก/ยกเลิก (แตะวันอื่นของคนเดิม = เลือกเพิ่ม/เอาออก, เมาส์ลากได้) */
-const AS = { key: null, sel: null, last: null, pick: '', common: true, busy: false, drag: null, dragged: false };
-function asItem(key) { return $('attList').querySelector(`.item[data-key="${CSS.escape(key)}"]`); }
+// kind = 'att' (หน้าวันทำงาน) | 'veh' (หน้าสถานะรถ: pick = { h: หัว, t: หาง }, null = คงเดิม)
+const AS = { kind: 'att', key: null, sel: null, last: null, pick: '', picked: false, common: true, touched: false, busy: false, drag: null, dragged: false };
+function asItem(key) { return $(AS.kind + 'List').querySelector(`.item[data-key="${CSS.escape(key)}"]`); }
+const asEdEl = () => $(AS.kind === 'veh' ? 'vsEd' : 'asEd');
 function asPaint() {
-  document.querySelectorAll('#attList .md.sel').forEach((el) => el.classList.remove('sel'));
+  document.querySelectorAll('#attList .md.sel, #vehList .md.sel').forEach((el) => el.classList.remove('sel'));
   if (!AS.key || !AS.sel) return;
   const it = asItem(AS.key); if (!it) return;
   it.querySelectorAll('.md[data-md]').forEach((el) => el.classList.toggle('sel', AS.sel.has(el.dataset.md)));
 }
 function asRange(a, b) { return a <= b ? daysBetween(a, b) : daysBetween(b, a); }
-function asClick(key, d, ev) {
+function asClick(kind, key, d, ev) {
   if (AS.dragged) { AS.dragged = false; return; }   // ลากเสร็จแล้ว (เปิดกล่องไปแล้ว)
-  const open = AS.key === key && AS.sel && $('asEd') && !$('asEd').classList.contains('hidden');
+  const ed = asEdEl(), open = AS.kind === kind && AS.key === key && AS.sel && ed && !ed.classList.contains('hidden');
   if (open && ev.shiftKey && AS.last) asRange(AS.last, d).forEach((x) => AS.sel.add(x));
   else if (open) { AS.sel.has(d) ? AS.sel.delete(d) : AS.sel.add(d); if (!AS.sel.size) { closeAsEd(); return; } }
-  else { AS.key = key; AS.sel = new Set([d]); AS.pick = null; }
+  else { if (AS.kind !== kind) closeAsEd(); AS.kind = kind; AS.key = key; AS.sel = new Set([d]); AS.pick = null; }
   AS.last = d;
   asPaint(); openAsEd(ev, open);
 }
 function openAsEd(ev, keep) {
+  if (AS.kind === 'veh') { openVsEd(ev, keep); return; }
   const key = AS.key, sel = [...AS.sel].sort(), p = S.people.find((x) => x.key === key) || { name: key };
   let ed = $('asEd');
   if (!ed) { ed = document.createElement('div'); ed.id = 'asEd'; ed.className = 'vged ased hidden'; document.body.appendChild(ed); bindAsEd(ed); }
   const vals = sel.map((d) => amVal(key, d));
   const sameS = vals.every((v) => v[0] === vals[0][0]), sameN = sameS && vals.every((v) => v[1] === vals[0][1]);
-  const typed = keep && $('asNote') ? $('asNote').value : null;
-  if (!keep || AS.pick === null) AS.pick = sameS ? vals[0][0] : '';
+  if (!keep || AS.pick === null || typeof AS.pick === 'object') { AS.picked = false; AS.touched = false; }
+  const typed = keep && AS.touched && $('asNote') ? $('asNote').value : null;
+  if (!AS.picked) AS.pick = sameS ? vals[0][0] : '';   // ยังไม่ได้กดเลือกเอง = ใช้ค่าที่ตรงกันของวันที่เลือกทั้งหมด
   AS.common = sameN;
   const allSun = sel.every(isSun), anySun = !allSun && sel.some(isSun);
   if (allSun && AS.pick && !SUN_OK.includes(AS.pick)) AS.pick = '';
@@ -709,23 +799,36 @@ function openAsEd(ev, keep) {
     <input type="text" id="asNote" placeholder="${sameN ? 'หมายเหตุ (ถ้ามี)' : 'หมายเหตุ (เว้นว่าง = คงหมายเหตุเดิมแต่ละวัน)'}" value="${esc(typed !== null ? typed : sameN ? vals[0][1] : '')}" autocomplete="off" enterkeyhint="done">
     <div class="vf"><button type="button" class="btn sm" data-aclr>ล้างวันที่เลือก</button>
       <span class="sp"></span><button type="button" class="btn" data-ax>ยกเลิก</button><button type="button" class="btn primary" data-asave${AS.pick ? '' : ' disabled'}>บันทึก</button></div>`;
+  asShow(ed, ev, keep);
+}
+/** แสดงกล่องแก้ใกล้จุดที่กด (มือถือ: ล่างจอ) */
+function asShow(ed, ev, keep) {
   const wasOpen = !ed.classList.contains('hidden');
   ed.classList.remove('hidden');
   if (keep && wasOpen) return;   // เลือกวันเพิ่ม: กล่องอยู่ที่เดิม
   const W = ed.offsetWidth, H = ed.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
-  if (vw < 640) {   // มือถือ: กล่องอยู่ล่างจอ, แถบหัวเลื่อนตามหน้า แล้วเลื่อนให้แถบวันที่ของคนนั้นอยู่เหนือกล่อง
+  if (vw < 640) {   // มือถือ: กล่องอยู่ล่างจอ, แถบหัวเลื่อนตามหน้า แล้วเลื่อนให้แถบวันที่ของคน/คันนั้นอยู่เหนือกล่อง
     const top = Math.max(8, vh - H - 8); ed.style.left = '8px'; ed.style.top = top + 'px';
     document.body.classList.add('asopen');
-    const it = asItem(key), sp = it && it.querySelector('.mdays');
+    const it = asItem(AS.key), sp = it && it.querySelector('.mdays');
     if (sp) { const r = sp.getBoundingClientRect(); if (r.bottom > top - 6 || r.top < 8) window.scrollBy({ top: r.bottom - top + 12 }); }
-  } else {
+  } else {   // วางใต้แถบวันที่ (ไม่บังวันอื่นที่จะกดเลือกเพิ่ม) ถ้าไม่พอวางเหนือแถบ
     const x = (ev && ev.clientX) || vw / 2, y = (ev && ev.clientY) || vh / 2;
+    const it = asItem(AS.key), sp = it && it.querySelector('.mdays'), r = sp && sp.getBoundingClientRect();
+    const below = r ? r.bottom + 6 : y + 18, above = r ? r.top - 6 : y - 18;
     ed.style.left = Math.min(Math.max(8, x - W / 2), vw - W - 8) + 'px';
-    ed.style.top = (y + 18 + H < vh - 8 ? y + 18 : Math.max(8, y - H - 18)) + 'px';
+    let top;
+    if (below + H < vh - 8) top = below;
+    else if (above - H >= 8) top = above - H;
+    else if (r) {   // จอเตี้ย: เลื่อนหน้าขึ้นให้แถบวันที่อยู่เหนือกล่อง
+      const y0 = window.scrollY; window.scrollBy({ top: below + H - (vh - 8) });
+      top = Math.max(8, Math.min(below - (window.scrollY - y0), vh - H - 8));
+    } else top = Math.max(8, Math.min(y + 18, vh - H - 8));
+    ed.style.top = top + 'px';
   }
 }
 function closeAsEd() {
-  const ed = $('asEd'); if (ed) ed.classList.add('hidden');
+  ['asEd', 'vsEd'].forEach((id) => { const ed = $(id); if (ed) ed.classList.add('hidden'); });
   document.body.classList.remove('asopen');
   AS.key = null; AS.sel = null; AS.last = null; asPaint();
 }
@@ -739,7 +842,7 @@ function bindAsEd(ed) {
       return;
     }
     const b = e.target.closest('button[data-s]'); if (!b || b.disabled) return;
-    AS.pick = b.dataset.s;
+    AS.pick = b.dataset.s; AS.picked = true;
     ed.querySelectorAll('.seg button[data-s]').forEach((x) => {
       const on = x === b; x.classList.toggle('on', on); x.classList.toggle('dark-ink', on && !!DARK_INK[x.dataset.s]);
       x.style.background = on ? stColor(x.dataset.s) : '';
@@ -747,6 +850,7 @@ function bindAsEd(ed) {
     ed.querySelector('[data-asave]').disabled = false;
     if (window.innerWidth >= 640) $('asNote').focus();
   });
+  ed.addEventListener('input', (e) => { if (e.target.id === 'asNote') AS.touched = true; });
   ed.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.id === 'asNote' && !e.isComposing) { e.preventDefault(); if (AS.pick) asSave(AS.pick); }
   });
@@ -780,23 +884,132 @@ async function asSave(status) {
   } catch (err) { toast('บันทึกไม่สำเร็จ: ' + errMsg(err), true); }
   finally { AS.busy = false; const ed = $('asEd'); if (ed) ed.classList.remove('busy'); }
 }
+/* รถ: กล่องแก้วันที่เลือก (หัว / หาง แยกกัน · ไม่เลือก = คงค่าเดิมของแต่ละวัน) */
+function openVsEd(ev, keep) {
+  const key = AS.key, sel = [...AS.sel].sort(), v = S.vByNo[key] || { vno: key }, tl = hasTail(v);
+  let ed = $('vsEd');
+  if (!ed) { ed = document.createElement('div'); ed.id = 'vsEd'; ed.className = 'vged ased vsed hidden'; document.body.appendChild(ed); bindVsEd(ed); }
+  const vals = sel.map((d) => vmVal(key, d)), same = (i) => vals.every((x) => x[i] === vals[0][i]);
+  if (!keep || !AS.pick || typeof AS.pick !== 'object') { AS.pick = { h: null, t: null }; AS.picked = { h: false, t: false }; AS.touched = false; }
+  // เลือกวันเพิ่ม: สถานะที่ระบบเลือกไว้ให้ (ยังไม่ได้กดเอง) คำนวณใหม่ตามวันที่เลือกทั้งหมด
+  if (!AS.picked.h) AS.pick.h = same(0) && vals[0][0] ? vals[0][0] : null;
+  if (!AS.picked.t) AS.pick.t = tl && same(2) && vals[0][2] ? vals[0][2] : null;
+  const typed = keep && AS.touched && $('vsNote_h') ? { h: $('vsNote_h').value, t: $('vsNote_t') ? $('vsNote_t').value : '' } : null;
+  AS.common = { h: same(0) && same(1), t: same(2) && same(3) };
+  const label = sel.length === 1 ? `${thDate(sel[0])} (${TH_DOW[dow(sel[0])]})`
+    : `เลือก ${sel.length} วัน: ${sel.map((d) => +d.slice(8)).join(', ')} ${TH_MONTH[+sel[0].slice(5, 7) - 1]}`;
+  const okBtn = `<button type="button" class="allok" data-vok title="เลือก ${V_OK} ${tl ? 'ทั้งหัวและหาง' : ''} (กดอีกครั้งเพื่อยกเลิก)">✓ ${V_OK}${tl ? 'ทั้งหัว+หาง' : ''}</button>`;
+  const part = (p, lab, plate, i) => `<div class="vsp" data-p="${p}">
+      <div class="vsl"><span>${lab} <b>${esc(plate || '-')}</b></span>${p === 'h' ? okBtn : ''}</div>
+      ${same(i) ? '' : '<small class="vmix">แต่ละวันไม่เหมือนกัน · ไม่กดเลือก = คงสถานะเดิม</small>'}
+      <div class="vb">${VST.map((st) => `<button type="button" data-vp="${p}" data-vs="${esc(st)}" class="${vmK(st)}${AS.pick[p] === st ? ' on' : ''}">${esc(st)}</button>`).join('')}</div>
+      <input type="text" id="vsNote_${p}" data-vn="${p}" placeholder="${AS.common[p] ? `หมายเหตุ${lab} (ถ้ามี)` : `หมายเหตุ${lab} (เว้นว่าง = คงของเดิม)`}" value="${esc(typed ? typed[p] : AS.common[p] ? vals[0][i + 1] : '')}" autocomplete="off" enterkeyhint="done">
+    </div>`;
+  ed.classList.toggle('one', !tl);
+  ed.innerHTML = `<div class="vh"><b>รถ ${esc(v.vno || key)} · ${esc(label)}</b><button type="button" class="x" data-ax aria-label="ปิด">✕</button></div>
+    <div class="muted vstep">1. เลือกสถานะ${tl ? 'หัว / หาง' : ''} &nbsp;2. พิมพ์หมายเหตุ (ถ้ามี) &nbsp;3. กดบันทึก · แตะวันอื่นเพื่อเลือกเพิ่ม หรือลากเมาส์เลือกต่อกัน</div>
+    <div class="vsps">${part('h', 'หัว', v.head, 0)}${tl ? part('t', 'หาง', v.tail, 2) : ''}</div>
+    <div class="vf"><button type="button" class="btn sm" data-aclr>ล้างวันที่เลือก</button>
+      <span class="sp"></span><button type="button" class="btn" data-ax>ยกเลิก</button><button type="button" class="btn primary" data-vssave>บันทึก</button></div>`;
+  vsPaint(ed);
+  asShow(ed, ev, keep);
+}
+function vsPaint(ed) {
+  const P = AS.pick || {}, v = S.vByNo[AS.key] || {};
+  ed.querySelectorAll('button[data-vs]').forEach((x) => x.classList.toggle('on', P[x.dataset.vp] === x.dataset.vs));
+  const ok = ed.querySelector('[data-vok]'); if (ok) ok.classList.toggle('on', P.h === V_OK && (!hasTail(v) || P.t === V_OK));
+  ed.querySelector('[data-vssave]').disabled = !(P.h || P.t || AS.touched);
+}
+function bindVsEd(ed) {
+  ed.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-ax]')) { closeAsEd(); return; }
+    if (e.target.closest('[data-vssave]')) { vsSave(false); return; }
+    if (e.target.closest('[data-aclr]')) {
+      const n = AS.sel ? AS.sel.size : 0;
+      if (n && await askConfirm(`ล้างสถานะและหมายเหตุ (หัวและหาง) ของ ${n} วันที่เลือก?`, 'ล้างข้อมูล', true)) vsSave(true);
+      return;
+    }
+    if (e.target.closest('[data-vok]')) {   // ปฏิบัติงานทั้งหัว+หาง (กดอีกครั้ง = ยกเลิกที่เลือก)
+      const v = S.vByNo[AS.key] || {}, tl = hasTail(v), on = AS.pick.h === V_OK && (!tl || AS.pick.t === V_OK);
+      AS.pick.h = on ? null : V_OK; if (tl) AS.pick.t = on ? null : V_OK;
+      AS.picked.h = true; if (tl) AS.picked.t = true;
+      vsPaint(ed); return;
+    }
+    const b = e.target.closest('button[data-vs]'); if (!b) return;
+    const p = b.dataset.vp;
+    AS.pick[p] = AS.pick[p] === b.dataset.vs ? null : b.dataset.vs;   // กดซ้ำ = ไม่เปลี่ยน
+    AS.picked[p] = true;
+    vsPaint(ed);
+  });
+  ed.addEventListener('input', (e) => { if (e.target.matches('[data-vn]')) { AS.touched = true; vsPaint(ed); } });
+  ed.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.matches('[data-vn]') && !e.isComposing) { e.preventDefault(); if (!ed.querySelector('[data-vssave]').disabled) vsSave(false); }
+  });
+}
+async function vsSave(clear) {
+  const key = AS.key; if (!key || !AS.sel || !AS.sel.size || AS.busy) return;
+  const v = S.vByNo[key] || {}, tl = hasTail(v), P = AS.pick || {}, C = AS.common || {};
+  const typed = { h: (($('vsNote_h') || {}).value || '').trim(), t: (($('vsNote_t') || {}).value || '').trim() };
+  const entries = [];
+  [...AS.sel].sort().forEach((d) => {
+    const o = vmVal(key, d), n = clear ? ['', '', '', ''] : o.slice();
+    if (!clear) [['h', 0], ['t', 2]].forEach(([p, i]) => {
+      if (p === 't' && !tl) return;
+      const st = P[p] || o[i];
+      n[i] = st;
+      // หมายเหตุเหมือนกันทุกวัน = ใช้ค่าในช่อง (แก้/ลบได้) · ไม่เหมือนกัน + ไม่ได้พิมพ์ = คงของเดิมถ้าสถานะไม่เปลี่ยน
+      n[i + 1] = !st ? '' : C[p] ? typed[p] : typed[p] || (st === o[i] ? o[i + 1] : '');
+    });
+    if (n.some((x, j) => x !== o[j])) entries.push({ date: d, key, head: v.head || '', tail: v.tail || '', status: n[0], note: n[1], tstatus: n[2], tnote: n[3] });
+  });
+  if (!entries.length) { toast(clear ? 'วันที่เลือกว่างอยู่แล้ว' : 'ไม่มีอะไรเปลี่ยน (ค่าเหมือนเดิม)'); closeAsEd(); return; }
+  AS.busy = true; $('vsEd').classList.add('busy');
+  try {
+    const r = await call('saveVehicleLogMulti', entries);
+    hxSaved('veh', r.hist);
+    monthPatch('veh', entries, S.boot.user || '', r.at || '');
+    entries.forEach((x) => {
+      if (x.date !== S.veh.date) return;   // วันที่เปิดอยู่ในหน้านี้
+      if (x.status || x.tstatus) S.veh.saved[key] = { ...(S.veh.saved[key] || {}), status: x.status, note: x.note, tstatus: x.tstatus, tnote: x.tnote, by: S.boot.user || '', at: r.at || '' };
+      else delete S.veh.saved[key];
+      delete S.veh.edit[key];
+    });
+    const ds = entries.map((x) => +x.date.slice(8)).join(', ');
+    toast(clear ? `ล้างแล้ว ${entries.length} วัน (${ds})` : `บันทึกรถ ${v.vno || key} แล้ว ${entries.length} วัน (${ds})`);
+    S.dash = null; S.cm.cache = {};
+    closeAsEd();
+    renderDay('veh', key);
+  } catch (err) { toast('บันทึกไม่สำเร็จ: ' + errMsg(err), true); }
+  finally { AS.busy = false; const ed = $('vsEd'); if (ed) ed.classList.remove('busy'); }
+}
 function bindAsStrip() {
-  const list = $('attList');
-  list.addEventListener('pointerdown', (e) => {
-    const md = e.target.closest('[data-md]'); AS.drag = null; AS.dragged = false;
-    if (!md || e.pointerType !== 'mouse' || e.button !== 0 || e.shiftKey) return;
-    AS.drag = { key: md.closest('.item').dataset.key, d0: md.dataset.md, x: e.clientX, y: e.clientY };
-  });
-  list.addEventListener('pointerover', (e) => {
-    const g = AS.drag; if (!g || !(e.buttons & 1)) return;
-    const md = e.target.closest('[data-md]'); if (!md || md.closest('.item').dataset.key !== g.key) return;
-    if (md.dataset.md === g.d0 && !AS.dragged) return;
-    if (!AS.dragged) { closeAsEd(); AS.dragged = true; }
-    AS.key = g.key; AS.sel = new Set(asRange(g.d0, md.dataset.md)); AS.last = md.dataset.md; asPaint();
-  });
+  ['att', 'veh'].forEach((kind) => bindAsList(kind, $(kind + 'List')));
   document.addEventListener('pointerup', (e) => {
     const g = AS.drag; AS.drag = null;
     if (g && AS.dragged) { AS.pick = null; openAsEd(e, false); setTimeout(() => { AS.dragged = false; }, 0); }
+  });
+  document.addEventListener('pointerdown', (e) => {   // กดที่อื่น = ปิด
+    const ed = asEdEl();
+    if (ed && !ed.classList.contains('hidden') && !ed.contains(e.target) && !e.target.closest('#attList [data-md], #vehList [data-md], #askDlg')) closeAsEd();
+  });
+  document.addEventListener('keydown', (e) => {
+    const ed = asEdEl();
+    if (e.key === 'Escape' && ed && !ed.classList.contains('hidden') && !$('askDlg').open) { e.stopImmediatePropagation(); closeAsEd(); }
+  }, true);
+}
+/** เลือกหลายวันในแถบวันที่ของรายการ (คน / รถ): เมาส์ลาก, มือถือแตะค้างแล้วรูด */
+function bindAsList(kind, list) {
+  list.addEventListener('pointerdown', (e) => {
+    const md = e.target.closest('[data-md]'); AS.drag = null; AS.dragged = false;
+    if (!md || e.pointerType !== 'mouse' || e.button !== 0 || e.shiftKey) return;
+    AS.drag = { kind, key: md.closest('.item').dataset.key, d0: md.dataset.md, x: e.clientX, y: e.clientY };
+  });
+  list.addEventListener('pointerover', (e) => {
+    const g = AS.drag; if (!g || g.kind !== kind || !(e.buttons & 1)) return;
+    const md = e.target.closest('[data-md]'); if (!md || md.closest('.item').dataset.key !== g.key) return;
+    if (md.dataset.md === g.d0 && !AS.dragged) return;
+    if (!AS.dragged) { closeAsEd(); AS.dragged = true; }
+    AS.kind = kind; AS.key = g.key; AS.sel = new Set(asRange(g.d0, md.dataset.md)); AS.last = md.dataset.md; asPaint();
   });
   // มือถือ: แตะค้างแล้วรูด = เลือกหลายวัน (รูดทันทีโดยไม่ค้าง = เลื่อนแถบ/หน้าตามปกติ)
   const T = { st: null, on: null, pt: null, timer: null, scroll: null, dx: 0 };
@@ -819,7 +1032,7 @@ function bindAsStrip() {
     T.timer = setTimeout(() => {
       const g = T.st; if (!g) return;
       closeAsEd(); T.on = g; T.pt = [g.x, g.y]; AS.dragged = true;
-      AS.key = g.key; AS.sel = new Set([g.d0]); AS.last = g.d0; asPaint();
+      AS.kind = kind; AS.key = g.key; AS.sel = new Set([g.d0]); AS.last = g.d0; asPaint();
       try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) { /* ไม่มีก็ได้ */ }
       clearInterval(T.scroll);
       T.scroll = setInterval(() => {
@@ -843,14 +1056,6 @@ function bindAsStrip() {
   list.addEventListener('touchend', tEnd);
   list.addEventListener('touchcancel', tEnd);
   list.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-md]')) e.preventDefault(); });
-  document.addEventListener('pointerdown', (e) => {   // กดที่อื่น = ปิด
-    const ed = $('asEd');
-    if (ed && !ed.classList.contains('hidden') && !ed.contains(e.target) && !e.target.closest('#attList [data-md], #askDlg')) closeAsEd();
-  });
-  document.addEventListener('keydown', (e) => {
-    const ed = $('asEd');
-    if (e.key === 'Escape' && ed && !ed.classList.contains('hidden') && !$('askDlg').open) { e.stopImmediatePropagation(); closeAsEd(); }
-  }, true);
 }
 
 /* ============================== ปฏิทิน (ตัวช่วย) ============================== */
@@ -982,13 +1187,15 @@ async function saveC1() {
   try {
     const r = await call(c.kind === 'att' ? 'saveAttendanceMulti' : 'saveVehicleLogMulti', entries);
     hxSaved(c.kind, r.hist);
+    monthPatch(c.kind, entries, S.boot.user || '', r.at || '');   // แถบวันที่ทั้งเดือนในหน้าบันทึกรายวัน
     toast(`บันทึกแล้ว ${r.saved} วัน${r.deleted ? `, ลบ ${r.deleted} วัน` : ''}`);
     // อัปเดตหน้าบันทึกรายวัน ถ้าวันที่เปิดอยู่ถูกแก้ (ไม่ทับรายการอื่นที่ยังไม่บันทึก)
     const st = S[c.kind], ent = entries.find((x) => x.date === st.date);
     if (ent) {
       if (!ent.status && !ent.tstatus) delete st.saved[c.key]; else st.saved[c.key] = { ...ent };
-      delete st.edit[c.key]; renderDay(c.kind);
+      delete st.edit[c.key];
     }
+    renderDay(c.kind, c.key);
     S.dash = null; S.cm.cache = {};
     if (S.tab === 'cal') loadCm();
     await loadC1();
@@ -1684,7 +1891,7 @@ async function vgApply(status) {
     hxSaved('veh', res.hist);
     toast(status ? `บันทึก ${status} แล้ว ${cells.length} ช่อง` : `ล้างแล้ว ${cells.length} ช่อง` + (res.deleted ? ` (ลบ ${res.deleted} รายการ)` : ''));
     const st = S.veh;   // หน้าบันทึกสถานะรถ ถ้าเปิดวันเดียวกันอยู่ (ไม่ทับที่กำลังแก้ค้าง)
-    let touched = false;
+    let touched = monthPatch('veh', entries.filter((x) => x.date !== st.date || !isDirty('veh', x.key)), S.boot.user || '', res.at || '');
     entries.filter((x) => x.date === st.date && !isDirty('veh', x.key)).forEach((x) => {
       if (!x.status && !x.tstatus) delete st.saved[x.key]; else st.saved[x.key] = { ...(st.saved[x.key] || {}), ...x };
       delete st.edit[x.key]; touched = true;
@@ -2873,6 +3080,8 @@ async function jobSave() {
     const x = await call('saveJobUpload', JOB.files, $('jobDate').value || '', pv.map(jobKey), pp.map(jobKey));
     if (x.veh) hxSaved('veh', x.veh.hist);
     if (x.att) hxSaved('att', x.att.hist);
+    monthPatch('veh', x.vEntries.filter((e) => e.date !== S.veh.date || !isDirty('veh', e.key)), x.by || '', (x.veh || {}).at || '');
+    monthPatch('att', x.pEntries.filter((e) => e.date !== S.att.date || !isDirty('att', e.key)), x.by || '', (x.att || {}).at || '');
     // หน้าบันทึกรายวันที่เปิดค้างไว้ตรงกับวันที่ในไฟล์ -> อัปเดตให้เห็นทันที (ว่าง = ลบออก)
     [['veh', x.vEntries], ['att', x.pEntries]].forEach(([k, es]) => es.forEach((e) => {
       if (e.date !== S[k].date) return;

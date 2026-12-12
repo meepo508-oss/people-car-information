@@ -510,6 +510,17 @@ def get_att_month(frm, to):
                               "order by key, date", (frm, to))]
 
 
+def get_veh_month(frm, to):
+    """สถานะรถทุกคันในช่วงวันที่ (แถบวันที่ใต้รถแต่ละคัน) แบบกะทัดรัด:
+    [key, date, สถานะหัว, หมายเหตุหัว, สถานะหาง, หมายเหตุหาง, คนบันทึก, เวลา]"""
+    validate_date(frm)
+    validate_date(to)
+    return [[r["key"], r["date"], config.vst(r["status"]) or "", r["note"] or "", config.vst(r["tstatus"]) or "",
+             r["tnote"] or "", r["by"] or "", (r["at"] or "")[:16]]
+            for r in db.query("select key, date, status, note, tstatus, tnote, by, at from vehicle_log "
+                              "where date between %s and %s order by key, date", (frm, to))]
+
+
 # ===================== แดชบอร์ด =====================
 def get_dashboard(frm, to):
     validate_date(frm)
