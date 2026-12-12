@@ -2921,7 +2921,7 @@ const RT_SPEED = 40, RT_MAXN = 10, RT_TRY = 5, RT_STALE = 10;
 const RT_OSRM = 'https://router.project-osrm.org';
 const RT_LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
 const RT_COLORS = ['#1e88e5', '#e53935', '#43a047', '#fb8c00', '#8e24aa', '#00897b', '#f4511e', '#3949ab', '#c0ca33', '#6d4c41', '#d81b60'];
-const RT = { st: null, dataAt: 0, list: [], idx: null, loading: null, stops: [], res: null, busy: false, map: null, layer: null, lp: null, sug: { i: -1, on: 0, list: [] } };
+const RT = { st: null, dataAt: 0, last: 0, list: [], idx: null, loading: null, stops: [], res: null, busy: false, map: null, layer: null, lp: null, sug: { i: -1, on: 0, list: [] } };
 const rtNorm = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
 const rtLabel = (s) => (s && s.name ? s.name + (s.code ? ` (${s.code})` : '') : '');
 const rtSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -3042,25 +3042,29 @@ function rtPick(i, k) {
 async function rtOsrm(path) {
   for (let k = 1; ; k++) {
     let err = null;
+    const gap = RT.last + 1100 - Date.now(); if (gap > 0) await rtSleep(gap);   // บริการฟรี: ไม่เกิน 1 ครั้ง/วินาที
+    RT.last = Date.now();
     try {
       const r = await fetch(RT_OSRM + path);
       const j = await r.json().catch(() => null);
       if (r.ok && j && j.code === 'Ok') return j;
-      if (j && /NoRoute|NoSegment|NoTrips|InvalidValue|InvalidQuery/.test(j.code || '')) {
+      if (j && /NoRoute|NoSegment|NoTrips|NoTable|InvalidValue|InvalidQuery/.test(j.code || '')) {
         const e = new Error(j.code === 'NoSegment' ? 'มีจุดที่อยู่ไกลถนนเกินไป หาเส้นทางไม่ได้ (ตรวจพิกัดในชีต)' : 'หาเส้นทางระหว่างจุดเหล่านี้ไม่ได้ (' + (j.message || j.code) + ')');
         e.fatal = true; throw e;
       }
       err = new Error('บริการแผนที่ตอบกลับผิดพลาด (' + r.status + ')');
     } catch (e) { if (e.fatal) throw e; err = err || e; }
     if (k >= RT_TRY) throw new Error('คำนวณเส้นทางไม่สำเร็จ บริการแผนที่ไม่ว่าง ลองใหม่อีกครั้งภายหลัง (' + err.message + ')');
+    const was = $('rtStatus').textContent;
     for (let s = 5 * k; s > 0; s--) { rtStatus(`⏳ บริการแผนที่ไม่ว่าง · ลองใหม่ครั้งที่ ${k + 1}/${RT_TRY} (รอ ${s} วิ)...`); await rtSleep(1000); }
-    rtStatus('กำลังคำนวณ…');
+    rtStatus(/ลองใหม่/.test(was) ? 'กำลังคำนวณ…' : was);
   }
 }
 function rtStatus(t, bad) { const el = $('rtStatus'); el.textContent = t || ''; el.classList.toggle('bad', !!bad); }
 const rtCoord = (pts) => pts.map((p) => `${(+p.ll[1]).toFixed(6)},${(+p.ll[0]).toFixed(6)}`).join(';');
 
-/** ลำดับดรอปที่ระยะทางรวมสั้นที่สุด (ต้นทาง = จุด 0) ด้วย Held-Karp  D = ตารางระยะทาง */
+/** ลำดับดรอปที่ระยะทางรวมสั้นที่สุด (ต้นทาง = จุด 0) ด้วย Held-Karp
+ *  D = ตารางระยะขับรถจริงจาก OSRM (ไม่สมมาตร: A→B รวมการวิ่งไปกลับรถแล้ว จึงอาจไม่เท่ากับ B→A) */
 function rtBestOrder(D, back) {
   const n = D.length - 1, BIG = 1e15;
   const d = (a, b) => (D[a][b] == null ? BIG : D[a][b]);
@@ -3083,38 +3087,56 @@ function rtBestOrder(D, back) {
   while (j >= 0) { order.push(j + 1); const pj = par[m * n + j]; m &= ~(1 << j); j = pj; }
   return order.reverse();
 }
+/** เส้นทางจริงตามลำดับ ord (เลขจุด 1..n) -> route ของ OSRM + seq (ลำดับเลขจุดที่วิ่ง เริ่ม 0 = ต้นทาง) */
+async function rtRoute(pts, ord, back) {
+  const seq = [0, ...ord, ...(back ? [0] : [])];
+  const j = await rtOsrm(`/route/v1/driving/${rtCoord(seq.map((i) => pts[i]))}?overview=false&steps=true&geometries=geojson`);
+  return { ...j.routes[0], seq };
+}
 
 async function rtGo() {
   if (RT.busy) return;
   const start = RT.stops[0], drops = RT.stops.slice(1).filter((s) => s.ll);
   if (!start.ll) return rtStatus('เลือกต้นทางก่อน (พิมพ์ชื่อสถานี แล้วเลือกจากรายการ)', true);
   if (!drops.length) return rtStatus('เลือกดรอปอย่างน้อย 1 จุด', true);
-  const typed = RT.stops.slice(1).some((s) => !s.ll) && [...document.querySelectorAll('[data-rtin]')].some((x, i) => i && x.value.trim() && !RT.stops[i].ll);
+  const typed = [...document.querySelectorAll('[data-rtin]')].some((x, i) => i && x.value.trim() && !RT.stops[i].ll);
   if (typed) return rtStatus('มีช่องที่พิมพ์ไว้แต่ยังไม่ได้เลือกสถานีจากรายการ', true);
   RT.busy = true; $('rtGo').disabled = true; $('rtGo').innerHTML = '<span class="spin"></span> กำลังคำนวณ…'; rtStatus('');
-  const back = $('rtBack').checked;
+  const back = $('rtBack').checked, pts = [start, ...drops], n = drops.length;
   try {
-    let order = drops;
-    if ($('rtAuto').checked && drops.length >= 2) {
-      rtStatus('กำลังหาลำดับที่สั้นที่สุด…');
-      const t = await rtOsrm(`/table/v1/driving/${rtCoord([start, ...drops])}?annotations=distance`);
-      order = rtBestOrder(t.distances, back).map((k) => drops[k - 1]);
-      const changed = order.some((s, i) => s !== drops[i]);
-      RT.stops = [start, ...order, ...RT.stops.slice(1).filter((s) => !s.ll)];
-      rtRender(); rtSave();
-      if (changed) toast('จัดเรียงลำดับดรอปใหม่ให้ระยะทางสั้นที่สุดแล้ว');
+    rtStatus('กำลังคำนวณระยะทางจุดต่อจุด…');
+    const t = await rtOsrm(`/table/v1/driving/${rtCoord(pts)}?annotations=distance`);
+    const ordTyped = drops.map((_, i) => i + 1), ordBest = n >= 2 ? rtBestOrder(t.distances, back) : ordTyped;
+    rtStatus('กำลังคำนวณเส้นทางตามลำดับที่กรอก…');
+    const rTyped = await rtRoute(pts, ordTyped, back);
+    let best = { ord: ordTyped, route: rTyped }, same = true;
+    if (ordBest.join() !== ordTyped.join()) {
+      rtStatus('กำลังคำนวณเส้นทางที่แนะนำ…');
+      const rb = await rtRoute(pts, ordBest, back);
+      if (rb.distance < rTyped.distance - 1) { best = { ord: ordBest, route: rb }; same = false; }   // เส้นจริงสั้นกว่าจริงเท่านั้น
     }
-    rtStatus('กำลังคำนวณเส้นทาง…');
-    const pts = [start, ...order, ...(back ? [start] : [])];
-    const j = await rtOsrm(`/route/v1/driving/${rtCoord(pts)}?overview=false&steps=true&geometries=geojson`);
-    RT.res = { pts, route: j.routes[0], back };
+    RT.res = { pts, D: t.distances, back, typed: { ord: ordTyped, route: rTyped }, best, same, applied: false, view: 'best' };
     rtStatus('');
-    rtRenderResult();
+    if ($('rtAuto').checked && !same) rtUseBest(true); else rtRenderResult(true);
   } catch (e) {
     rtStatus(errMsg(e), true);
   } finally {
     RT.busy = false; $('rtGo').disabled = false; $('rtGo').innerHTML = '🧭 คำนวณเส้นทาง';
   }
+}
+/** เปลี่ยนช่องดรอปเป็นลำดับที่แนะนำ แล้วเรียกเลขจุดใหม่ให้ตรงกับช่อง (ไม่ต้องคำนวณใหม่) */
+function rtUseBest(auto) {
+  const r = RT.res; if (!r || r.same || r.applied) return;
+  const cur = RT.stops.slice(1).filter((s) => s.ll);
+  if (RT.stops[0] !== r.pts[0] || cur.length !== r.pts.length - 1 || cur.some((s, k) => s !== r.pts[k + 1])) {
+    rtStatus('รายการดรอปเปลี่ยนไปหลังคำนวณ กด "คำนวณเส้นทาง" ใหม่ก่อน', true); return;
+  }
+  const inv = [0, ...r.best.ord], map = []; inv.forEach((old, nw) => { map[old] = nw; });
+  const rl = (o) => ({ ord: o.ord.map((i) => map[i]), route: { ...o.route, seq: o.route.seq.map((i) => map[i]) } });
+  RT.res = { ...r, pts: inv.map((i) => r.pts[i]), D: inv.map((a) => inv.map((b) => r.D[a][b])), typed: rl(r.typed), best: rl(r.best), applied: true };
+  RT.stops = [RT.stops[0], ...RT.res.pts.slice(1), ...RT.stops.slice(1).filter((s) => !s.ll)];
+  rtRender(); rtSave(); rtRenderResult(!!auto);
+  toast('เปลี่ยนลำดับดรอปเป็นเส้นทางที่แนะนำแล้ว');
 }
 
 /** ถนนที่ผ่านใน 1 ช่วง: ทางหลวงหมายเลข 1-4 หลัก เรียงตามลำดับที่วิ่ง (รวมช่วงต่อเนื่อง) + ถนนอื่น */
@@ -3132,33 +3154,63 @@ function rtRoads(leg) {
   return { main, other };
 }
 const rtRoadChip = (x) => `<span class="rd d${x.ref.length}" title="ทางหลวงหมายเลข ${x.ref} (${x.ref.length} หลัก)">ทล.${esc(x.ref)} <small>${rtKm(x.m)} กม.</small></span>`;
-function rtRenderResult() {
-  const { pts, route, back } = RT.res;
-  const name = (p, i) => (i === pts.length - 1 && back ? 'กลับต้นทาง' : rtLabel(p) || p.ll.join(', '));
-  const badge = (i) => (i === 0 || (back && i === pts.length - 1) ? 'S' : i);
+const rtTag = (i) => (i ? String(i) : 'S');   // S = ต้นทาง, 1..n = ดรอปที่ตามช่องที่กรอก
+const rtBadge = (i) => `<span class="rt-b sm${i ? '' : ' s'}">${rtTag(i)}</span>`;
+const rtName = (i) => { const p = RT.res.pts[i]; return rtLabel(p) || p.ll.join(', '); };
+function rtLegTable(o) {
   let cum = 0;
-  const rows = route.legs.map((leg, i) => {
-    const h = leg.distance / 1000 / RT_SPEED; cum += h;
+  const rows = o.route.legs.map((leg, k) => {
+    const a = o.route.seq[k], b = o.route.seq[k + 1], h = leg.distance / 1000 / RT_SPEED; cum += h;
     const rd = rtRoads(leg);
-    return `<tr><td><span class="rt-dot" style="background:${RT_COLORS[i % RT_COLORS.length]}"></span><b>${badge(i)} → ${badge(i + 1)}</b><div class="rt-leg">${esc(name(pts[i], i))} → ${esc(name(pts[i + 1], i + 1))}</div></td>
-      <td class="num"><b>${rtKm(leg.distance)}</b></td><td class="num">${rtHm(h)}</td><td class="num">${rtHm(cum)}</td>
-      <td class="rt-roads">${rd.main.map(rtRoadChip).join('<span class="arw">→</span>') || '<span class="muted">-</span>'}${rd.other >= 100 ? ` <span class="rd o" title="ถนนที่ไม่มีหมายเลขทางหลวง เช่น ถนนในเมือง ซอย ทางเข้าคลัง">ถนนอื่น <small>${rtKm(rd.other)} กม.</small></span>` : ''}</td></tr>`;
+    return `<tr class="lg"><td><span class="rt-dot" style="background:${RT_COLORS[k % RT_COLORS.length]}"></span><b>${rtTag(a)} → ${rtTag(b)}</b><div class="rt-leg">${esc(rtName(a))} → ${esc(rtName(b))}</div></td>
+      <td class="num"><b>${rtKm(leg.distance)}</b></td><td class="num">${rtHm(h)}</td><td class="num">${rtHm(cum)}</td></tr>
+      <tr class="rr"><td colspan="4" class="rt-roads">${rd.main.map(rtRoadChip).join('<span class="arw">→</span>') || '<span class="muted">ไม่ผ่านทางหลวงหมายเลข</span>'}${rd.other >= 100 ? ` <span class="rd o" title="ถนนที่ไม่มีหมายเลขทางหลวง เช่น ถนนในเมือง ซอย ทางเข้าคลัง">ถนนอื่น <small>${rtKm(rd.other)} กม.</small></span>` : ''}</td></tr>`;
   }).join('');
-  const km = route.distance, h = km / 1000 / RT_SPEED;
+  return `<div class="tscroll"><table class="t rt-t"><thead><tr><th>ช่วง</th><th class="num">ระยะทาง (กม.)</th><th class="num">เวลา</th><th class="num">เวลาสะสม</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function rtPanel(kind, one) {
+  const r = RT.res, o = r[kind], km = o.route.distance, isBest = kind === 'best';
+  let note = '';
+  if (isBest && r.same) note = '<div class="rt-note">✓ ลำดับที่กรอกเป็นเส้นทางที่สั้นที่สุดแล้ว</div>';
+  else if (isBest) {
+    const dk = r.typed.route.distance - km, save = `ประหยัด <b>${rtKm(dk)} กม.</b> · <b>${rtHm(dk / 1000 / RT_SPEED)}</b> เทียบกับลำดับ${r.applied ? 'เดิม' : 'ที่กรอก'}`;
+    note = `<div class="rt-note">${save}${r.applied ? '<span class="rt-done">✓ เปลี่ยนช่องดรอปเป็นลำดับนี้แล้ว</span>' : '<button type="button" class="btn sm primary" data-rtuse>ใช้ลำดับนี้</button>'}</div>`;
+  }
+  const title = one ? '🧭 เส้นทาง' : isBest ? '⭐ เส้นทางที่แนะนำ' : r.applied ? '📝 ลำดับเดิมที่กรอก' : '📝 ตามลำดับที่กรอก';
+  return `<div class="rt-pane${isBest && !one ? ' best' : ''}">
+    <div class="rt-ph"><h4>${title}</h4><div class="rt-seq">${o.route.seq.map(rtBadge).join('<span class="arw">→</span>')}</div></div>
+    <div class="rt-tot"><span><small>ระยะทางรวม</small><b>${rtKm(km)}</b> กม.</span><span><small>เวลารวม (${RT_SPEED} กม./ชม.)</small><b>${rtHm(km / 1000 / RT_SPEED)}</b></span></div>
+    ${note}${rtLegTable(o)}</div>`;
+}
+/** ตารางระยะทาง/เวลา จากทุกจุดไปทุกจุด (แถว = จาก, คอลัมน์ = ไป) */
+function rtMatrix() {
+  const r = RT.res, D = r.D;
+  const head = r.pts.map((_, j) => `<th class="num">${rtBadge(j)}</th>`).join('');
+  const rows = r.pts.map((_, i) => `<tr><th>${rtBadge(i)} ${esc(rtName(i))}</th>${r.pts.map((__, j) => {
+    if (i === j) return '<td class="num muted">–</td>';
+    const d = D[i][j], rv = D[j][i];
+    if (d == null) return '<td class="num muted">ไปไม่ได้</td>';
+    const ut = rv != null && d - rv >= 1000 && d > rv * 1.05;   // ไกลกว่าขากลับเกิน 1 กม. และ 5% -> น่าจะต้องไปกลับรถ / ถนนทางเดียว
+    return `<td class="num${ut ? ' ut' : ''}" title="${esc(rtName(i))} → ${esc(rtName(j))}${ut ? ` · ไกลกว่าขากลับ ${rtKm(d - rv)} กม. (น่าจะต้องไปกลับรถ)` : ''}"><b>${rtKm(d)}</b> กม.<small>${rtHm(d / 1000 / RT_SPEED)}${ut ? ` · ↩ +${rtKm(d - rv)}` : ''}</small></td>`;
+  }).join('')}</tr>`).join('');
+  return `<h4 class="rt-h4">📏 ระยะทาง / เวลา จากแต่ละจุดไปอีกจุด</h4>
+    <div class="sub">อ่านจากแถว (จาก) ไปคอลัมน์ (ไป) · ระยะขับรถจริง รวมการวิ่งไปกลับรถแล้ว ขาไปกับขากลับจึงอาจไม่เท่ากัน · <span class="ut-key">↩ +กม.</span> = ไกลกว่าขากลับมาก น่าจะต้องไปกลับรถ</div>
+    <div class="tscroll fit"><table class="t rt-mx"><thead><tr><th>จาก ↓ · ไป →</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function rtRenderResult(scroll) {
+  const r = RT.res, one = r.pts.length <= 2, view = !one && !r.same;
+  if (!view) r.view = 'best';
   $('rtOut').innerHTML = `<div class="card">
     <h3>ผลการคำนวณเส้นทาง</h3>
-    <div class="sub">เวลา = ระยะทาง ÷ ${RT_SPEED} กม./ชม. (ไม่รวมเวลาลงสินค้า / พักรถ) · เส้นทางรถยนต์จากข้อมูลถนน OpenStreetMap</div>
-    <div class="rt-sum">
-      <div class="rt-tile"><small>ระยะทางรวม</small><b>${rtKm(km)}</b> กม.</div>
-      <div class="rt-tile"><small>เวลารวม (${RT_SPEED} กม./ชม.)</small><b>${rtHm(h)}</b></div>
-      <div class="rt-tile"><small>จำนวนดรอป</small><b>${pts.length - 1 - (back ? 1 : 0)}</b> จุด${back ? ' + กลับต้นทาง' : ''}</div>
-    </div>
-    <div class="tscroll"><table class="t rt-t"><thead><tr><th>ช่วง</th><th class="num">ระยะทาง (กม.)</th><th class="num">เวลา</th><th class="num">เวลาสะสม</th><th>ถนนหลักที่ผ่าน</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="sub">เวลา = ระยะทาง ÷ ${RT_SPEED} กม./ชม. (ไม่รวมเวลาลงสินค้า / พักรถ) · ระยะขับรถจริงจากข้อมูลถนน OpenStreetMap วิ่งตามทางหลวงสายหลัก รวมการวิ่งไปกลับรถแล้ว${r.back ? ' · รวมขากลับต้นทาง' : ''}</div>
+    <div class="rt-cmp${one ? ' one' : ''}">${one ? rtPanel('typed', true) : rtPanel('typed') + rtPanel('best')}</div>
+    ${rtMatrix()}
     <div class="rt-legend muted">ทางหลวง: <span class="rd d1">1 หลัก</span> สายประธาน <span class="rd d2">2 หลัก</span> สายหลัก <span class="rd d3">3 หลัก</span> สายรอง <span class="rd d4">4 หลัก</span> สายรอง/ทางหลวงชนบท · ช่วงสั้นกว่า 1 กม. รวมอยู่ใน "ถนนอื่น"</div>
+    <div class="rt-mapbar"><b>🗺️ แผนที่</b>${view ? `<div class="rt-seg" role="group" aria-label="เลือกเส้นทางบนแผนที่"><button type="button" data-rtview="best" class="${r.view === 'best' ? 'on' : ''}">⭐ เส้นทางที่แนะนำ</button><button type="button" data-rtview="typed" class="${r.view === 'typed' ? 'on' : ''}">📝 ${r.applied ? 'ลำดับเดิม' : 'ตามลำดับที่กรอก'}</button></div>` : ''}</div>
     <div id="rtMap" class="rt-map" aria-label="แผนที่เส้นทาง"></div>
   </div>`;
   rtDrawMap();
-  $('rtOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (scroll) $('rtOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 function rtLeaflet() {
   if (window.L) return Promise.resolve();
@@ -3180,17 +3232,16 @@ async function rtDrawMap() {
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; ผู้ร่วมสร้าง <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }).addTo(RT.map);
   }
   if (RT.layer) RT.layer.remove();
-  const { pts, route, back } = RT.res, g = L.featureGroup();
-  route.legs.forEach((leg, i) => {
+  const r = RT.res, o = r[r.view] || r.best, g = L.featureGroup();
+  o.route.legs.forEach((leg, i) => {
     const line = [];
     leg.steps.forEach((s) => (s.geometry && s.geometry.coordinates || []).forEach((c) => line.push([c[1], c[0]])));
-    if (line.length) L.polyline(line, { color: RT_COLORS[i % RT_COLORS.length], weight: 5, opacity: 0.85 }).addTo(g);
+    if (line.length) L.polyline(line, { color: RT_COLORS[i % RT_COLORS.length], weight: 5, opacity: 0.85 }).bindTooltip(`${rtTag(o.route.seq[i])} → ${rtTag(o.route.seq[i + 1])} · ${rtKm(leg.distance)} กม.`, { sticky: true }).addTo(g);
   });
-  pts.forEach((p, i) => {
-    if (back && i === pts.length - 1) return;
-    const lab = i ? String(i) : 'S';
-    L.marker(p.ll, { icon: L.divIcon({ className: '', html: `<span class="rt-pin${i ? '' : ' s'}">${lab}</span>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
-      .bindPopup(`<b>${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}</b><br>${esc(rtLabel(p) || p.ll.join(', '))}`).addTo(g);
+  r.pts.forEach((p, i) => {
+    const pos = o.route.seq.indexOf(i);
+    L.marker(p.ll, { icon: L.divIcon({ className: '', html: `<span class="rt-pin${i ? '' : ' s'}">${rtTag(i)}</span>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
+      .bindPopup(`<b>${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}</b>${i && pos > 0 ? ` · ส่งเป็นจุดที่ ${pos}` : ''}<br>${esc(rtLabel(p) || p.ll.join(', '))}`).addTo(g);
   });
   RT.layer = g.addTo(RT.map);
   setTimeout(() => { RT.map.invalidateSize(); if (g.getLayers().length) RT.map.fitBounds(g.getBounds(), { padding: [30, 30] }); }, 50);
@@ -3236,6 +3287,15 @@ function bindRoute() {
   $('rtAuto').addEventListener('change', () => { rtOpt(); rtSave(); });
   $('rtBack').addEventListener('change', rtSave);
   $('rtGo').addEventListener('click', rtGo);
+  $('rtOut').addEventListener('click', (e) => {
+    if (e.target.closest('[data-rtuse]')) return rtUseBest(false);
+    const v = e.target.closest('[data-rtview]');
+    if (v && RT.res && RT.res.view !== v.dataset.rtview) {
+      RT.res.view = v.dataset.rtview;
+      document.querySelectorAll('[data-rtview]').forEach((b) => b.classList.toggle('on', b === v));
+      rtDrawMap();
+    }
+  });
   $('rtReload').addEventListener('click', () => rtLoad(true));
 }
 
