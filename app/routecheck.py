@@ -4,11 +4,12 @@
 ระบบดึงมาเก็บในตาราง stations (กด "รีเฟรช" เพื่อดึงใหม่) ส่วนการคำนวณเส้นทางทำในเบราว์เซอร์ (OSRM)
 """
 import re
+from datetime import datetime
 
 from psycopg.types.json import Jsonb
 
 from . import config, db
-from .service import AppError, now_, str_
+from .service import TZ, AppError, now_, str_
 from .sheets import Sheets, SheetsError
 
 # หัวคอลัมน์ที่รับได้ (เทียบแบบตัดช่องว่าง/จุด ตัวพิมพ์เล็ก)
@@ -114,12 +115,21 @@ def reload_stations(user, sh=None):
     return _payload()
 
 
+def _age_min(at):
+    """ดึงจากชีตมาแล้วกี่นาที (อ่านเวลาไม่ได้ = ถือว่าเก่ามาก ให้ดึงใหม่)"""
+    try:
+        t = datetime.strptime(str_(at)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ)
+    except ValueError:
+        return 10 ** 6
+    return max(0, int((datetime.now(TZ) - t).total_seconds() // 60))
+
+
 def _payload():
     m = db.one("select at, by, sheet, bad, dupes from stations_meta where id=1") or {}
     rows = [[r["code"], r["name"], r["lat"], r["lng"]] for r in
             db.query("select code, name, lat, lng from stations order by seq")]
     bad, dupes = m.get("bad") or [], m.get("dupes") or []
-    return {"rows": rows, "at": str_(m.get("at"))[:16], "by": str_(m.get("by")), "sheet": str_(m.get("sheet")),
+    return {"rows": rows, "at": str_(m.get("at"))[:16], "ageMin": _age_min(m.get("at")), "by": str_(m.get("by")), "sheet": str_(m.get("sheet")),
             "badCount": len(bad), "bad": bad[:MAX_LIST], "dupeCount": len(dupes), "dupes": dupes[:MAX_LIST],
             "sheetUrl": f"https://docs.google.com/spreadsheets/d/{config.STATION_SHEET_ID}/edit#gid={config.STATION_GID}"}
 

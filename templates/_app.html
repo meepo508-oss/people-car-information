@@ -2917,11 +2917,11 @@ function bindJobs() {
 /* ============================== เช็คการพ่วง (Got 2026-12-12) ==============================
    ต้นทาง + ดรอป 1-10 จากรายชื่อสถานีในชีต STD. -> เส้นทางรถ (OSRM ข้อมูลถนน OpenStreetMap)
    เวลา = ระยะทาง ÷ 40 กม./ชม. · บอกถนนหลักที่ผ่าน (ทางหลวงหมายเลข 1-4 หลัก) · แผนที่ด้านล่าง */
-const RT_SPEED = 40, RT_MAXN = 10, RT_TRY = 5;
+const RT_SPEED = 40, RT_MAXN = 10, RT_TRY = 5, RT_STALE = 10;
 const RT_OSRM = 'https://router.project-osrm.org';
 const RT_LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
 const RT_COLORS = ['#1e88e5', '#e53935', '#43a047', '#fb8c00', '#8e24aa', '#00897b', '#f4511e', '#3949ab', '#c0ca33', '#6d4c41', '#d81b60'];
-const RT = { st: null, list: [], idx: null, loading: null, stops: [], res: null, busy: false, map: null, layer: null, lp: null, sug: { i: -1, on: 0, list: [] } };
+const RT = { st: null, dataAt: 0, list: [], idx: null, loading: null, stops: [], res: null, busy: false, map: null, layer: null, lp: null, sug: { i: -1, on: 0, list: [] } };
 const rtNorm = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
 const rtLabel = (s) => (s && s.name ? s.name + (s.code ? ` (${s.code})` : '') : '');
 const rtSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -2951,21 +2951,31 @@ async function rtOpen() {
   rtRender();
   if (!RT.st) await rtLoad(false);
   if (RT.res) rtDrawMap();
+  // ข้อมูลเก่ากว่า 10 นาที -> ดึงจากชีตใหม่เบื้องหลัง (ใช้รายชื่อเดิมไปก่อน) เพิ่มแถวในชีตแล้วไม่ต้องกดรีเฟรชเอง
+  if (RT.st && Date.now() - RT.dataAt > RT_STALE * 60000) rtLoad(true, true);
 }
-async function rtLoad(reload) {
+async function rtLoad(reload, quiet) {
   if (RT.loading) return RT.loading;
-  $('rtMeta').textContent = reload ? 'กำลังดึงรายชื่อสถานีจากชีต STD.…' : 'กำลังโหลดรายชื่อสถานี…';
+  const before = RT.st ? RT.st.rows.length : 0;
+  if (quiet) $('rtMeta').insertAdjacentHTML('beforeend', ' <span class="muted rt-upd">· กำลังอัปเดตจากชีต…</span>');
+  else $('rtMeta').textContent = reload ? 'กำลังดึงรายชื่อสถานีจากชีต STD.…' : 'กำลังโหลดรายชื่อสถานี…';
   $('rtReload').disabled = true;
   RT.loading = (async () => {
     try {
-      RT.st = await call(reload ? 'reloadStations' : 'getStations');
+      const st = await call(reload ? 'reloadStations' : 'getStations');
+      RT.st = st; RT.dataAt = Date.now() - (+st.ageMin || 0) * 60000;
       rtIndex();
-      if (reload) toast(`ดึงรายชื่อสถานีแล้ว ${RT.st.rows.length.toLocaleString()} จุด`);
+      const diff = st.rows.length - before;
+      if (reload && !quiet) toast(`ดึงรายชื่อสถานีแล้ว ${st.rows.length.toLocaleString()} แถว`);
+      else if (quiet && diff) toast(`อัปเดตรายชื่อสถานีจากชีตแล้ว (${diff > 0 ? '+' : ''}${diff.toLocaleString()} แถว)`);
     } catch (e) {
+      if (quiet && RT.st) { console.warn('rtLoad', e); rtMeta(); return; }   // อัปเดตเบื้องหลังไม่สำเร็จ ใช้รายชื่อเดิมต่อ
       $('rtMeta').innerHTML = `<span class="bad">${esc(errMsg(e))}</span>`; if (reload) toast(errMsg(e), true);
       return;
     } finally { RT.loading = null; $('rtReload').disabled = false; }
     rtMeta();
+    const sg = RT.sug, inp = sg.i >= 0 && document.querySelector(`[data-rtin="${sg.i}"]`);
+    if (inp && document.activeElement === inp && !RT.stops[sg.i].ll && inp.value.trim()) rtShowSug(sg.i, inp.value);   // รายการค้นหาที่เปิดอยู่ใช้ข้อมูลใหม่
   })();
   return RT.loading;
 }
@@ -3017,7 +3027,7 @@ function rtShowSug(i, q) {
   if (!q.trim()) { box.classList.add('hidden'); return; }
   box.innerHTML = list.length ? list.map((s, k) => `<button type="button" role="option" data-pick="${k}" class="${k ? '' : 'on'}">${s.pin ? `📍 ใช้พิกัด ${s.ll.join(', ')}`
     : `${esc(s.name)} <small>${esc(s.codes.slice(0, 4).join(', '))}${s.codes.length > 4 ? ' …' : ''}</small>`}</button>`).join('') + (list.length >= 40 ? '<div class="muted rt-more">พิมพ์เพิ่มเพื่อให้แคบลง…</div>' : '')
-    : `<div class="muted rt-more">${RT.st ? 'ไม่พบสถานีนี้ในชีต STD.' : 'ยังโหลดรายชื่อสถานีไม่เสร็จ'}</div>`;
+    : `<div class="muted rt-more">${RT.st ? 'ไม่พบสถานีนี้ในรายชื่อ · เพิ่งเพิ่มในชีต? <button type="button" class="btn sm" data-rtre>↻ ดึงรายชื่อใหม่จากชีต</button>' : 'ยังโหลดรายชื่อสถานีไม่เสร็จ'}</div>`;
   box.classList.remove('hidden');
 }
 function rtPick(i, k) {
@@ -3207,8 +3217,9 @@ function bindRoute() {
       document.querySelectorAll(`[data-rtsug="${i}"] [data-pick]`).forEach((b, k) => { b.classList.toggle('on', k === sg.on); if (k === sg.on) b.scrollIntoView({ block: 'nearest' }); });
     } else if (e.key === 'Enter') { e.preventDefault(); rtPick(i, sg.on); } else if (e.key === 'Escape') document.querySelector(`[data-rtsug="${i}"]`).classList.add('hidden');
   });
-  box.addEventListener('mousedown', (e) => { if (e.target.closest('[data-pick]')) e.preventDefault(); });   // ไม่ให้ช่องพิมพ์หลุดโฟกัสก่อนเลือก
+  box.addEventListener('mousedown', (e) => { if (e.target.closest('[data-pick],[data-rtre]')) e.preventDefault(); });   // ไม่ให้ช่องพิมพ์หลุดโฟกัสก่อนเลือก
   box.addEventListener('click', (e) => {
+    if (e.target.closest('[data-rtre]')) { rtLoad(true); return; }
     const pk = e.target.closest('[data-pick]');
     if (pk) return rtPick(+pk.closest('[data-rtsug]').dataset.rtsug, +pk.dataset.pick);
     const sw = e.target.closest('[data-rtswap]');

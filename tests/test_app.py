@@ -1160,6 +1160,7 @@ def test_stations(client):
                                           ["0000001108", "คลังหนองแค"], ["0000001104", "คลังลำปาง"],
                                           ["0000001107", "คลังลำปาง"]]
     assert r["rows"][1][2:] == [10.4371637, 99.2206564] and r["by"] == "admin" and r["sheet"] == "Sheet1"
+    assert r["ageMin"] == 0 and routecheck._age_min("2000-01-01 00:00:00") > 10 ** 6 and routecheck._age_min("") == 10 ** 6
     assert r["badCount"] == 3 and [b["row"] for b in r["bad"]] == [5, 6, 7]
     assert "สลับ" in r["bad"][0]["why"] and r["bad"][1]["why"] == "ไม่มีพิกัด" and r["bad"][2]["why"] == "พิกัดอ่านไม่ได้"
     assert r["dupeCount"] == 1 and [x[1] for x in r["dupes"][0]] == ["คลังชุมพร", "คลังหนองแค"]
