@@ -9,7 +9,7 @@ from functools import wraps
 from flask import (Flask, Response, abort, jsonify, redirect, render_template, request, session,
                    url_for)
 
-from . import config, jobs, service, sync
+from . import config, jobs, routecheck, service, sync
 from .service import AppError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -119,6 +119,8 @@ API = {
     "getSyncStatus": lambda: service.sync_status(),
     "previewJobFiles": lambda files, d=None: jobs.preview(files, d or ""),
     "saveJobUpload": lambda files, d, vk, pk: jobs.save(_u(), files, d or "", vk, pk),
+    "getStations": lambda: routecheck.get_stations(_u()),
+    "reloadStations": lambda: routecheck.reload_stations(_u()),
 }
 
 

@@ -2914,11 +2914,325 @@ function bindJobs() {
 }
 
 /* ============================== tabs & events ============================== */
+/* ============================== เช็คการพ่วง (Got 2026-12-12) ==============================
+   ต้นทาง + ดรอป 1-10 จากรายชื่อสถานีในชีต STD. -> เส้นทางรถ (OSRM ข้อมูลถนน OpenStreetMap)
+   เวลา = ระยะทาง ÷ 40 กม./ชม. · บอกถนนหลักที่ผ่าน (ทางหลวงหมายเลข 1-4 หลัก) · แผนที่ด้านล่าง */
+const RT_SPEED = 40, RT_MAXN = 10, RT_TRY = 5;
+const RT_OSRM = 'https://router.project-osrm.org';
+const RT_LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
+const RT_COLORS = ['#1e88e5', '#e53935', '#43a047', '#fb8c00', '#8e24aa', '#00897b', '#f4511e', '#3949ab', '#c0ca33', '#6d4c41', '#d81b60'];
+const RT = { st: null, list: [], idx: null, loading: null, stops: [], res: null, busy: false, map: null, layer: null, lp: null, sug: { i: -1, on: 0, list: [] } };
+const rtNorm = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
+const rtLabel = (s) => (s && s.name ? s.name + (s.code ? ` (${s.code})` : '') : '');
+const rtSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+function rtHm(h) {   // ชั่วโมง -> "5 ชม. 20 นาที"
+  const m = Math.round(h * 60), hh = Math.floor(m / 60), mm = m % 60;
+  return (hh ? hh + ' ชม. ' : '') + (mm || !hh ? mm + ' นาที' : '').trim();
+}
+const rtKm = (m) => (m / 1000).toLocaleString('th-TH', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function rtSave() {
+  try {
+    localStorage.setItem('rtState', JSON.stringify({ stops: RT.stops.map((s) => ({ name: s.name || '', code: s.code || '', ll: s.ll || null })),
+      auto: $('rtAuto').checked, back: $('rtBack').checked }));
+  } catch (e) { /* ignore */ }
+}
+function rtRestore() {
+  let s = null; try { s = JSON.parse(localStorage.getItem('rtState') || 'null'); } catch (e) { /* ignore */ }
+  RT.stops = s && Array.isArray(s.stops) && s.stops.length >= 2 ? s.stops.slice(0, RT_MAXN + 1).map((x) => ({ name: x.name || '', code: x.code || '', ll: x.ll || null }))
+    : [{}, {}, {}, {}].map(() => ({ name: '', code: '', ll: null }));
+  if (s) { $('rtAuto').checked = !!s.auto; $('rtBack').checked = !!s.back; }
+  rtOpt();
+}
+function rtOpt() { $('rtAutoTxt').textContent = $('rtAuto').checked ? 'เปิดอยู่' : 'ปิดอยู่'; }
+
+async function rtOpen() {
+  if (!RT.stops.length) rtRestore();
+  rtRender();
+  if (!RT.st) await rtLoad(false);
+  if (RT.res) rtDrawMap();
+}
+async function rtLoad(reload) {
+  if (RT.loading) return RT.loading;
+  $('rtMeta').textContent = reload ? 'กำลังดึงรายชื่อสถานีจากชีต STD.…' : 'กำลังโหลดรายชื่อสถานี…';
+  $('rtReload').disabled = true;
+  RT.loading = (async () => {
+    try {
+      RT.st = await call(reload ? 'reloadStations' : 'getStations');
+      rtIndex();
+      if (reload) toast(`ดึงรายชื่อสถานีแล้ว ${RT.st.rows.length.toLocaleString()} จุด`);
+    } catch (e) {
+      $('rtMeta').innerHTML = `<span class="bad">${esc(errMsg(e))}</span>`; if (reload) toast(errMsg(e), true);
+      return;
+    } finally { RT.loading = null; $('rtReload').disabled = false; }
+    rtMeta();
+  })();
+  return RT.loading;
+}
+/** รวมแถวที่ชื่อ + พิกัดเดียวกัน (เช่น คลังแม่กลอง มีหลายรหัส 1101/1201/1301) ให้เหลือ 1 ตัวเลือก */
+function rtIndex() {
+  const m = new Map();
+  RT.st.rows.forEach((r) => {
+    const k = r[1] + '|' + (+r[2]).toFixed(5) + '|' + (+r[3]).toFixed(5);
+    const x = m.get(k);
+    if (x) { if (r[0] && !x.codes.includes(r[0])) x.codes.push(r[0]); } else m.set(k, { name: r[1], codes: r[0] ? [r[0]] : [], ll: [+r[2], +r[3]] });
+  });
+  RT.list = [...m.values()];
+  RT.idx = RT.list.map((x) => rtNorm(x.name + ' ' + x.codes.join(' ') + ' ' + x.codes.map(rtCode).join(' ')));
+}
+const rtCode = (c) => String(c || '').replace(/^0+(?=\d)/, '');   // 0000001101 -> 1101 (ไว้แสดง)
+function rtMeta() {
+  const s = RT.st; if (!s) return;
+  const warn = s.badCount || s.dupeCount ? ` · <details class="rt-warn"><summary>⚠️ ควรตรวจในชีต: ${[s.badCount ? `พิกัดใช้ไม่ได้ ${s.badCount} แถว` : '', s.dupeCount ? `พิกัดซ้ำกันแต่คนละชื่อ ${s.dupeCount} จุด` : ''].filter(Boolean).join(' · ')}</summary>
+    ${s.bad.length ? `<div><b>พิกัดใช้ไม่ได้ (ไม่ได้นำมาใช้)</b><ul>${s.bad.map((b) => `<li>แถว ${b.row}: ${esc(b.name)}${b.code ? ' (' + esc(b.code) + ')' : ''} · ${esc(b.why)}${b.raw ? ' · "' + esc(b.raw) + '"' : ''}</li>`).join('')}</ul></div>` : ''}
+    ${s.dupes.length ? `<div><b>คนละชื่อ แต่พิกัดเดียวกัน (อาจใส่พิกัดผิด)</b><ul>${s.dupes.map((g) => `<li>${g.map((x) => `แถว ${x[0]}: ${esc(x[1])}`).join(' = ')}</li>`).join('')}</ul></div>` : ''}
+    ${s.badCount > s.bad.length || s.dupeCount > s.dupes.length ? '<div class="muted">แสดง 30 รายการแรก</div>' : ''}
+    <a href="${esc(s.sheetUrl)}" target="_blank" rel="noopener">เปิดชีต STD.</a></details>` : '';
+  $('rtMeta').innerHTML = `สถานี <b>${RT.list.length.toLocaleString()}</b> จุด (${s.rows.length.toLocaleString()} แถว) จากชีต STD.${s.at ? ` · ดึงเมื่อ ${esc(atTxt(s.at))}${s.by ? ' โดย ' + esc(s.by) : ''}` : ''}${warn}`;
+}
+
+function rtRender() {
+  const n = RT.stops.length - 1;
+  $('rtStops').innerHTML = RT.stops.map((s, i) => `${i ? `<div class="rt-swap"><button type="button" class="btn sm" data-rtswap="${i}" title="สลับลำดับกับแถวบน" aria-label="สลับลำดับกับแถวบน">⇅</button></div>` : ''}
+    <div class="rt-row"><span class="rt-b${i ? '' : ' s'}">${i || 'S'}</span><span class="rt-l">${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}</span>
+      <div class="rt-in"><input type="search" data-rtin="${i}" class="${s.ll ? 'ok' : ''}" placeholder="พิมพ์เพื่อค้นหาสถานี… (ชื่อ / รหัส / พิกัด)" value="${esc(rtLabel(s) || (s.ll ? s.ll.join(', ') : ''))}" autocomplete="off" aria-label="${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}">
+        <div class="rt-sug hidden" data-rtsug="${i}" role="listbox"></div></div>
+      ${i ? `<button type="button" class="btn icon rt-x" data-rtx="${i}" aria-label="ลบดรอปที่ ${i}">✕</button>` : '<span></span>'}</div>`).join('');
+  $('rtN').textContent = n;
+  $('rtMinus').disabled = n <= 1; $('rtPlus').disabled = n >= RT_MAXN;
+}
+function rtFind(q) {
+  const out = [], m = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{2,3}(?:\.\d+)?)\s*$/.exec(q);
+  if (m) out.push({ name: '', code: '', ll: [+m[1], +m[2]], pin: true });
+  const nq = rtNorm(q); if (!nq || !RT.st) return out;
+  const a = [], b = [];
+  RT.idx.forEach((k, i) => { const p = k.indexOf(nq); if (p === 0) a.push(i); else if (p > 0) b.push(i); });
+  a.concat(b).slice(0, 40).forEach((i) => { const x = RT.list[i]; out.push({ name: x.name, code: rtCode(x.codes[0]), codes: x.codes.map(rtCode), ll: x.ll }); });
+  return out;
+}
+function rtShowSug(i, q) {
+  const box = document.querySelector(`[data-rtsug="${i}"]`); if (!box) return;
+  const list = q.trim() ? rtFind(q) : [];
+  RT.sug = { i, on: 0, list };
+  if (!q.trim()) { box.classList.add('hidden'); return; }
+  box.innerHTML = list.length ? list.map((s, k) => `<button type="button" role="option" data-pick="${k}" class="${k ? '' : 'on'}">${s.pin ? `📍 ใช้พิกัด ${s.ll.join(', ')}`
+    : `${esc(s.name)} <small>${esc(s.codes.slice(0, 4).join(', '))}${s.codes.length > 4 ? ' …' : ''}</small>`}</button>`).join('') + (list.length >= 40 ? '<div class="muted rt-more">พิมพ์เพิ่มเพื่อให้แคบลง…</div>' : '')
+    : `<div class="muted rt-more">${RT.st ? 'ไม่พบสถานีนี้ในชีต STD.' : 'ยังโหลดรายชื่อสถานีไม่เสร็จ'}</div>`;
+  box.classList.remove('hidden');
+}
+function rtPick(i, k) {
+  const s = RT.sug.list[k]; if (!s) return;
+  RT.stops[i] = { name: s.name, code: s.code, ll: s.ll };
+  RT.sug = { i: -1, on: 0, list: [] };
+  rtRender(); rtSave();
+  const nx = document.querySelector(`[data-rtin="${i + 1}"]`); if (nx && !RT.stops[i + 1].ll) nx.focus();
+}
+
+/* ---------- เรียก OSRM (ลองใหม่อัตโนมัติ 5 ครั้ง) ---------- */
+async function rtOsrm(path) {
+  for (let k = 1; ; k++) {
+    let err = null;
+    try {
+      const r = await fetch(RT_OSRM + path);
+      const j = await r.json().catch(() => null);
+      if (r.ok && j && j.code === 'Ok') return j;
+      if (j && /NoRoute|NoSegment|NoTrips|InvalidValue|InvalidQuery/.test(j.code || '')) {
+        const e = new Error(j.code === 'NoSegment' ? 'มีจุดที่อยู่ไกลถนนเกินไป หาเส้นทางไม่ได้ (ตรวจพิกัดในชีต)' : 'หาเส้นทางระหว่างจุดเหล่านี้ไม่ได้ (' + (j.message || j.code) + ')');
+        e.fatal = true; throw e;
+      }
+      err = new Error('บริการแผนที่ตอบกลับผิดพลาด (' + r.status + ')');
+    } catch (e) { if (e.fatal) throw e; err = err || e; }
+    if (k >= RT_TRY) throw new Error('คำนวณเส้นทางไม่สำเร็จ บริการแผนที่ไม่ว่าง ลองใหม่อีกครั้งภายหลัง (' + err.message + ')');
+    for (let s = 5 * k; s > 0; s--) { rtStatus(`⏳ บริการแผนที่ไม่ว่าง · ลองใหม่ครั้งที่ ${k + 1}/${RT_TRY} (รอ ${s} วิ)...`); await rtSleep(1000); }
+    rtStatus('กำลังคำนวณ…');
+  }
+}
+function rtStatus(t, bad) { const el = $('rtStatus'); el.textContent = t || ''; el.classList.toggle('bad', !!bad); }
+const rtCoord = (pts) => pts.map((p) => `${(+p.ll[1]).toFixed(6)},${(+p.ll[0]).toFixed(6)}`).join(';');
+
+/** ลำดับดรอปที่ระยะทางรวมสั้นที่สุด (ต้นทาง = จุด 0) ด้วย Held-Karp  D = ตารางระยะทาง */
+function rtBestOrder(D, back) {
+  const n = D.length - 1, BIG = 1e15;
+  const d = (a, b) => (D[a][b] == null ? BIG : D[a][b]);
+  if (n <= 1) return n ? [1] : [];
+  const FULL = 1 << n, dp = new Float64Array(FULL * n).fill(Infinity), par = new Int8Array(FULL * n).fill(-1);
+  for (let j = 0; j < n; j++) dp[(1 << j) * n + j] = d(0, j + 1);
+  for (let m = 1; m < FULL; m++) {
+    for (let j = 0; j < n; j++) {
+      const v = dp[m * n + j]; if (!(m & (1 << j)) || v === Infinity) continue;
+      for (let k = 0; k < n; k++) {
+        if (m & (1 << k)) continue;
+        const nm = m | (1 << k), c = v + d(j + 1, k + 1);
+        if (c < dp[nm * n + k]) { dp[nm * n + k] = c; par[nm * n + k] = j; }
+      }
+    }
+  }
+  let best = Infinity, bj = 0; const all = FULL - 1;
+  for (let j = 0; j < n; j++) { const c = dp[all * n + j] + (back ? d(j + 1, 0) : 0); if (c < best) { best = c; bj = j; } }
+  const order = []; let m = all, j = bj;
+  while (j >= 0) { order.push(j + 1); const pj = par[m * n + j]; m &= ~(1 << j); j = pj; }
+  return order.reverse();
+}
+
+async function rtGo() {
+  if (RT.busy) return;
+  const start = RT.stops[0], drops = RT.stops.slice(1).filter((s) => s.ll);
+  if (!start.ll) return rtStatus('เลือกต้นทางก่อน (พิมพ์ชื่อสถานี แล้วเลือกจากรายการ)', true);
+  if (!drops.length) return rtStatus('เลือกดรอปอย่างน้อย 1 จุด', true);
+  const typed = RT.stops.slice(1).some((s) => !s.ll) && [...document.querySelectorAll('[data-rtin]')].some((x, i) => i && x.value.trim() && !RT.stops[i].ll);
+  if (typed) return rtStatus('มีช่องที่พิมพ์ไว้แต่ยังไม่ได้เลือกสถานีจากรายการ', true);
+  RT.busy = true; $('rtGo').disabled = true; $('rtGo').innerHTML = '<span class="spin"></span> กำลังคำนวณ…'; rtStatus('');
+  const back = $('rtBack').checked;
+  try {
+    let order = drops;
+    if ($('rtAuto').checked && drops.length >= 2) {
+      rtStatus('กำลังหาลำดับที่สั้นที่สุด…');
+      const t = await rtOsrm(`/table/v1/driving/${rtCoord([start, ...drops])}?annotations=distance`);
+      order = rtBestOrder(t.distances, back).map((k) => drops[k - 1]);
+      const changed = order.some((s, i) => s !== drops[i]);
+      RT.stops = [start, ...order, ...RT.stops.slice(1).filter((s) => !s.ll)];
+      rtRender(); rtSave();
+      if (changed) toast('จัดเรียงลำดับดรอปใหม่ให้ระยะทางสั้นที่สุดแล้ว');
+    }
+    rtStatus('กำลังคำนวณเส้นทาง…');
+    const pts = [start, ...order, ...(back ? [start] : [])];
+    const j = await rtOsrm(`/route/v1/driving/${rtCoord(pts)}?overview=false&steps=true&geometries=geojson`);
+    RT.res = { pts, route: j.routes[0], back };
+    rtStatus('');
+    rtRenderResult();
+  } catch (e) {
+    rtStatus(errMsg(e), true);
+  } finally {
+    RT.busy = false; $('rtGo').disabled = false; $('rtGo').innerHTML = '🧭 คำนวณเส้นทาง';
+  }
+}
+
+/** ถนนที่ผ่านใน 1 ช่วง: ทางหลวงหมายเลข 1-4 หลัก เรียงตามลำดับที่วิ่ง (รวมช่วงต่อเนื่อง) + ถนนอื่น */
+function rtRoads(leg) {
+  const seq = []; let other = 0;
+  leg.steps.forEach((s) => {
+    if (!s.distance) return;
+    const ref = String(s.ref || '').split(';').map((x) => x.trim()).find((x) => /^\d{1,4}$/.test(x)) || '';
+    if (!ref) { other += s.distance; return; }
+    const z = seq[seq.length - 1];
+    if (z && z.ref === ref) z.m += s.distance; else seq.push({ ref, m: s.distance });
+  });
+  const main = [];   // ช่วงสั้นมาก (< 1 กม.) นับเป็นถนนอื่น ไม่ให้รายการยาวเกิน
+  seq.forEach((x) => { if (x.m < 1000) { other += x.m; return; } const z = main[main.length - 1]; if (z && z.ref === x.ref) z.m += x.m; else main.push({ ...x }); });
+  return { main, other };
+}
+const rtRoadChip = (x) => `<span class="rd d${x.ref.length}" title="ทางหลวงหมายเลข ${x.ref} (${x.ref.length} หลัก)">ทล.${esc(x.ref)} <small>${rtKm(x.m)} กม.</small></span>`;
+function rtRenderResult() {
+  const { pts, route, back } = RT.res;
+  const name = (p, i) => (i === pts.length - 1 && back ? 'กลับต้นทาง' : rtLabel(p) || p.ll.join(', '));
+  const badge = (i) => (i === 0 || (back && i === pts.length - 1) ? 'S' : i);
+  let cum = 0;
+  const rows = route.legs.map((leg, i) => {
+    const h = leg.distance / 1000 / RT_SPEED; cum += h;
+    const rd = rtRoads(leg);
+    return `<tr><td><span class="rt-dot" style="background:${RT_COLORS[i % RT_COLORS.length]}"></span><b>${badge(i)} → ${badge(i + 1)}</b><div class="rt-leg">${esc(name(pts[i], i))} → ${esc(name(pts[i + 1], i + 1))}</div></td>
+      <td class="num"><b>${rtKm(leg.distance)}</b></td><td class="num">${rtHm(h)}</td><td class="num">${rtHm(cum)}</td>
+      <td class="rt-roads">${rd.main.map(rtRoadChip).join('<span class="arw">→</span>') || '<span class="muted">-</span>'}${rd.other >= 100 ? ` <span class="rd o" title="ถนนที่ไม่มีหมายเลขทางหลวง เช่น ถนนในเมือง ซอย ทางเข้าคลัง">ถนนอื่น <small>${rtKm(rd.other)} กม.</small></span>` : ''}</td></tr>`;
+  }).join('');
+  const km = route.distance, h = km / 1000 / RT_SPEED;
+  $('rtOut').innerHTML = `<div class="card">
+    <h3>ผลการคำนวณเส้นทาง</h3>
+    <div class="sub">เวลา = ระยะทาง ÷ ${RT_SPEED} กม./ชม. (ไม่รวมเวลาลงสินค้า / พักรถ) · เส้นทางรถยนต์จากข้อมูลถนน OpenStreetMap</div>
+    <div class="rt-sum">
+      <div class="rt-tile"><small>ระยะทางรวม</small><b>${rtKm(km)}</b> กม.</div>
+      <div class="rt-tile"><small>เวลารวม (${RT_SPEED} กม./ชม.)</small><b>${rtHm(h)}</b></div>
+      <div class="rt-tile"><small>จำนวนดรอป</small><b>${pts.length - 1 - (back ? 1 : 0)}</b> จุด${back ? ' + กลับต้นทาง' : ''}</div>
+    </div>
+    <div class="tscroll"><table class="t rt-t"><thead><tr><th>ช่วง</th><th class="num">ระยะทาง (กม.)</th><th class="num">เวลา</th><th class="num">เวลาสะสม</th><th>ถนนหลักที่ผ่าน</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="rt-legend muted">ทางหลวง: <span class="rd d1">1 หลัก</span> สายประธาน <span class="rd d2">2 หลัก</span> สายหลัก <span class="rd d3">3 หลัก</span> สายรอง <span class="rd d4">4 หลัก</span> สายรอง/ทางหลวงชนบท · ช่วงสั้นกว่า 1 กม. รวมอยู่ใน "ถนนอื่น"</div>
+    <div id="rtMap" class="rt-map" aria-label="แผนที่เส้นทาง"></div>
+  </div>`;
+  rtDrawMap();
+  $('rtOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function rtLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (RT.lp) return RT.lp;
+  RT.lp = new Promise((ok, no) => {
+    const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = RT_LEAFLET + 'leaflet.css'; document.head.appendChild(c);
+    const s = document.createElement('script'); s.src = RT_LEAFLET + 'leaflet.js'; s.onload = ok;
+    s.onerror = () => { RT.lp = null; no(new Error('โหลดแผนที่ไม่ได้ (ตรวจอินเทอร์เน็ต)')); };
+    document.head.appendChild(s);
+  });
+  return RT.lp;
+}
+async function rtDrawMap() {
+  const el = $('rtMap'); if (!el || !RT.res) return;
+  try { await rtLeaflet(); } catch (e) { el.innerHTML = `<div class="bad rt-more">${esc(errMsg(e))}</div>`; return; }
+  if (RT.map && RT.map.getContainer() !== el) { RT.map.remove(); RT.map = null; }
+  if (!RT.map) {
+    RT.map = L.map(el, { scrollWheelZoom: false });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; ผู้ร่วมสร้าง <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }).addTo(RT.map);
+  }
+  if (RT.layer) RT.layer.remove();
+  const { pts, route, back } = RT.res, g = L.featureGroup();
+  route.legs.forEach((leg, i) => {
+    const line = [];
+    leg.steps.forEach((s) => (s.geometry && s.geometry.coordinates || []).forEach((c) => line.push([c[1], c[0]])));
+    if (line.length) L.polyline(line, { color: RT_COLORS[i % RT_COLORS.length], weight: 5, opacity: 0.85 }).addTo(g);
+  });
+  pts.forEach((p, i) => {
+    if (back && i === pts.length - 1) return;
+    const lab = i ? String(i) : 'S';
+    L.marker(p.ll, { icon: L.divIcon({ className: '', html: `<span class="rt-pin${i ? '' : ' s'}">${lab}</span>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
+      .bindPopup(`<b>${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}</b><br>${esc(rtLabel(p) || p.ll.join(', '))}`).addTo(g);
+  });
+  RT.layer = g.addTo(RT.map);
+  setTimeout(() => { RT.map.invalidateSize(); if (g.getLayers().length) RT.map.fitBounds(g.getBounds(), { padding: [30, 30] }); }, 50);
+}
+
+function bindRoute() {
+  const box = $('rtStops');
+  box.addEventListener('input', (e) => {
+    const inp = e.target.closest('[data-rtin]'); if (!inp) return;
+    const i = +inp.dataset.rtin;
+    if (RT.stops[i].ll) { RT.stops[i] = { name: '', code: '', ll: null }; inp.classList.remove('ok'); rtSave(); }
+    rtShowSug(i, inp.value);
+  });
+  box.addEventListener('focusin', (e) => { const inp = e.target.closest('[data-rtin]'); if (inp && !RT.stops[+inp.dataset.rtin].ll && inp.value.trim()) rtShowSug(+inp.dataset.rtin, inp.value); });
+  box.addEventListener('focusout', (e) => {
+    const inp = e.target.closest('[data-rtin]'); if (!inp) return;
+    setTimeout(() => { const b = document.querySelector(`[data-rtsug="${inp.dataset.rtin}"]`); if (b && !b.contains(document.activeElement)) b.classList.add('hidden'); }, 200);
+  });
+  box.addEventListener('keydown', (e) => {
+    const inp = e.target.closest('[data-rtin]'); if (!inp) return;
+    const i = +inp.dataset.rtin, sg = RT.sug; if (sg.i !== i || !sg.list.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); sg.on = (sg.on + (e.key === 'ArrowDown' ? 1 : -1) + sg.list.length) % sg.list.length;
+      document.querySelectorAll(`[data-rtsug="${i}"] [data-pick]`).forEach((b, k) => { b.classList.toggle('on', k === sg.on); if (k === sg.on) b.scrollIntoView({ block: 'nearest' }); });
+    } else if (e.key === 'Enter') { e.preventDefault(); rtPick(i, sg.on); } else if (e.key === 'Escape') document.querySelector(`[data-rtsug="${i}"]`).classList.add('hidden');
+  });
+  box.addEventListener('mousedown', (e) => { if (e.target.closest('[data-pick]')) e.preventDefault(); });   // ไม่ให้ช่องพิมพ์หลุดโฟกัสก่อนเลือก
+  box.addEventListener('click', (e) => {
+    const pk = e.target.closest('[data-pick]');
+    if (pk) return rtPick(+pk.closest('[data-rtsug]').dataset.rtsug, +pk.dataset.pick);
+    const sw = e.target.closest('[data-rtswap]');
+    if (sw) { const i = +sw.dataset.rtswap; [RT.stops[i - 1], RT.stops[i]] = [RT.stops[i], RT.stops[i - 1]]; rtRender(); rtSave(); return; }
+    const x = e.target.closest('[data-rtx]');
+    if (x) { const i = +x.dataset.rtx; if (RT.stops.length > 2) RT.stops.splice(i, 1); else RT.stops[i] = { name: '', code: '', ll: null }; rtRender(); rtSave(); }
+  });
+  $('rtMinus').addEventListener('click', () => {
+    if (RT.stops.length <= 2) return;
+    const k = RT.stops.map((s, i) => (i && !s.ll ? i : -1)).filter((i) => i > 0).pop();   // เอาช่องว่างท้ายสุดออกก่อน
+    RT.stops.splice(k || RT.stops.length - 1, 1); rtRender(); rtSave();
+  });
+  $('rtPlus').addEventListener('click', () => { if (RT.stops.length - 1 < RT_MAXN) { RT.stops.push({ name: '', code: '', ll: null }); rtRender(); rtSave(); } });
+  $('rtAuto').addEventListener('change', () => { rtOpt(); rtSave(); });
+  $('rtBack').addEventListener('change', rtSave);
+  $('rtGo').addEventListener('click', rtGo);
+  $('rtReload').addEventListener('click', () => rtLoad(true));
+}
+
 function showTab(t) {
   if (S.vgFull && t !== 'dash') setVgFull(false);
   S.tab = t;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-  ['att', 'veh', 'cal', 'dash', 'people', 'vehicles', 'assign', 'jobs'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== t));
+  ['att', 'veh', 'cal', 'dash', 'people', 'vehicles', 'assign', 'jobs', 'route'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== t));
   if (t === 'assign') renderAssign();
   window.scrollTo(0, 0);
   if ((t === 'people' || t === 'vehicles') && S.masterDirty) renderMasterTables(); // วาดตารางใหญ่เมื่อเปิดแท็บเท่านั้น
@@ -2926,12 +3240,13 @@ function showTab(t) {
   updateSaveBar();
   if (t === 'cal') loadCm();
   if (t === 'dash') { S.dash ? renderDash() : loadDash(); }
+  if (t === 'route') rtOpen();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
   bindDayList('att'); bindDayList('veh'); bindAssign(); bindAsStrip();
-  bindC1(); bindCm(); bindJobs();
+  bindC1(); bindCm(); bindJobs(); bindRoute();
   document.querySelectorAll('[data-shift]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.for; changeDate(k, addDays(S[k].date, +b.dataset.shift));
   }));

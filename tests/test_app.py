@@ -1139,6 +1139,51 @@ def test_job_pump_format(client):
     assert res["vehicles"][0]["entry"]["note"] == "ปั๊มE" and res["summary"][0]["rows"][0]["type"] == "สถานี"
 
 
+def test_stations(client):
+    """แท็บ เช็คการพ่วง: ดึงสถานี + พิกัดจากชีต STD. / ตรวจพิกัดผิด / พิกัดซ้ำคนละชื่อ"""
+    from app import routecheck
+    from app.sheets import SheetsError
+    rows = [["Ship to Desc", "PlantCode", "พิกัด"],
+            ["คลังแม่กลอง", "0000001101", "13.3706024,100.0005108"],
+            ["คลังชุมพร", "0000001102", "10.43716371, 99.2206564"],
+            ["คลังหนองแค", "0000001108", "10.43716371,99.2206564"],     # พิกัดเดียวกับชุมพร (น่าจะผิด)
+            ["ปั๊มสลับ", "P1", "100.5,13.7"],                          # lat / lng สลับ
+            ["ปั๊มไม่มีพิกัด", "P2", ""],
+            ["ปั๊มพิมพ์ผิด", "P3", "13.7;abc"],
+            ["", "", ""],
+            ["คลังลำปาง", "0000001104", "18.29484273,99.4151278"],
+            ["คลังลำปาง", "0000001107", "18.29484273,99.4151278"]]     # ชื่อเดียวกัน รหัสต่าง = ไม่นับว่าซ้ำ
+    fake = FakeSheets([FakeSheet(0, "Sheet1", rows)])
+    login(client)
+    r = routecheck.reload_stations("admin", sh=fake)
+    assert [x[:2] for x in r["rows"]] == [["0000001101", "คลังแม่กลอง"], ["0000001102", "คลังชุมพร"],
+                                          ["0000001108", "คลังหนองแค"], ["0000001104", "คลังลำปาง"],
+                                          ["0000001107", "คลังลำปาง"]]
+    assert r["rows"][1][2:] == [10.4371637, 99.2206564] and r["by"] == "admin" and r["sheet"] == "Sheet1"
+    assert r["badCount"] == 3 and [b["row"] for b in r["bad"]] == [5, 6, 7]
+    assert "สลับ" in r["bad"][0]["why"] and r["bad"][1]["why"] == "ไม่มีพิกัด" and r["bad"][2]["why"] == "พิกัดอ่านไม่ได้"
+    assert r["dupeCount"] == 1 and [x[1] for x in r["dupes"][0]] == ["คลังชุมพร", "คลังหนองแค"]
+    j = call(client, "getStations").get_json()
+    assert j["ok"] and len(j["result"]["rows"]) == 5 and j["result"]["dupeCount"] == 1
+    # หัวตารางแบบ lat / lng แยกคอลัมน์ มีหัวกระดาษด้านบน
+    r = routecheck.reload_stations("u2", sh=FakeSheets([FakeSheet(0, "S", [["รายชื่อสถานี"], ["ชื่อสถานี", "รหัส", "Lat", "Lng"],
+                                                                            ["ปั๊มA", "A1", "14.1", "100.6"]])]))
+    assert r["rows"] == [["A1", "ปั๊มA", 14.1, 100.6]] and r["badCount"] == 0
+    with pytest.raises(service.AppError, match="หัวตาราง"):
+        routecheck.reload_stations("u", sh=FakeSheets([FakeSheet(0, "S", [["a", "b"], ["1", "2"]])]))
+
+    class NoAccess(FakeSheets):
+        def get(self, *a, **k):
+            raise SheetsError("Google Sheets ตอบกลับผิดพลาด (403): The caller does not have permission")
+    with pytest.raises(service.AppError, match="Viewer"):
+        routecheck.reload_stations("u", sh=NoAccess([FakeSheet(0, "S", rows)]))
+    assert len(call(client, "getStations").get_json()["result"]["rows"]) == 1   # ดึงไม่สำเร็จ = ของเดิมยังอยู่
+    # ยังไม่เคยดึง + ยังไม่ได้ตั้งค่าบัญชีบริการ -> แจ้งข้อผิดพลาด
+    db.execute("delete from stations")
+    j = call(client, "getStations").get_json()
+    assert not j["ok"] and j["error"]
+
+
 def test_job_parse_formats():
     from app import jobs
     assert jobs._date("08/12/2569 09:00") == "2026-12-08" and jobs._date("2026-12-08") == "2026-12-08"

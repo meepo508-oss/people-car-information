@@ -67,6 +67,15 @@ create table if not exists edit_history (
   n int not null default 1
 );
 create index if not exists edit_history_cell on edit_history (kind, date, key);
+-- สถานี + พิกัด จากชีต STD. (แท็บ เช็คการพ่วง) ดึงใหม่ทั้งชุดเมื่อกดรีเฟรช
+create table if not exists stations (
+  seq int primary key, code text not null default '', name text not null default '',
+  lat double precision not null, lng double precision not null
+);
+create table if not exists stations_meta (
+  id int primary key, at text, by text, sheet text,
+  bad jsonb not null default '[]', dupes jsonb not null default '[]'
+);
 -- งานจากไฟล์ที่อัพ (แท็บ อัพงานการทำงาน) ไว้รู้ว่าปลายทาง / สถานะไหนมาจากไฟล์ เมื่ออัพไฟล์ batch เดิมซ้ำจะแทนของเดิม
 create table if not exists job_items (
   date text not null, jtype text not null, jround text not null default '',

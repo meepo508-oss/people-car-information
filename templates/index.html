@@ -30,6 +30,7 @@
       <button data-tab="vehicles"><span class="ic" aria-hidden="true">🚛</span>ข้อมูลรถ</button>
       <button data-tab="assign"><span class="ic" aria-hidden="true">🔄</span>พขร.ประจำรถ</button>
       <button data-tab="jobs"><span class="ic" aria-hidden="true">📤</span>อัพงานการทำงาน รถ/คน</button>
+      <button data-tab="route"><span class="ic" aria-hidden="true">🛣️</span>เช็คการพ่วง</button>
     </nav>
   </header>
 
@@ -195,6 +196,25 @@
         <div class="muted jhint" id="jobDateHint">ไม่ใส่วันที่ = ใช้วันที่ในชื่อไฟล์ (เช่น 2026-12-10_งานขนส่ง...) ถ้าชื่อไฟล์ไม่มีวันที่ ใช้หัวกระดาษ / "วันที่เวลาโหลด" ในไฟล์</div>
       </div>
       <div id="jobOut"></div>
+    </section>
+
+    <!-- ============ เช็คการพ่วง (คำนวณเส้นทางหลายดรอป + แผนที่) ============ -->
+    <section id="tab-route" class="hidden">
+      <div class="rt-wrap">
+        <div class="card rtcard">
+          <div class="rt-head"><span class="rt-ic" aria-hidden="true">⛽</span><h3>ตั้งค่าเส้นทาง</h3>
+            <button type="button" class="btn sm" id="rtReload" title="ดึงรายชื่อสถานีจากชีต STD. ใหม่">↻ รีเฟรช</button></div>
+          <div class="muted rt-meta" id="rtMeta">กำลังโหลดรายชื่อสถานี…</div>
+          <div class="rt-box rt-count"><b>จำนวนดรอป</b>
+            <div class="rt-step"><button type="button" class="btn" id="rtMinus" aria-label="ลดจำนวนดรอป">−</button><output id="rtN">3</output><button type="button" class="btn" id="rtPlus" aria-label="เพิ่มจำนวนดรอป">+</button></div></div>
+          <label class="rt-box rt-opt"><input type="checkbox" id="rtAuto"><span><b>จัดเรียงลำดับให้อัตโนมัติ</b> <span class="muted" id="rtAutoTxt">ปิดอยู่</span><small class="muted">ระบบหาลำดับดรอปที่ระยะทางรวมสั้นที่สุด (ต้นทางอยู่ที่เดิม)</small></span></label>
+          <label class="rt-box rt-opt"><input type="checkbox" id="rtBack"><span><b>รวมขากลับต้นทาง</b><small class="muted">คิดระยะทางและเวลาวิ่งกลับมาที่ต้นทางด้วย</small></span></label>
+          <div id="rtStops" class="rt-stops"></div>
+          <button type="button" class="btn primary rt-go" id="rtGo">🧭 คำนวณเส้นทาง</button>
+          <div class="muted rt-status" id="rtStatus" role="status" aria-live="polite"></div>
+        </div>
+        <div id="rtOut"></div>
+      </div>
     </section>
   </main>
 

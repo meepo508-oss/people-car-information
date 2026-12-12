@@ -7,6 +7,9 @@ import os
 
 # ---------- Google Sheet (ชีตเดิม) ----------
 SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "15Jm8Z8MJXNbYW6hSZxIS9UXE6lwywNXbXgaJbucDks0")
+# ชีต STD. (รายชื่อสถานี + พิกัด) สำหรับแท็บ เช็คการพ่วง — บัญชีบริการต้องมีสิทธิ์อ่าน
+STATION_SHEET_ID = os.environ.get("STATION_SHEET_ID", "17eElzJqwew3E71-xkXg_s8z57HvL1KtuFPkoeCfueNY")
+STATION_GID = int(os.environ.get("STATION_GID", "0"))
 HEADER_ROW = 3        # แถวหัวตาราง
 DATA_START_ROW = 4    # แถวแรกของข้อมูล
 
