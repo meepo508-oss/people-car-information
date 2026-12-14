@@ -3371,10 +3371,10 @@ function bindJobs() {
    ต้นทาง + ดรอป 1-10 จากรายชื่อสถานีในชีต STD. -> เส้นทางรถ (OSRM ข้อมูลถนน OpenStreetMap)
    เวลา = ระยะทาง ÷ 40 กม./ชม. · บอกถนนหลักที่ผ่าน (ทางหลวงหมายเลข 1-4 หลัก) · แผนที่ด้านล่าง */
 const RT_SPEED = 40, RT_MAXN = 10, RT_TRY = 5, RT_STALE = 10;
-/** กฎจัดลำดับที่แนะนำ: หาระยะรวมสั้นสุดก่อน แล้วในบรรดาลำดับที่ยาวกว่าไม่เกิน RT_NEAR_TOL (5%)
+/** กฎจัดลำดับที่แนะนำ: หาระยะรวมสั้นสุดก่อน แล้วในบรรดาลำดับที่ยาวกว่าไม่เกิน RT_NEAR_M (5 กม.)
  *  เลือกแบบที่ "ส่งจุดใกล้ก่อน" = ผลรวมระยะที่วิ่งไปถึงแต่ละดรอปน้อยที่สุด (ทุกปั๊มได้ของเร็วที่สุดโดยรวม)
  *  ขากลับต้นทางนับในระยะรวม แต่ไม่นับในการถึงดรอป */
-const RT_NEAR_TOL = 0.05;
+const RT_NEAR_M = 5000;   // Got 2026-12-14: เป็น % แล้ว ทริปยาวยอมวิ่งอ้อมไปกลับรถไกลได้มากเกิน (วังน้อย4 อยู่ขากลับ แต่ถูกให้ไปก่อน +9.5 กม.)
 const RT_OSRM = 'https://router.project-osrm.org', RT_VAL = 'https://valhalla1.openstreetmap.de';
 const RT_LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
 const RT_COLORS = ['#1e88e5', '#e53935', '#43a047', '#fb8c00', '#8e24aa', '#00897b', '#f4511e', '#3949ab', '#c0ca33', '#6d4c41', '#d81b60'];
@@ -3611,7 +3611,11 @@ function rtRoadsOf(segs) {
   seq.forEach((x) => { if (x.m < 1000) { other += x.m; return; } const z = main[main.length - 1]; if (z && z.ref === x.ref) z.m += x.m; else main.push({ ...x }); });
   return { main, other };
 }
-const RT_TRUCK = { hazmat: true };   // รถขนน้ำมัน = วัตถุอันตราย · ขนาดรถใช้ค่าเริ่มต้นของ Valhalla (สูง 4.11 ม. กว้าง 2.6 ม. ยาว 21.6 ม. หนัก 21.8 ตัน)
+// รถขนน้ำมัน = วัตถุอันตราย · ขนาดรถใช้ค่าเริ่มต้นของ Valhalla (สูง 4.11 ม. กว้าง 2.6 ม. ยาว 21.6 ม. หนัก 21.8 ตัน)
+// low_class_penalty: ทุกครั้งที่เลี้ยวเข้าถนนเล็ก (ถนนในหมู่บ้าน / ซอย / ทางเข้าออก) คิดเพิ่ม 10 นาที -> วิ่งถนนใหญ่ไปกลับรถแทนการลัดซอย
+// (Got 2026-12-14: เส้นทางไปวังน้อย4 ลัดถนนเส้นเล็ก "รถบรรทุก วิ่งได้หรอ") ยังเข้าถนนเล็กได้ถ้าสถานีอยู่ในนั้นจริง
+const RT_TRUCK = { hazmat: true, low_class_penalty: 600 };
+const RT_FAR = /max distance|distance limit/i;   // บริการฟรีปฏิเสธตารางระยะเมื่อจุดห่างกันเกิน 150 กม.
 const rtVal = (ep, body) => `${RT_VAL}/${ep}?json=${encodeURIComponent(JSON.stringify(body))}`;
 function rtValCheck(r, j) {
   if (r.ok && j && !j.error && !j.error_code) return true;
@@ -3628,10 +3632,29 @@ function rtOsrmCheck(r, j) {
 const RT_ENG = {
   truck: {
     who: 'บริการแผนที่รถบรรทุก', tries: 3,
-    async table(pts) {
+    async matrix(pts) {
       const L = pts.map((p) => ({ lat: +p.ll[0], lon: +p.ll[1] }));
       const j = await rtCall(rtVal('sources_to_targets', { sources: L, targets: L, costing: 'truck', costing_options: { truck: RT_TRUCK }, units: 'kilometers' }), rtValCheck, this.tries, this.who);
       return j.sources_to_targets.map((row) => row.map((c) => (c.distance == null ? null : c.distance * 1000)));
+    },
+    /** ตารางระยะจุดต่อจุด · บริการฟรีคำนวณตารางได้เฉพาะจุดที่ห่างกันไม่เกิน 150 กม. ถ้าเกิน:
+     *  ระหว่างดรอปใช้ตารางรถบรรทุก (ถ้าดรอปอยู่ใกล้กัน) · ต้นทาง <-> ดรอป ขอเส้นทางรถบรรทุกทีละคู่ · ที่ยังได้ไม่ครบใช้ระยะรถยนต์แทน */
+    async table(pts) {
+      try { return await this.matrix(pts); } catch (e) { if (!RT_FAR.test(e.message)) throw e; }
+      const n = pts.length - 1, D = await RT_ENG.car.table(pts);
+      D.mixed = [];
+      if (n >= 2) {
+        try { const M = await this.matrix(pts.slice(1)); M.forEach((row, i) => row.forEach((d, j) => { D[i + 1][j + 1] = d; })); } catch (e) {
+          if (!RT_FAR.test(e.message)) throw e;
+          D.mixed.push('ระยะระหว่างดรอปที่ห่างกันเกิน 150 กม. ใช้ระยะแบบรถยนต์ช่วยจัดลำดับ');
+        }
+      }
+      for (let i = 1; i <= n; i++) {
+        rtStatus(`กำลังคำนวณระยะจากต้นทางทีละจุด (รถบรรทุก) ${i}/${n}…`);
+        D[0][i] = (await this.route([pts[0], pts[i]])).distance;
+        D[i][0] = (await this.route([pts[i], pts[0]])).distance;
+      }
+      return D;
     },
     async route(pts) {
       const j = await rtCall(rtVal('route', { locations: pts.map((p) => ({ lat: +p.ll[0], lon: +p.ll[1], type: 'break' })), costing: 'truck', costing_options: { truck: RT_TRUCK }, units: 'kilometers', directions_type: 'maneuvers' }), rtValCheck, this.tries, this.who);
@@ -3685,12 +3708,12 @@ function rtOrdCost(D, ord, back) {
   if (back) tot += D[p][0] == null ? 1e15 : D[p][0];
   return { tot, arr };
 }
-/** ลำดับ "ส่งจุดใกล้ก่อน": ระยะรวมไม่เกินสั้นสุด x (1 + tol) และ arr น้อยที่สุด (เท่ากัน -> ระยะรวมสั้นกว่า)
+/** ลำดับ "ส่งจุดใกล้ก่อน": ระยะรวมไม่เกินสั้นสุด + tolM เมตร และ arr น้อยที่สุด (เท่ากัน -> ระยะรวมสั้นกว่า)
  *  ค้นทุกลำดับแบบตัดกิ่ง (ดรอปไม่เกิน 10 จุด) */
-function rtNearOrder(D, back, tol) {
+function rtNearOrder(D, back, tolM) {
   const n = D.length - 1;
   if (n <= 1) return n ? [1] : [];
-  const sh = rtBestOrder(D, back), lim = rtOrdCost(D, sh, back).tot * (1 + tol) + 1;
+  const sh = rtBestOrder(D, back), lim = rtOrdCost(D, sh, back).tot + tolM + 1;
   const d = (a, b) => (D[a][b] == null ? 1e15 : D[a][b]);
   let best = sh.slice(), bc = rtOrdCost(D, sh, back);
   const used = new Array(n + 1).fill(false), cur = [];
@@ -3727,15 +3750,15 @@ async function rtCompute(ek, pts, back) {
   const E = RT_ENG[ek], n = pts.length - 1, tag = ek === 'truck' ? ' (รถบรรทุก)' : ' (รถยนต์)';
   rtStatus('กำลังคำนวณระยะทางจุดต่อจุด' + tag + '…');
   const D = await E.table(pts);
-  const ordTyped = pts.slice(1).map((_, i) => i + 1), ordBest = n >= 2 ? rtNearOrder(D, back, RT_NEAR_TOL) : ordTyped;
+  const ordTyped = pts.slice(1).map((_, i) => i + 1), ordBest = n >= 2 ? rtNearOrder(D, back, RT_NEAR_M) : ordTyped;
   rtStatus('กำลังคำนวณเส้นทางตามลำดับที่กรอก' + tag + '…');
   const rTyped = await rtRoute(E, pts, ordTyped, back);
   let best = { ord: ordTyped, route: rTyped }, same = true;
   if (ordBest.join() !== ordTyped.join()) {
     rtStatus('กำลังคำนวณเส้นทางที่แนะนำ' + tag + '…');
     const rb = await rtRoute(E, pts, ordBest, back);
-    // เทียบด้วยเส้นทางจริงตามกฎเดียวกัน: ยาวกว่าแบบที่สั้นกว่าได้ไม่เกิน RT_NEAR_TOL แล้วเลือกแบบที่ถึงดรอปเร็วกว่า
-    const ct = rtRouteCost(rTyped, back), cb = rtRouteCost(rb, back), lim = Math.min(ct.tot, cb.tot) * (1 + RT_NEAR_TOL) + 1;
+    // เทียบด้วยเส้นทางจริงตามกฎเดียวกัน: ยาวกว่าแบบที่สั้นกว่าได้ไม่เกิน RT_NEAR_M แล้วเลือกแบบที่ถึงดรอปเร็วกว่า
+    const ct = rtRouteCost(rTyped, back), cb = rtRouteCost(rb, back), lim = Math.min(ct.tot, cb.tot) + RT_NEAR_M + 1;
     const okT = ct.tot <= lim, okB = cb.tot <= lim;
     const win = okB && (!okT || cb.arr < ct.arr - 1 || (Math.abs(cb.arr - ct.arr) <= 1 && cb.tot < ct.tot - 1));
     if (win) { best = { ord: ordBest, route: rb }; same = false; }
@@ -3760,7 +3783,7 @@ async function rtGo() {
         : 'บริการแผนที่รถบรรทุกไม่ว่างตอนนี้ จึงแสดงเส้นทางแบบรถยนต์แทน (กดคำนวณใหม่อีกครั้งภายหลังเพื่อดูเส้นทางรถบรรทุก)';
       res = await rtCompute('car', pts, back);
     }
-    res.note = note; RT.res = res;
+    res.note = [note, ...(res.D.mixed || [])].filter(Boolean).join(' · '); RT.res = res;
     rtStatus('');
     if ($('rtAuto').checked && !res.same) rtUseBest(true); else rtRenderResult(true);
   } catch (e) {
@@ -3822,7 +3845,7 @@ function rtPanel(kind, one) {
     const ct = rtRouteCost(r.typed.route, r.back), cb = rtRouteCost(o.route, r.back), da = (ct.arr - cb.arr) / Math.max(1, cb.nd);
     const early = da >= 500 ? ` · ดรอปได้ของเร็วขึ้นเฉลี่ย <b>${rtHm(da / 1000 / RT_SPEED)}</b>` : '';
     const save = dk >= 1 ? `ประหยัด <b>${rtKm(dk)} กม.</b> · <b>${rtHm(dk / 1000 / RT_SPEED)}</b>${early} ${vs}`
-      : `ส่งจุดใกล้ก่อน${early} · ระยะรวม${dk <= -1 ? `ยาวขึ้น <b>${rtKm(-dk)} กม.</b> (ไม่เกิน ${Math.round(RT_NEAR_TOL * 100)}%)` : 'เท่าเดิม'} ${vs}`;
+      : `ส่งจุดใกล้ก่อน${early} · ระยะรวม${dk <= -1 ? `ยาวขึ้น <b>${rtKm(-dk)} กม.</b> (ไม่เกิน ${RT_NEAR_M / 1000} กม.)` : 'เท่าเดิม'} ${vs}`;
     note = `<div class="rt-note">${save}${r.applied ? '<span class="rt-done">✓ เปลี่ยนช่องดรอปเป็นลำดับนี้แล้ว</span>' : '<button type="button" class="btn sm primary" data-rtuse>ใช้ลำดับนี้</button>'}</div>`;
   }
   const title = one ? '🧭 เส้นทาง' : isBest ? '⭐ เส้นทางที่แนะนำ' : r.applied ? '📝 ลำดับเดิมที่กรอก' : '📝 ตามลำดับที่กรอก';
@@ -3851,7 +3874,7 @@ function rtRenderResult(scroll) {
   if (!view) r.view = 'best';
   $('rtOut').innerHTML = `<div class="card">
     <h3>ผลการคำนวณเส้นทาง</h3>
-    <div class="sub">${r.eng === 'truck' ? '🚚 <b>เส้นทางสำหรับรถบรรทุก</b> (เลี่ยงถนนห้ามรถบรรทุก / จำกัดความสูง-น้ำหนัก / ห้ามวัตถุอันตราย ตามข้อมูลถนน OpenStreetMap)' : '🚗 <b>เส้นทางแบบรถยนต์</b> (ข้อมูลถนน OpenStreetMap)'} · เวลา = ระยะทาง ÷ ${RT_SPEED} กม./ชม. (ไม่รวมเวลาลงสินค้า / พักรถ) · ระยะขับจริง รวมการวิ่งไปกลับรถแล้ว${r.back ? ' · รวมขากลับต้นทาง (แผนที่: เส้นประสีเทา)' : ''}<br>เส้นทางที่แนะนำ = ระยะรวมสั้นสุด แต่ถ้าส่งจุดใกล้ก่อนแล้วระยะรวมยาวขึ้นไม่เกิน ${Math.round(RT_NEAR_TOL * 100)}% จะเลือกส่งจุดใกล้ก่อน</div>
+    <div class="sub">${r.eng === 'truck' ? '🚚 <b>เส้นทางสำหรับรถบรรทุก</b> (เลี่ยงถนนห้ามรถบรรทุก / จำกัดความสูง-น้ำหนัก / ห้ามวัตถุอันตราย ตามข้อมูลถนน OpenStreetMap)' : '🚗 <b>เส้นทางแบบรถยนต์</b> (ข้อมูลถนน OpenStreetMap)'} · เวลา = ระยะทาง ÷ ${RT_SPEED} กม./ชม. (ไม่รวมเวลาลงสินค้า / พักรถ) · ระยะขับจริง รวมการวิ่งไปกลับรถแล้ว${r.back ? ' · รวมขากลับต้นทาง (แผนที่: เส้นประสีเทา)' : ''}<br>เส้นทางที่แนะนำ = ระยะรวมสั้นสุด แต่ถ้าส่งจุดใกล้ก่อนแล้วระยะรวมยาวขึ้นไม่เกิน ${RT_NEAR_M / 1000} กม. จะเลือกส่งจุดใกล้ก่อน (ถ้าต้องวิ่งอ้อมไปกลับรถไกลกว่านั้น จะเก็บจุดนั้นไว้ส่งขากลับ)</div>
     ${r.note ? `<div class="rt-warnbox">⚠️ ${esc(r.note)}</div>` : ''}
     <div class="rt-cmp${one ? ' one' : ''}">${one ? rtPanel('typed', true) : rtPanel('typed') + rtPanel('best')}</div>
     ${rtMatrix()}
