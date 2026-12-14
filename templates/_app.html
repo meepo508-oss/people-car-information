@@ -3407,6 +3407,7 @@ function rtClear() {
   RT.res = null; RT.sug = { i: -1, on: 0, list: [] };
   if (RT.map) { RT.map.remove(); RT.map = null; RT.layer = null; }
   $('rtOut').innerHTML = ''; rtStatus('');
+  $('rtMulti').value = ''; $('rtMultiMsg').innerHTML = ''; $('rtMultiMsg').classList.add('hidden');
   rtRender(); rtSave();
 }
 function rtOpt() { $('rtAutoTxt').textContent = $('rtAuto').checked ? 'เปิดอยู่' : 'ปิดอยู่'; }
@@ -3470,7 +3471,7 @@ function rtRender() {
   const n = RT.stops.length - 1;
   $('rtStops').innerHTML = RT.stops.map((s, i) => `${i ? `<div class="rt-swap"><button type="button" class="btn sm" data-rtswap="${i}" title="สลับลำดับกับแถวบน" aria-label="สลับลำดับกับแถวบน">⇅</button></div>` : ''}
     <div class="rt-row"><span class="rt-b${i ? '' : ' s'}">${i || 'S'}</span><span class="rt-l">${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}</span>
-      <div class="rt-in"><input type="search" data-rtin="${i}" class="${s.ll ? 'ok' : ''}" placeholder="พิมพ์เพื่อค้นหาสถานี… (ชื่อ / รหัส / พิกัด)" value="${esc(rtLabel(s) || (s.ll ? s.ll.join(', ') : ''))}" autocomplete="off" aria-label="${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}">
+      <div class="rt-in"><input type="search" data-rtin="${i}" class="${s.ll ? 'ok' : s.name ? 'miss' : ''}" placeholder="พิมพ์เพื่อค้นหาสถานี… (ชื่อ / รหัส / พิกัด)" value="${esc(rtLabel(s) || (s.ll ? s.ll.join(', ') : ''))}" autocomplete="off" aria-label="${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}">
         <div class="rt-sug hidden" data-rtsug="${i}" role="listbox"></div></div>
       ${i ? `<button type="button" class="btn icon rt-x" data-rtx="${i}" aria-label="ลบดรอปที่ ${i}">✕</button>` : '<span></span>'}</div>`).join('');
   $('rtN').textContent = n;
@@ -3501,6 +3502,68 @@ function rtPick(i, k) {
   RT.sug = { i: -1, on: 0, list: [] };
   rtRender(); rtSave();
   const nx = document.querySelector(`[data-rtin="${i + 1}"]`); if (nx && !RT.stops[i + 1].ll) nx.focus();
+}
+
+/** ช่อง "ปลายทางรวม" (Got 2026-12-14): "ดอนเจดีย์2+ดอนเจดีย์3+ดอนเจดีย์4" -> แยกใส่ดรอปทีละช่อง (แทนดรอปเดิม) ต้นทางไม่แตะ
+ *  คั่นด้วย + / ขึ้นบรรทัดใหม่ / " / " ที่มีช่องว่างสองข้าง (วางจากหมายเหตุรถได้ ตัด "รอบ1:" ออกให้)
+ *  ไม่คั่นด้วย , หรือ / ติดกัน เพราะชื่อสถานีบางชื่อมีอยู่แล้ว (เช่น ซ.44/3, "1994 ,หจก.") */
+function rtSplitText(t) {
+  return String(t || '').split(/\+|\n|\s+\/\s+/).map((x) => x.replace(/^\s*รอบ\s*(?:ที่)?\s*\d+\s*:\s*/, '').trim()).filter(Boolean);
+}
+/** หา 1 สถานีจากคำที่พิมพ์: ชื่อตรงทุกตัว > รหัสตรง > ค้นหาแล้วเจอจุดเดียว > ตัดคำท้าย (เช่น "ด่วน B20") แล้วลองชื่อตรงอีกครั้ง
+ *  -> { s } เจอ / { many: n } ชื่อนี้มีหลายจุด / {} ไม่พบ */
+function rtResolve(q) {
+  const one = (x) => ({ s: { name: x.name, code: rtCode(x.codes[0]), ll: x.ll } });
+  const pin = rtFind(q).find((x) => x.pin);
+  if (pin) return { s: { name: '', code: '', ll: pin.ll } };
+  const byName = (t) => { const k = rtNorm(t); return RT.list.filter((x) => rtNorm(x.name) === k); };
+  let m = byName(q);
+  if (m.length === 1) return one(m[0]);
+  if (m.length > 1) return { many: m.length };
+  const c = rtCode(rtNorm(q));
+  m = RT.list.filter((x) => x.codes.some((y) => rtCode(y).toLowerCase() === c));
+  if (m.length === 1) return one(m[0]);
+  const f = rtFind(q).filter((x) => !x.pin);
+  if (f.length === 1) return { s: { name: f[0].name, code: f[0].code, ll: f[0].ll } };
+  const w = q.trim().split(/\s+/);
+  for (let n = w.length - 1; n >= 1; n--) {
+    m = byName(w.slice(0, n).join(' '));
+    if (m.length === 1) return one(m[0]);
+    if (m.length > 1) return { many: m.length };
+  }
+  return {};
+}
+function rtSplit() {
+  const box = $('rtMultiMsg'), say = (h) => { box.innerHTML = h; box.classList.toggle('hidden', !h); };
+  if (!RT.st) return say('<span class="bad">ยังโหลดรายชื่อสถานีไม่เสร็จ รอสักครู่แล้วกดใหม่</span>');
+  const words = rtSplitText($('rtMulti').value);
+  if (!words.length) return say('<span class="bad">พิมพ์ชื่อสถานีก่อน เช่น ดอนเจดีย์2+ดอนเจดีย์3</span>');
+  const drops = [], miss = [], many = [], dup = [], seen = new Set();
+  words.forEach((w) => {
+    const r = rtResolve(w);
+    if (r.s) {
+      const k = r.s.ll.join(',');
+      if (seen.has(k)) { dup.push(w); return; }
+      seen.add(k); drops.push(r.s);
+    } else {
+      (r.many ? many : miss).push(w);
+      drops.push({ name: w, code: '', ll: null });   // ใส่ข้อความไว้ในช่อง ให้กดเลือกจากรายการเอง
+    }
+  });
+  const over = drops.splice(RT_MAXN);
+  RT.stops = [RT.stops[0], ...drops];
+  RT.sug = { i: -1, on: 0, list: [] };
+  rtRender(); rtSave(); rtStatus('');
+  const ok = drops.filter((d) => d.ll).length;
+  say([`<span class="ok">✓ ใส่ดรอปแล้ว ${ok} จุด</span>${drops.length > ok ? ` จาก ${drops.length} ช่อง` : ''}`,
+    miss.length ? `<span class="bad">ไม่พบ ${miss.length} ชื่อ: ${miss.map(esc).join(', ')}</span> · กดที่ช่องสีส้มแล้วเลือกจากรายการ หรือแก้ชื่อ` : '',
+    many.length ? `<span class="bad">ชื่อนี้มีหลายจุด: ${many.map(esc).join(', ')}</span> · กดที่ช่องสีส้มแล้วเลือกจุดที่ถูกต้อง` : '',
+    dup.length ? `ซ้ำ ไม่ได้ใส่ซ้ำ: ${dup.map(esc).join(', ')}` : '',
+    over.length ? `<span class="bad">เกิน ${RT_MAXN} ดรอป ไม่ได้ใส่: ${over.map((d) => esc(d.name || d.ll.join(','))).join(', ')}</span>` : '',
+    !RT.stops[0].ll ? 'อย่าลืมกรอกต้นทาง (ช่อง S)' : miss.length || many.length ? '' : 'กด "คำนวณเส้นทาง" ได้เลย'].filter(Boolean).join('<br>'));
+  const first = RT.stops.findIndex((x, i) => i && !x.ll);
+  const el = !RT.stops[0].ll ? document.querySelector('[data-rtin="0"]') : first > 0 ? document.querySelector(`[data-rtin="${first}"]`) : $('rtGo');
+  if (el) el.focus();
 }
 
 /* ---------- บริการคำนวณเส้นทาง (ลองใหม่อัตโนมัติ) ----------
@@ -3840,7 +3903,7 @@ function bindRoute() {
   box.addEventListener('input', (e) => {
     const inp = e.target.closest('[data-rtin]'); if (!inp) return;
     const i = +inp.dataset.rtin;
-    if (RT.stops[i].ll) { RT.stops[i] = { name: '', code: '', ll: null }; inp.classList.remove('ok'); rtSave(); }
+    if (RT.stops[i].ll || RT.stops[i].name) { RT.stops[i] = { name: '', code: '', ll: null }; inp.classList.remove('ok', 'miss'); rtSave(); }
     rtShowSug(i, inp.value);
   });
   box.addEventListener('focusin', (e) => { const inp = e.target.closest('[data-rtin]'); if (inp && !RT.stops[+inp.dataset.rtin].ll && inp.value.trim()) rtShowSug(+inp.dataset.rtin, inp.value); });
@@ -3875,6 +3938,8 @@ function bindRoute() {
   $('rtAuto').addEventListener('change', () => { rtOpt(); rtSave(); });
   $('rtBack').addEventListener('change', rtSave);
   $('rtGo').addEventListener('click', rtGo);
+  $('rtSplit').addEventListener('click', rtSplit);
+  $('rtMulti').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); rtSplit(); } });
   $('rtOut').addEventListener('click', (e) => {
     if (e.target.closest('[data-rtuse]')) return rtUseBest(false);
     const v = e.target.closest('[data-rtview]');
