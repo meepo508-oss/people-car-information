@@ -632,6 +632,110 @@ def save(user, files, override_date, vkeys, pkeys):
     return out
 
 
+MOVE_BY = "ย้ายวันที่งานจากไฟล์"
+AT_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}( \d{2}(:\d{2}(:\d{2})?)?)?$")
+
+
+def move_upload_date(user, src, dst, at_prefixes, kinds=("v",), dry=True):
+    """ย้ายงานจากไฟล์ที่ลงผิดวัน (Got 2026-12-14: ไฟล์ที่อัพคืน 9 ธ.ค. 21:37 / 21:55 เป็นงานวันที่ 10 แต่ลงไว้วันที่ 11
+    เพราะตอนนั้นระบบลงตามวันที่โหลด) - เลือกเฉพาะช่องที่ยังเป็นค่าจากไฟล์นั้น (คนบันทึก "... (อัพไฟล์)" + เวลาบันทึกตรง)
+    ช่องที่มีคนแก้ภายหลังไม่แตะ
+    - วันต้นทาง: คืนค่าก่อนอัพไฟล์ (จากประวัติการแก้ไข / ไม่มีค่าก่อนหน้า = ว่าง)
+    - วันปลายทาง: ว่าง หรือ ปฏิบัติงาน / W = ปฏิบัติงาน / W + ต่อท้ายปลายทางที่ย้ายมา
+      เป็นสถานะอื่น (CM, SL ...) = ข้ามรายการนั้นทั้งรายการ (ไม่ย้าย) แล้วแจ้งให้รู้
+    - job_items ของไฟล์นั้นย้ายไปวันปลายทาง (รวมกับที่มีอยู่) / dry=True = ดูผลก่อน ไม่บันทึก"""
+    validate_date(src)
+    validate_date(dst)
+    if src == dst:
+        raise AppError("วันต้นทางกับวันปลายทางต้องไม่ใช่วันเดียวกัน")
+    pre = [str_(x) for x in (at_prefixes or [])]
+    if not pre or len(pre) > 10 or not all(AT_PREFIX.match(x) for x in pre):
+        raise AppError("เวลาที่อัพไฟล์ไม่ถูกต้อง (เช่น 2026-12-09 21:37)")
+    kinds = [k for k in (kinds or []) if k in ("v", "p")]
+    if not kinds:
+        raise AppError("เลือก รถ (v) และ/หรือ คน (p)")
+    picked = lambda r: str_(r["by"]).endswith(f"({FILE_BY})") and any(str_(r["at"]).startswith(x) for x in pre)  # noqa: E731
+
+    def prev(kind, key, part, at):
+        """ค่าก่อนอัพไฟล์ของช่องนี้: บรรทัดประวัติก่อนบรรทัดที่อัพไฟล์เขียน (ไม่มีประวัติ = ไฟล์เป็นคนกรอกครั้งแรก = ว่าง)"""
+        hs = db.query("select status, note, at from edit_history where kind=%s and date=%s and key=%s and part=%s order by id",
+                      (kind, src, key, part))
+        i = next((j for j in range(len(hs) - 1, -1, -1) if hs[j]["at"] == at), None)
+        if not i:
+            return ("", "")
+        st = str_(hs[i - 1]["status"])
+        return (config.vst(st) if kind == "veh" else st, str_(hs[i - 1]["note"]))
+
+    out = {"vehicles": [], "people": [], "skipped": [], "jobItems": 0, "saved": False}
+    ents = {"v": [], "p": []}
+    sun = date.fromisoformat(dst).weekday() == 6
+    for kind in kinds:
+        tbl, hk = ("vehicle_log", "veh") if kind == "v" else ("attendance", "att")
+        parts = (("h", "status", "note"), ("t", "tstatus", "tnote")) if kind == "v" else (("", "status", "note"),)
+        ok_st = (V_OK,) if kind == "v" else P_OK
+        new_st = V_OK if kind == "v" else ("WH" if sun else "W")
+        drows = {r["key"]: r for r in db.query(f"select * from {tbl} where date=%s", (dst,))}
+        for r in db.query(f"select * from {tbl} where date=%s order by key", (src,)):
+            if not picked(r):
+                continue
+            key, d = r["key"], drows.get(r["key"])
+            norm = (lambda x: config.vst(x) or "") if kind == "v" else str_
+            before_s = {f: norm(r[f]) if f.endswith("status") else str_(r[f]) for _, sf, nf in parts for f in (sf, nf)}
+            before_d = {f: (norm(d[f]) if f.endswith("status") else str_(d[f])) if d else "" for _, sf, nf in parts for f in (sf, nf)}
+            ns, nd, why, moved = dict(before_s), dict(before_d), "", []
+            for p, sf, nf in parts:
+                if not before_s[sf] and not before_s[nf]:
+                    continue
+                pst, pn = prev(hk, key, p, r["at"])
+                mv = [x for x in _split(before_s[nf]) if x not in _split(pn)]
+                ns[sf], ns[nf] = pst, pn
+                if not mv:
+                    continue
+                if nd[sf] and nd[sf] not in ok_st:
+                    why = f"วันที่ {dst} {({'h': 'หัว', 't': 'หาง'}.get(p, ''))}เป็น {nd[sf]} อยู่แล้ว"
+                    break
+                nd[sf], nd[nf] = nd[sf] or new_st, _merge_note(nd[nf], mv)
+                moved += mv
+            name = str_(r.get("name")) if kind == "p" else ""
+            info = {"key": key, "name": name, "srcBefore": before_s, "srcAfter": ns, "dstBefore": before_d, "dstAfter": nd,
+                    "moved": moved, "by": str_(r["by"]), "at": str_(r["at"])}
+            if why:
+                out["skipped"].append({**info, "kind": kind, "why": why})
+                continue
+            out["vehicles" if kind == "v" else "people"].append(info)
+            if kind == "v":
+                base = {"key": key, "head": str_(r["head"]), "tail": str_(r["tail"])}
+                ents["v"] += [{**base, "date": src, **ns}, {**base, "date": dst, **nd}]
+            else:
+                base = {"key": key, "name": name, "vno": str_(r["vno"])}
+                ents["p"] += [{**base, "date": src, **ns}, {**base, "date": dst, **nd}]
+    keys = {("v", e["key"]) for e in out["vehicles"]} | {("p", e["key"]) for e in out["people"]}
+    items = [r for r in db.query("select * from job_items where date=%s", (src,))
+             if (r["kind"], r["key"]) in keys and any(str_(r["at"]).startswith(x) for x in pre)]
+    out["jobItems"] = len(items)
+    if dry or not keys:
+        return out
+    by = f"{user} ({MOVE_BY})"
+    with db.transaction():
+        if ents["v"]:
+            service.save_vehicle_log_multi(by, ents["v"])
+        if ents["p"]:
+            service.save_attendance_multi(by, ents["p"])
+        for r in items:
+            ex = db.one("select dests from job_items where date=%s and jtype=%s and jround=%s and kind=%s and key=%s",
+                        (dst, r["jtype"], r["jround"], r["kind"], r["key"]))
+            ds = [list(x) for x in (ex["dests"] if ex else [])]
+            have = {str_(x[1]) for x in ds}
+            ds += [list(x) for x in r["dests"] if str_(x[1]) not in have]
+            db.execute("""insert into job_items (date, jtype, jround, kind, key, dests, by, at) values (%s,%s,%s,%s,%s,%s,%s,%s)
+                          on conflict (date, jtype, jround, kind, key) do update set dests=excluded.dests""",
+                       (dst, r["jtype"], r["jround"], r["kind"], r["key"], Jsonb(ds), r["by"], r["at"]))
+            db.execute("delete from job_items where date=%s and jtype=%s and jround=%s and kind=%s and key=%s",
+                       (src, r["jtype"], r["jround"], r["kind"], r["key"]))
+    out["saved"] = True
+    return out
+
+
 def _num(s):
     s = str_(s)
     return (0, int(s), "") if s.isdigit() else (1, 0, s)

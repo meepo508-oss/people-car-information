@@ -122,6 +122,9 @@ API = {
     "getSyncStatus": lambda: service.sync_status(),
     "previewJobFiles": lambda files, d=None: jobs.preview(files, d or ""),
     "saveJobUpload": lambda files, d, vk, pk: jobs.save(_u(), files, d or "", vk, pk),
+    # ย้ายงานจากไฟล์ที่ลงผิดวัน (ผู้ดูแลเท่านั้น, dry=true ดูผลก่อน)
+    "moveUploadDate": lambda src, dst, pre, kinds=None, dry=True: _admin_only(
+        jobs.move_upload_date, _u(), src, dst, pre, kinds or ["v"], dry is not False),
     "getStations": lambda: routecheck.get_stations(_u()),
     "reloadStations": lambda: routecheck.reload_stations(_u()),
 }

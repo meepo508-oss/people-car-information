@@ -1189,6 +1189,65 @@ def test_job_dates_and_rounds(client):
     assert res["people"][0]["entry"]["note"] == "B100 คลัง / รอบ1: ปั๊มA / ปั๊มC / รอบ2: ปั๊มD / เบิกเงิน"
 
 
+def test_move_upload_date(client, monkeypatch):
+    """Got 2026-12-14: งานจากไฟล์ที่อัพคืน 9 ธ.ค. เป็นของวันที่ 10 แต่ลงไว้วันที่ 11 -> ย้ายไปวันที่ 10 (ช่องที่มีคนแก้ภายหลังไม่แตะ)"""
+    from psycopg.types.json import Jsonb
+    from app import jobs
+    for k in ("R01", "R02"):
+        r = db.one("select cells from master_rows where kind='vehicles' and key=%s", (k,))
+        cells = list(r["cells"]) + [""] * 10
+        cells[8] = "Fleet SR"
+        db.execute("update master_rows set cells=%s where kind='vehicles' and key=%s", (Jsonb(cells), k))
+    login(client)
+    # ก่อนอัพ: E002 กรอกมือวันที่ 11 ไว้แล้ว (W + เบิกเงิน) / วันที่ 10: R02 เป็น CM, R01 ปฏิบัติงาน + ปลายทางจากไฟล์อื่น
+    service.save_attendance_multi("Au", [{"date": "2026-12-11", "key": "E002", "name": "สมศักดิ์ รักงาน", "status": "W", "note": "เบิกเงิน"}])
+    service.save_vehicle_log_multi("Dew", [{"date": "2026-12-10", "key": "R02", "head": "70-3333", "status": "CM", "note": "แอร์"},
+                                           {"date": "2026-12-10", "key": "R01", "head": "70-1111", "tail": "70-2222",
+                                            "status": "ปฏิบัติงาน", "note": "ปั๊มเดิม", "tstatus": "ปฏิบัติงาน", "tnote": "ปั๊มเดิม"}])
+    f = job_file("2026-12-11_สถานี_รอบ1.xlsx", [
+        jrow("R01", "กท70-1111", "70-2222", "ปั๊มA", c1="E001", n2="สมศักดิ์ รักงาน", ref="S1", typ="สถานี"),
+        jrow("R01", "กท70-1111", "70-2222", "ปั๊มB", seq=2.0, c1="E001", n2="สมศักดิ์ รักงาน", ref="S1", typ="สถานี"),
+        jrow("R02", "70-3333", "-", "ปั๊มC", n1="มานี มีนา", ref="S2", typ="สถานี")])
+    res = call(client, "previewJobFiles", [f], "").get_json()["result"]
+    jk = lambda e: f'{e["date"]}|{e["key"]}'  # noqa: E731
+    out = call(client, "saveJobUpload", [f], "", [jk(e) for e in res["vehicles"]], [jk(e) for e in res["people"]]).get_json()["result"]
+    at = out["veh"]["at"]
+    assert service.get_attendance("2026-12-11")["E002"]["note"] == "เบิกเงิน / รอบ1: ปั๊มA / ปั๊มB"
+    # มานี มีคนแก้หลังอัพ -> ไม่ย้าย
+    service.save_attendance_multi("Bam", [{"date": "2026-12-11", "key": "ชื่อ:มานี มีนา", "name": "มานี มีนา", "status": "W", "note": "ปั๊มC / ล้างรถ"}])
+    bad = call(client, "moveUploadDate", "2026-12-11", "2026-12-10", ["9/12"], ["v"], True).get_json()
+    assert not bad["ok"] and "เวลา" in bad["error"]
+    r = call(client, "moveUploadDate", "2026-12-11", "2026-12-10", [at[:16]], ["v", "p"], True).get_json()["result"]
+    assert not r["saved"] and [e["key"] for e in r["vehicles"]] == ["R01"]
+    assert [(e["key"], e["why"]) for e in r["skipped"]] == [("R02", "วันที่ 2026-12-10 หัวเป็น CM อยู่แล้ว")]
+    assert {e["key"] for e in r["people"]} == {"E001", "E002"} and r["jobItems"] == 3   # R01 + E001 + E002
+    v = r["vehicles"][0]
+    assert v["srcAfter"] == {"status": "", "note": "", "tstatus": "", "tnote": ""} and v["moved"] == ["รอบ1: ปั๊มA", "ปั๊มB"] * 2
+    assert v["dstAfter"]["note"] == "ปั๊มเดิม / รอบ1: ปั๊มA / ปั๊มB" and v["dstAfter"]["tnote"] == v["dstAfter"]["note"]
+    assert service.get_vehicle_log("2026-12-11")["R01"]["note"] == "รอบ1: ปั๊มA / ปั๊มB"   # dry run ไม่บันทึก
+    # บันทึกจริง
+    r = call(client, "moveUploadDate", "2026-12-11", "2026-12-10", [at[:16]], ["v", "p"], False).get_json()["result"]
+    assert r["saved"]
+    d10, d11 = service.get_vehicle_log("2026-12-10"), service.get_vehicle_log("2026-12-11")
+    assert "R01" not in d11 and d10["R01"]["note"] == "ปั๊มเดิม / รอบ1: ปั๊มA / ปั๊มB" and d10["R01"]["by"] == "admin (ย้ายวันที่งานจากไฟล์)"
+    assert d11["R02"]["note"] == "รอบ1: ปั๊มC" and d10["R02"]["status"] == "CM"            # ข้าม (วันที่ 10 เป็น CM)
+    a10, a11 = service.get_attendance("2026-12-10"), service.get_attendance("2026-12-11")
+    assert "E001" not in a11 and a10["E001"]["status"] == "W" and a10["E001"]["note"] == "รอบ1: ปั๊มA / ปั๊มB"
+    assert a11["E002"]["note"] == "เบิกเงิน" and a11["E002"]["status"] == "W" and a10["E002"]["note"] == "รอบ1: ปั๊มA / ปั๊มB"   # คืนค่าก่อนอัพ
+    assert a11["ชื่อ:มานี มีนา"]["note"] == "ปั๊มC / ล้างรถ"                                  # มีคนแก้หลังอัพ ไม่แตะ
+    ji = {(x["date"], x["kind"], x["key"]) for x in db.query("select date, kind, key from job_items")}
+    assert ji == {("2026-12-10", "v", "R01"), ("2026-12-10", "p", "E001"), ("2026-12-10", "p", "E002"),
+                  ("2026-12-11", "v", "R02"), ("2026-12-11", "p", "ชื่อ:มานี มีนา")}
+    # อัพไฟล์วันที่ 10 ฉบับเดิมซ้ำ = รู้ว่าปลายทางที่ย้ายมาเป็นของไฟล์ (ไม่ซ้ำ / ที่ Dew พิมพ์เองต่อท้าย)
+    g = dict(f, name="2026-12-10_สถานี_รอบ1.xlsx")
+    res = call(client, "previewJobFiles", [g], "").get_json()["result"]
+    assert {e["key"]: e["entry"]["note"] for e in res["vehicles"]}["R01"] == "รอบ1: ปั๊มA / ปั๊มB / ปั๊มเดิม"
+    # ทำซ้ำ = ไม่มีอะไรต้องย้ายแล้ว / คนทั่วไปทำไม่ได้
+    assert call(client, "moveUploadDate", "2026-12-11", "2026-12-10", [at[:16]], ["v", "p"], False).get_json()["result"]["vehicles"] == []
+    monkeypatch.setattr(config, "ADMIN_USERS", "someone")
+    assert not call(client, "moveUploadDate", "2026-12-11", "2026-12-10", [at[:16]]).get_json()["ok"]
+
+
 def pump_file(name, rows, title="รายงานการรับน้ำมันที่ TOP   วันที่09/12/2026 รอบ1"):
     """ตารางจัดส่ง งานรวมปั๊ม: หัวกระดาษ 2 แถว + หัวตาราง 2 แถว (ทะเบียน -> หัว / หาง) + แถวกลุ่ม KK"""
     import base64
