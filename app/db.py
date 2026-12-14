@@ -67,6 +67,10 @@ create table if not exists edit_history (
   n int not null default 1
 );
 create index if not exists edit_history_cell on edit_history (kind, date, key);
+-- หาว่ามีใครแก้อะไรหลังเวลาหนึ่ง (เตือนคนที่เปิดหน้าค้างไว้ getChanges)
+create index if not exists edit_history_at on edit_history (at);
+create index if not exists vehicle_log_at on vehicle_log (at);
+create index if not exists attendance_at on attendance (at);
 -- สถานี + พิกัด จากชีต STD. (แท็บ เช็คการพ่วง) ดึงใหม่ทั้งชุดเมื่อกดรีเฟรช
 create table if not exists stations (
   seq int primary key, code text not null default '', name text not null default '',

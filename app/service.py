@@ -200,6 +200,7 @@ def get_bootstrap(user, att_date="", veh_date=""):
         perf[k] = round((n - t[0]) * 1000)
         t[0] = n
 
+    now = now_()   # เวลาเริ่มอ่านข้อมูล: ใช้เป็นจุดเริ่มดูว่ามีคนอื่นแก้อะไรหลังจากนี้ (getChanges)
     today = today_()
     att_date = att_date or today
     veh_date = veh_date or today
@@ -223,6 +224,7 @@ def get_bootstrap(user, att_date="", veh_date=""):
     return {
         "user": user,
         "today": today,
+        "now": now,
         "people": people,
         "vehicles": vehicles,
         "assign": assign,
@@ -233,6 +235,50 @@ def get_bootstrap(user, att_date="", veh_date=""):
         "needsImport": not (people["loaded"] and vehicles["loaded"]),
         "perf": perf,
     }
+
+
+# ===================== มีคนอื่นแก้ข้อมูลระหว่างเปิดหน้าค้างไว้ (Got 2026-12-14) =====================
+TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+CHANGES_MAX = 300
+
+
+def get_changes(since, kinds=("veh", "att")):
+    """สถานะรถ / วันทำงาน ที่ถูกบันทึกตั้งแต่เวลา since (รวมวินาทีเดียวกัน หน้าเว็บตัดที่ซ้ำเอง)
+    -> {"now", "items": [[kind, วันที่, key, คนบันทึก, เวลา, ค่าล่าสุด]], "more"}
+    ค่าล่าสุด: รถ = [หัว, หมายเหตุหัว, หาง, หมายเหตุหาง] / คน = [สถานะ, หมายเหตุ] / None = ถูกลบ
+    การลบดูจาก edit_history (แถวในตารางหลักหายไปแล้ว) / เวลาที่ไม่ใช่รูปแบบ YYYY-MM-DD HH:MM:SS (ข้อมูลเก่าจากชีต) ไม่นับ"""
+    now = now_()
+    since = str_(since)
+    if not since:
+        return {"now": now, "items": [], "more": False}
+    if not TS_RE.match(since):
+        raise AppError("รูปแบบเวลาไม่ถูกต้อง")
+    if since < (datetime.now(TZ) - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"):
+        return {"now": now, "items": [], "more": True}   # เปิดหน้าค้างนานเกิน -> ให้โหลดใหม่ทั้งหน้า
+    items, more = {}, False
+    for kind in kinds:
+        if kind not in HIST_TABLE:
+            raise AppError("ประเภทไม่ถูกต้อง")
+        cols = "status, note, tstatus, tnote" if kind == "veh" else "status, note"
+        rows = db.query(f"select date, key, {cols}, by, at from {HIST_TABLE[kind]} where at >= %s and at <= %s "
+                        f"order by at limit %s", (since, now, CHANGES_MAX + 1))
+        more = more or len(rows) > CHANGES_MAX
+        for r in rows[:CHANGES_MAX]:
+            vals = [config.vst(r["status"]) or "", r["note"] or "", config.vst(r["tstatus"]) or "", r["tnote"] or ""] \
+                if kind == "veh" else [r["status"] or "", r["note"] or ""]
+            items[(kind, r["date"], r["key"])] = [kind, r["date"], r["key"], r["by"] or "", r["at"], vals]
+        gone = db.query("select date, key, max(at) as at, (array_agg(by order by id desc))[1] as by from edit_history "
+                        "where kind=%s and at >= %s and at <= %s and status='' and note='' group by date, key limit %s",
+                        (kind, since, now, CHANGES_MAX + 1))
+        more = more or len(gone) > CHANGES_MAX
+        miss = [(r["date"], r["key"]) for r in gone if (kind, r["date"], r["key"]) not in items]
+        if miss:
+            where, params = _cells_where(miss)
+            still = {(r["date"], r["key"]) for r in db.query(f"select date, key from {HIST_TABLE[kind]} where {where}", params)}
+            for r in gone:
+                if (r["date"], r["key"]) in set(miss) - still:
+                    items[(kind, r["date"], r["key"])] = [kind, r["date"], r["key"], r["by"] or "", r["at"], None]
+    return {"now": now, "items": sorted(items.values(), key=lambda x: x[4]), "more": more}
 
 
 # ===================== เป้า Driver ratio =====================

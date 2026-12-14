@@ -110,6 +110,8 @@ API = {
     "getAttMonth": lambda f, t: service.get_att_month(f, t),
     "getVehMonth": lambda f, t: service.get_veh_month(f, t),
     "getDashboard": lambda f, t: service.get_dashboard(f, t),
+    # ผู้ใช้ดูแดชบอร์ดอย่างเดียว เห็นเฉพาะการแก้สถานะรถ (ไม่เห็นข้อมูลคน)
+    "getChanges": lambda since=None: service.get_changes(since or "", ("veh",) if is_dash_only() else ("veh", "att")),
     "getHistory": lambda k, f, t, key=None: service.get_history(k, f, t, key or ""),
     "saveRatioTargets": lambda t: service.save_ratio_targets(_u(), t),
     "updateMasterRow": lambda k, r, key, ch, lay=None: service.update_master_row(_u(), k, r, key, ch, lay),
@@ -126,7 +128,7 @@ API = {
 
 
 # ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ เรียกได้แค่คำสั่งเหล่านี้ (ดู + แก้สถานะรถในตารางรายวัน) และไม่ได้รับข้อมูลคน
-DASH_ONLY_API = {"getBootstrap", "getDashboard", "getSyncStatus", "saveVehicleLogMulti", "getHistory"}
+DASH_ONLY_API = {"getBootstrap", "getDashboard", "getSyncStatus", "saveVehicleLogMulti", "getHistory", "getChanges"}
 
 
 def _dash_only_view(fn, res):

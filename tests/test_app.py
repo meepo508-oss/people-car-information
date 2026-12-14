@@ -4,6 +4,7 @@
 """
 import io
 import os
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -464,6 +465,35 @@ def test_web_login_and_api(client):
     assert j["status"]["pending"] == 1 and not j["ok"]
 
 
+def test_get_changes(fake):
+    """Got 2026-12-14: เตือนเมื่อมีคนอื่นแก้ข้อมูลระหว่างเปิดหน้าค้างไว้ -> getChanges(since) บอกว่าใครแก้อะไร (รวมการลบ)"""
+    import time
+    assert service.get_changes("")["items"] == [] and service.TS_RE.match(service.get_changes("")["now"])
+    with pytest.raises(service.AppError):
+        service.get_changes("14/12/2026")
+    service.save_vehicle_log_multi("Au", [{"date": "2026-12-10", "key": "R01", "status": "ปฏิบัติงาน", "note": "", "tstatus": "ปฏิบัติงาน"}])
+    service.save_attendance_multi("Bam", [{"date": "2026-12-10", "key": "E001", "name": "สมชาย", "status": "W"}])
+    t0 = service.get_changes("")["now"]
+    assert {(x[0], x[2], x[3]) for x in service.get_changes(t0)["items"]} <= {("veh", "R01", "Au"), ("att", "E001", "Bam")}
+    time.sleep(1.05)
+    t1 = service.get_changes("")["now"]
+    assert service.get_changes(t1)["items"] == []
+    service.save_vehicle_log_multi("Au", [{"date": "2026-12-10", "key": "R01", "status": "คลังยืม", "note": "ส่ง กทม", "tstatus": "ปฏิบัติงาน"}])
+    service.save_attendance_multi("Aing", [{"date": "2026-12-10", "key": "E001", "name": "สมชาย", "status": ""}])   # ลบ
+    service.save_vehicle_log_multi("Bam", [{"date": "2026-12-11", "key": "R02", "status": "CM", "note": "แอร์"}])
+    r = service.get_changes(t1)
+    assert not r["more"] and r["now"] >= t1
+    got = {(x[0], x[1], x[2]): x for x in r["items"]}
+    assert got[("veh", "2026-12-10", "R01")][3:6] == ["Au", got[("veh", "2026-12-10", "R01")][4], ["คลังยืม", "ส่ง กทม", "ปฏิบัติงาน", ""]]
+    assert got[("att", "2026-12-10", "E001")][3] == "Aing" and got[("att", "2026-12-10", "E001")][5] is None
+    assert got[("veh", "2026-12-11", "R02")][5][:2] == ["CM", "แอร์"] and len(got) == 3
+    assert [x[4] for x in r["items"]] == sorted(x[4] for x in r["items"])
+    assert [x[0] for x in service.get_changes(t1, ("veh",))["items"]] == ["veh", "veh"]
+    # ข้อมูลเก่าที่เวลาไม่ใช่รูปแบบมาตรฐาน (จากชีต) ไม่ถูกนับว่าเพิ่งแก้
+    db.execute("update vehicle_log set at='27/11/2026 10:00:00' where key='R02'")
+    assert ("veh", "2026-12-11", "R02") not in {(x[0], x[1], x[2]) for x in service.get_changes(t1)["items"]}
+
+
 def test_dash_only_user(client, monkeypatch):
     monkeypatch.setattr(config, "USER_RENAMES", {})
     monkeypatch.setattr(config, "USER_SAME_PASSWORD", {})
@@ -491,6 +521,12 @@ def test_dash_only_user(client, monkeypatch):
     assert len(b["vehicles"]["rows"]) == 2
     d = call(client, "getDashboard", "2026-11-01", "2026-11-30").get_json()["result"]
     assert d["attendance"] == [] and [r[1:3] for r in d["vehicles"]] == [["R01", "PM"]]
+    # ดูว่ามีคนแก้อะไร: เห็นเฉพาะรถ ไม่เห็นข้อมูลคน
+    ch = call(client, "getChanges", "2000-01-01 00:00:00").get_json()
+    assert ch["ok"] and ch["result"]["more"]   # ย้อนนานเกิน 2 วัน -> ให้โหลดใหม่ทั้งหน้า
+    since = (datetime.now(service.TZ) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
+    items = call(client, "getChanges", since).get_json()["result"]["items"]
+    assert [x[0] for x in items] == ["veh"] and items[0][2] == "R01" and items[0][5][0] == "PM"
     for fn, args in (("getAttendance", ["2026-11-28"]), ("getAttMonth", ["2026-11-01", "2026-11-30"]),
                      ("getVehMonth", ["2026-11-01", "2026-11-30"]),
                      ("saveAttendanceMulti", [[]]), ("getLogRange", ["att", "2026-11-01", "2026-11-30", ""])):
@@ -895,10 +931,11 @@ def job_file(name, rows):
     return {"name": name, "data": base64.b64encode(b.getvalue()).decode()}
 
 
-def jrow(vno, head, tail, dest, seq=1.0, n1="", n2="", c1=None, c2=None, when="2026-12-08 09:00", ref="REF", typ="โอนคลัง"):
+def jrow(vno, head, tail, dest, seq=1.0, n1="", n2="", c1=None, c2=None, when="2026-12-08 09:00", ref="REF", typ="โอนคลัง",
+         rnd=None):
     from datetime import datetime
     w = datetime.fromisoformat(when) if when else None
-    return [typ, 1, ref, w, "TOP", w, seq, "Z01", dest, "Fleet SR", vno, head, tail, n1, n2, c1, c2, "", "", 2]
+    return [typ, rnd, ref, w, "TOP", w, seq, "Z01", dest, "Fleet SR", vno, head, tail, n1, n2, c1, c2, "", "", 2]
 
 
 def test_job_upload(client):
@@ -954,9 +991,15 @@ def test_job_upload(client):
     assert res["vehicles"][0]["action"] == "add"
     assert res["vehicles"][0]["entry"]["note"] == "คลังปักธงชัย / คลังขอนแก่น / ลำปาง"
     assert res["people"][0]["action"] == "add" and res["people"][0]["entry"]["note"] == "คลังปักธงชัย / คลังขอนแก่น / ลำปาง"
+    # ชื่อไฟล์มีวันที่ -> ไม่ใช้ช่องลงวันที่ (Got 2026-12-14 ยึดวันที่ในไฟล์) แจ้งว่าไม่ได้ใช้
+    res = call(client, "previewJobFiles", [f2], "2026-12-09").get_json()["result"]
+    assert res["dates"] == ["2026-12-08"] and res["files"][0]["ignored"] == "2026-12-09"
+    assert res["files"][0]["dsrc"] == "ชื่อไฟล์"
+    f2 = dict(f2, name="สถานี.xlsx")   # ไม่มีวันที่ในชื่อไฟล์ -> ใช้ช่องลงวันที่ได้
     # รถมีสถานะอื่นอยู่ (CM) -> ไม่ทับ เว้นแต่ติ๊ก
     service.save_vehicle_log_multi("admin", [{"date": "2026-12-09", "key": "R01", "status": "CM", "note": "ซ่อมแอร์"}])
     res = call(client, "previewJobFiles", [f2], "2026-12-09").get_json()["result"]
+    assert res["files"][0]["dsrc"] == "ช่องลงวันที่" and not res["files"][0]["ignored"]
     assert res["vehicles"][0]["action"] == "other" and res["vehicles"][0]["old"]["status"] == "CM"
     assert res["vehicles"][0]["entry"]["status"] == "ปฏิบัติงาน" and res["vehicles"][0]["entry"]["note"] == "ลำปาง"
     # ลงวันที่เอง เป็นวันอาทิตย์ -> คน = WH
@@ -1073,16 +1116,77 @@ def test_job_file_name_date(client):
     assert res["dates"] == ["2026-12-10"] and not res["missVehicles"]
     [fi] = res["files"]
     assert fi["dates"] == ["2026-12-10"] and fi["dsrc"] == "ชื่อไฟล์" and fi["loadDiff"] == [["2026-12-09", 1]]
-    assert {p["key"]: p["entry"]["note"] for p in res["people"]}["E001"] == "ปั๊มA / ปั๊มB"
-    # ช่องลงวันที่ ชนะทุกอย่าง
+    assert {p["key"]: p["entry"]["note"] for p in res["people"]}["E001"] == "รอบ1: ปั๊มA / ปั๊มB"   # รอบจากชื่อไฟล์
+    assert fi["rounds"] == ["1"]
+    # วันที่ในชื่อไฟล์ ชนะช่องลงวันที่ (Got 2026-12-14) / ไม่มีวันที่ในชื่อไฟล์ -> ช่องลงวันที่ ชนะวันที่โหลด
     res = call(client, "previewJobFiles", [f], "2026-12-12").get_json()["result"]
-    assert res["dates"] == ["2026-12-12"] and res["files"][0]["dsrc"] == "ช่องลงวันที่"
-    assert res["files"][0]["loadDiff"] == [["2026-12-09", 1], ["2026-12-10", 1]]
+    assert res["dates"] == ["2026-12-10"] and res["files"][0]["dsrc"] == "ชื่อไฟล์" and res["files"][0]["ignored"] == "2026-12-12"
+    res = call(client, "previewJobFiles", [dict(f, name="งานขนส่งสถานี.xlsx")], "2026-12-12").get_json()["result"]
+    assert res["dates"] == ["2026-12-12"] and res["files"][0]["dsrc"] == "ช่องลงวันที่" and not res["files"][0]["ignored"]
+    assert res["files"][0]["loadDiff"] == [["2026-12-09", 1], ["2026-12-10", 1]] and res["files"][0]["rounds"] == []
     # ชื่อไฟล์ไม่มีวันที่ -> วันที่โหลดในแต่ละแถว (แบบเดิม)
     g = dict(f, name="งานขนส่งสถานี.xlsx")
     res = call(client, "previewJobFiles", [g], "").get_json()["result"]
     assert res["dates"] == ["2026-12-09", "2026-12-10"] and res["files"][0]["dsrc"] == "วันที่โหลด"
     assert any("วันที่" in m["why"] for m in res["missVehicles"])
+
+
+def test_job_dates_and_rounds(client):
+    """Got 2026-12-14: วันที่ในไฟล์ 6 รูปแบบ (ค.ศ./พ.ศ. คั่น . - /) + ใส่รอบงานในหมายเหตุ (ชื่อไฟล์ก่อน ไม่มีรอบ = ไม่ใส่)"""
+    import base64
+    from app import jobs
+    for txt in ("01.05.2026", "01.05.2569", "01-05-2026", "01-05-2569", "01/05/2026", "01/05/2569", "1.5.2569", "01. 05. 2569"):
+        assert jobs._date(txt) == "2026-05-01", txt                            # เซลล์ วันที่โหลด
+        assert jobs._date(txt + " 09:30") == "2026-05-01", txt
+        assert jobs._find_date(f"ตารางจัดส่ง งานรวมปั๊ม {txt} รอบ2.xlsx") == "2026-05-01", txt   # ชื่อไฟล์
+        assert jobs._find_date(f"วันที่{txt} รอบ1") == "2026-05-01", txt                       # หัวกระดาษ
+    assert jobs._date(46143.5) == "2026-05-01" and jobs._date(12.0) == "" and jobs._date(True) == ""   # เลขวันที่ Excel
+    assert jobs._date("31/02/2569") == "" and jobs._date("01.05-2026") == "" and jobs._find_date("1-5.2026") == ""
+    assert jobs._date("2026/05/01") == "2026-05-01" and jobs._find_date("2569_05_01") == "2026-05-01"
+    assert [jobs._round(x) for x in (1, 1.0, "01", "รอบ 2", "รอบที่3", "", None, "ดึก")] == ["1", "1", "1", "2", "3", "", "", "ดึก"]
+    assert jobs._title_info(["งานปั๊ม รอบที่ 02"])[1] == "2"
+
+    from psycopg.types.json import Jsonb
+    r = db.one("select cells from master_rows where kind='vehicles' and key='R01'")
+    cells = list(r["cells"]) + [""] * 10
+    cells[8] = "Fleet SR"
+    db.execute("update master_rows set cells=%s where kind='vehicles' and key='R01'", (Jsonb(cells),))
+    login(client)
+    # ชื่อไฟล์ รอบ2 ชนะคอลัมน์ รอบงาน=1 / วันที่ในชื่อไฟล์ แบบ พ.ศ.
+    f2 = job_file("งานขนส่งสถานี 10-12-2569 รอบ2.xlsx", [
+        jrow("R01", "กท70-1111", "70-2222", "ปั๊มC", c1="E001", ref="S3", typ="สถานี", rnd=1, when="2026-12-09 23:00")])
+    p = jobs.parse_file(base64.b64decode(f2["data"]), f2["name"])
+    assert [(r["date"], r["round"], r["load"]) for r in p] == [("2026-12-10", "2", "2026-12-09")]
+    # รอบ 1 (ชื่อไฟล์ไม่มีรอบ ใช้คอลัมน์ "รอบ 1") + ไม่มีรอบเลย
+    f1 = job_file("งานขนส่งสถานี 10.12.2026.xlsx", [
+        jrow("R01", "กท70-1111", "70-2222", "ปั๊มA", c1="E001", ref="S1", typ="สถานี", rnd="รอบ 1"),
+        jrow("R01", "กท70-1111", "70-2222", "ปั๊มC", seq=2.0, c1="E001", ref="S1", typ="สถานี", rnd="รอบ 1")])
+    f0 = job_file("B100 10/12/2569.xlsx".replace("/", "."), [jrow("R01", "กท70-1111", "70-2222", "B100 คลัง", c1="E001", ref="B1", typ="B100")])
+    # หมายเหตุเดิม (อัพก่อนมีป้ายรอบ) = ปั๊มA ไม่มีป้าย -> ระบบรู้ว่ามาจากไฟล์ ไม่ซ้ำ
+    service.save_attendance_multi("admin (อัพไฟล์)", [{"date": "2026-12-10", "key": "E001", "name": "สมชาย ใจดี", "status": "W",
+                                                       "note": "ปั๊มA / เบิกเงิน"}])
+    db.execute("insert into job_items (date, jtype, jround, kind, key, dests, by, at) values "
+               "('2026-12-10','สถานี','1','p','E001',%s,'admin','2026-12-09 21:00:00')", (Jsonb([[1, "ปั๊มA"]]),))
+    res = call(client, "previewJobFiles", [f2, f1, f0], "2026-12-25").get_json()["result"]   # ช่องลงวันที่ไม่ถูกใช้ (มีวันที่ในไฟล์)
+    assert res["dates"] == ["2026-12-10"] and [f["ignored"] for f in res["files"]] == ["2026-12-25"] * 3
+    assert [f["rounds"] for f in res["files"]] == [["2"], ["1"], []]
+    [v] = res["vehicles"]
+    # ไม่มีรอบก่อน > รอบ1 > รอบ2 / ปั๊มC ซ้ำคนละรอบ = 2 เที่ยว คงไว้ทั้งคู่
+    assert v["entry"]["note"] == "B100 คลัง / รอบ1: ปั๊มA / ปั๊มC / รอบ2: ปั๊มC" and v["entry"]["tnote"] == v["entry"]["note"]
+    [e] = res["people"]
+    assert e["action"] == "add" and e["entry"]["note"] == "B100 คลัง / รอบ1: ปั๊มA / ปั๊มC / รอบ2: ปั๊มC / เบิกเงิน"
+    jk = lambda x: f'{x["date"]}|{x["key"]}'  # noqa: E731
+    assert call(client, "saveJobUpload", [f2, f1, f0], "", [jk(v)], [jk(e)]).get_json()["ok"]
+    assert service.get_attendance("2026-12-10")["E001"]["note"] == "B100 คลัง / รอบ1: ปั๊มA / ปั๊มC / รอบ2: ปั๊มC / เบิกเงิน"
+    rounds = {(r["jtype"], r["jround"]) for r in db.query("select jtype, jround from job_items where date='2026-12-10'")}
+    assert rounds == {("สถานี", "1"), ("สถานี", "2"), ("B100", "")}
+    # อัพรอบ 2 ฉบับแก้ = แทนเฉพาะรอบ 2 (รอบ 1 / B100 / ที่พิมพ์เองอยู่ครบ)
+    f2b = job_file("งานขนส่งสถานี 10-12-2569 รอบ2 แก้.xlsx", [
+        jrow("R01", "กท70-1111", "70-2222", "ปั๊มD", c1="E001", ref="S4", typ="สถานี", rnd=1)])
+    res = call(client, "previewJobFiles", [f2b], "").get_json()["result"]
+    assert res["vehicles"][0]["dest"] == "รอบ2: ปั๊มD"
+    assert res["vehicles"][0]["entry"]["note"] == "B100 คลัง / รอบ1: ปั๊มA / ปั๊มC / รอบ2: ปั๊มD"
+    assert res["people"][0]["entry"]["note"] == "B100 คลัง / รอบ1: ปั๊มA / ปั๊มC / รอบ2: ปั๊มD / เบิกเงิน"
 
 
 def pump_file(name, rows, title="รายงานการรับน้ำมันที่ TOP   วันที่09/12/2026 รอบ1"):
@@ -1133,7 +1237,7 @@ def test_job_pump_format(client):
     assert res["summary"] == [{"date": "2026-12-09", "rows": [{"type": "สถานี", "vehicles": 2, "trips": 3, "stops": 4}],
                                "total": {"vehicles": 2, "trips": 3, "stops": 4}}]
     veh = {e["key"]: e for e in res["vehicles"]}
-    assert veh["R01"]["entry"]["note"] == "ปั๊มA / ปั๊มB B20 / ปั๊มC ด่วน" and veh["R02"]["entry"]["note"] == "ปั๊มD"
+    assert veh["R01"]["entry"]["note"] == "รอบ1: ปั๊มA / ปั๊มB B20 / ปั๊มC ด่วน" and veh["R02"]["entry"]["note"] == "รอบ1: ปั๊มD"
     ppl = {e["key"]: e for e in res["people"]}
     assert ppl["E001"]["by"] == "รหัส SAP" and ppl["E002"]["by"] == "ชื่อ" and ppl["ชื่อ:มานี มีนา"]["by"] == "ชื่อ"
     assert ppl["E001"]["entry"]["status"] == "W" and not res["missPeople"]

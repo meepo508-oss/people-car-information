@@ -56,14 +56,19 @@ const pctOf = (c, list) => { const n = sumOf(c, VST); return n ? Math.round(sumO
 /** เรียก API ฝั่ง Python (แทน google.script.run เดิม) */
 async function call(fn, ...args) {
   let r;
+  const sv = /^save/.test(fn);
+  if (sv) CW.inflight++;   // ระหว่างบันทึก: การแก้ของชื่อตัวเองที่เห็นตอนเช็ค = ของเราเอง (ยังไม่รู้เวลาบันทึก)
   try {
-    r = await fetch('/api/call/' + fn, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args), credentials: 'same-origin' });
-  } catch (e) { throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (ตรวจสอบอินเทอร์เน็ต)'); }
-  let j = null; try { j = await r.json(); } catch (e) { /* ignore */ }
-  if (r.status === 401 || (j && j.login)) { location.href = '/login?next=/'; throw new Error('กรุณาเข้าสู่ระบบใหม่'); }
-  if (!j || !j.ok) throw new Error((j && j.error) || ('เซิร์ฟเวอร์ตอบกลับผิดพลาด (' + r.status + ')'));
-  if (/^(save|update|add|delete)/.test(fn)) syncSoon();
-  return j.result;
+    try {
+      r = await fetch('/api/call/' + fn, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args), credentials: 'same-origin' });
+    } catch (e) { throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (ตรวจสอบอินเทอร์เน็ต)'); }
+    let j = null; try { j = await r.json(); } catch (e) { /* ignore */ }
+    if (r.status === 401 || (j && j.login)) { location.href = '/login?next=/'; throw new Error('กรุณาเข้าสู่ระบบใหม่'); }
+    if (!j || !j.ok) throw new Error((j && j.error) || ('เซิร์ฟเวอร์ตอบกลับผิดพลาด (' + r.status + ')'));
+    if (/^(save|update|add|delete)/.test(fn)) syncSoon();
+    if (sv && j.result) cwMine(j.result);
+    return j.result;
+  } finally { if (sv) CW.inflight--; }
 }
 
 /* ---------- ส่งการเปลี่ยนแปลงไป Google Sheet (ทำเบื้องหลัง ไม่ทำให้การบันทึกช้า) ---------- */
@@ -284,6 +289,205 @@ document.addEventListener('pointermove', (e) => {
 ['pointerdown', 'scroll', 'wheel', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { if (TT.el) hideTip(); }, { capture: true, passive: true }));
 document.documentElement.addEventListener('mouseleave', hideTip);
 
+/* ============================== มีคนอื่นแก้ข้อมูลระหว่างเปิดหน้าค้างไว้ (Got 2026-12-14) ============================== */
+// ถามเซิร์ฟเวอร์ (getChanges) ทุก 1 นาทีขณะใช้งาน · ไม่ได้แตะ 5 นาที = ทุก 5 นาที · ซ่อนแท็บ = หยุด · กลับมาเปิด = ถามทันที
+// - หน้าบันทึกรายวัน + แถบทั้งเดือน: อัปเดตค่าล่าสุดให้เอง แล้วขึ้นแถบบอกว่าใครแก้อะไร
+// - ที่ตัวเองแก้ค้างไว้ (ยังไม่บันทึก) / กล่องแก้ที่เปิดอยู่ / ตารางแดชบอร์ด / ปฏิทินรายคน: ไม่ทับให้ แต่จำว่า "ชนกัน"
+//   แล้วก่อนบันทึก (cwGuard) ถามก่อนว่าจะบันทึกทับของคนอื่นไหม
+const CW = { since: '', off: 0, mine: new Set(), inflight: 0, seen: new Set(), act: Date.now(), timer: null, run: null,
+  news: [], conf: {}, more: false, dashStale: 0, open: false, quiet: false, unread: 0 };
+const CW_FAST = 60e3, CW_SLOW = 300e3, CW_IDLE = 300e3;
+const bkkMs = (t) => Date.parse(String(t).replace(' ', 'T') + '+07:00');
+/** เวลาของเซิร์ฟเวอร์ (กรุงเทพ) โดยประมาณ "YYYY-MM-DD HH:MM:SS" (ใช้เทียบกับเวลาบันทึก) */
+const cwStamp = () => new Date(Date.now() + CW.off + 7 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+function cwMine(r) {
+  [r.at, r.veh && r.veh.at, r.att && r.att.at].forEach((a) => { if (a) CW.mine.add(a); });
+  if (CW.mine.size > 300) CW.mine.delete(CW.mine.values().next().value);
+}
+function cwStart(now) {   // หลังโหลดข้อมูลทั้งหมด: นับการแก้ตั้งแต่เวลานี้
+  if (!now) return;
+  CW.since = now; CW.off = bkkMs(now) - Date.now();
+  CW.seen = new Set(); CW.news = []; CW.conf = {}; CW.more = false; CW.dashStale = 0; CW.open = false; CW.unread = 0;
+  cwBar(); cwSchedule();
+}
+function cwSchedule(ms) {
+  clearTimeout(CW.timer);
+  if (document.hidden || !CW.since) return;
+  const wait = ms != null ? ms : Date.now() - CW.act > CW_IDLE ? CW_SLOW : CW_FAST;
+  CW.timer = setTimeout(() => { cwPoll().catch(() => {}).finally(() => cwSchedule()); }, wait);
+}
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => {
+  const idle = Date.now() - CW.act > CW_IDLE; CW.act = Date.now();
+  if (idle) cwSchedule(800);   // กลับมาใช้งานหลังพักนาน = ถามเลย
+}, { capture: true, passive: true }));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearTimeout(CW.timer); else { CW.act = Date.now(); cwSchedule(500); }
+});
+function cwPoll() {
+  if (CW.run) return CW.run;
+  if (!CW.since) return Promise.resolve();
+  const t0 = Date.now();
+  // เรียกเองแทน call(): หมดเวลาเข้าสู่ระบบระหว่างเปิดค้าง ไม่เด้งไปหน้า login เอง (ที่แก้ค้างไว้จะหาย) แค่หยุดถาม
+  CW.run = fetch('/api/call/getChanges', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([CW.since]), credentials: 'same-origin' })
+    .then(async (res) => {
+      const j = await res.json().catch(() => null);
+      if (res.status === 401 || (j && j.login)) { CW.since = ''; clearTimeout(CW.timer); throw new Error('login'); }
+      if (!j || !j.ok) throw new Error((j && j.error) || 'getChanges ' + res.status);
+      return j.result;
+    }).then((r) => {
+    CW.off = bkkMs(r.now) - (t0 + Date.now()) / 2;
+    CW.since = r.now;
+    const me = (S.boot && S.boot.user) || '';
+    const fresh = r.items.filter((x) => {
+      const id = x.slice(0, 5).join('|');
+      if (CW.seen.has(id)) return false;   // เวลาเดียวกับรอบก่อน (ถามแบบรวมวินาทีเดียวกัน)
+      CW.seen.add(id);
+      const by = x[3] || '', mineName = by === me || by.startsWith(me + ' (');
+      return !(mineName && (CW.mine.has(x[4]) || CW.inflight > 0));
+    });
+    CW.seen = new Set(r.items.filter((x) => x[4] >= r.now).map((x) => x.slice(0, 5).join('|')));
+    if (r.more) CW.more = true;
+    if (fresh.length) cwApply(fresh);
+    else if (r.more) cwBar();
+  }).finally(() => { CW.run = null; });
+  return CW.run;
+}
+const cwWho = (kind, key) => (kind === 'veh' ? `รถ ${(S.vByNo[key] || {}).vno || key}` : ((S.people || []).find((p) => p.key === key) || {}).name || String(key).replace(/^ชื่อ:/, ''));
+function cwWhat(kind, key, vals) {
+  if (!vals) return 'ลบข้อมูล';
+  const one = (st, n) => (st || 'ว่าง') + (n ? ` "${n.length > 40 ? n.slice(0, 40) + '…' : n}"` : '');
+  if (kind === 'att' || !hasTail(S.vByNo[key]) || (vals[0] === vals[2] && vals[1] === vals[3])) return one(vals[0], vals[1]);
+  return `หัว ${one(vals[0], vals[1])} · หาง ${one(vals[2], vals[3])}`;
+}
+const cwLine = (x) => `${x[4].slice(11, 16)} น. ${x[3] || '-'} แก้ ${cwWho(x[0], x[2])} วันที่ ${thDate(x[1])} → ${cwWhat(x[0], x[2], x[5])}`;
+/** ใส่ค่าล่าสุดลงหน้า (เฉพาะที่ไม่ได้แก้ค้างไว้) + จำที่ชนกัน */
+function cwApply(list) {
+  const touched = { att: new Set(), veh: new Set() }, hx = { att: [], veh: [] }, news = [];
+  const n = (kind) => (kind === 'veh' ? 4 : 2);
+  const eq = (kind, a, vals) => (!vals ? !a || !(a[0] || (kind === 'veh' && a[2])) : !!a && vals.slice(0, n(kind)).every((v, i) => (a[i] || '') === (v || '')));
+  const rec = (kind, r) => (r ? (kind === 'veh' ? [r.status, r.note, r.tstatus, r.tnote] : [r.status, r.note]) : null);
+  let dashRecs = null;
+  list.forEach((x) => {
+    const [kind, d, key, by, at, vals] = x, st = S[kind], id = `${kind}|${d}|${key}`;
+    if (!st) return;
+    const M = kind === 'att' ? S.am : S.vm, inMonth = M && M.ym && d.slice(0, 7) === M.ym;
+    // หน้านี้แสดงค่านี้อยู่แล้วไหม (เช่น บันทึกในวินาทีเดียวกับที่โหลดหน้า) -> ไม่ต้องแจ้ง / ไม่นับว่าชนกัน
+    const onDay = d === st.date && !!st.saved, sameDay = onDay && eq(kind, rec(kind, st.saved[key]), vals);
+    const sameMonth = inMonth && eq(kind, (M.map[key] || {})[d], vals);
+    if ((onDay || inMonth) && (!onDay || sameDay) && (!inMonth || sameMonth)) {
+      if (!(S.dash && d >= S.dash.from && d <= S.dash.to)) return;
+    } else news.push(x);
+    if (onDay && !sameDay) {   // วันที่เปิดอยู่ในหน้าบันทึก
+      if (isDirty(kind, key)) { if (at >= (st.at || '')) CW.conf['day|' + id] = x; }
+      else {
+        if (!vals) delete st.saved[key];
+        else st.saved[key] = { ...(st.saved[key] || {}), status: vals[0], note: vals[1], ...(kind === 'veh' ? { tstatus: vals[2], tnote: vals[3] } : {}), by, at };
+        delete st.edit[key];
+      }
+      touched[kind].add(key);
+    }
+    if (inMonth && !sameMonth) {   // แถบทั้งเดือน
+      const m = M.map[key] || (M.map[key] = {});
+      if (!vals || !(vals[0] || (kind === 'veh' && vals[2]))) delete m[d];
+      else m[d] = kind === 'att' ? [vals[0], vals[1], by, at] : [...vals, by, at];
+      touched[kind].add(key);
+      if (AS.kind === kind && AS.key === key && AS.sel && AS.sel.has(d)) CW.conf['ed|' + id] = x;   // กล่องแก้ที่เปิดอยู่
+    }
+    if (S.c1 && S.c1.kind === kind && S.c1.key === key && d.slice(0, 7) === S.c1.ym && at >= (S.c1.at || '')
+      && !eq(kind, rec(kind, S.c1.saved[d]), vals)) CW.conf['cal|' + id] = x;
+    if (S.dash && d >= S.dash.from && d <= S.dash.to && at >= (S.dash.at || '')) {
+      if (kind === 'veh' && !dashRecs) dashRecs = vgRecMap();
+      const sameDash = kind === 'veh' ? eq(kind, dashRecs[d + '|' + key], vals) : false;
+      if (!sameDash) {
+        if (S.tab === 'dash') { CW.dashStale++; if (kind === 'veh') CW.conf['dash|' + id] = x; } else S.dash = null;   // ไม่ได้เปิดอยู่ = โหลดใหม่ตอนเปิด
+      }
+    }
+    if (touched[kind].has(key)) hx[kind].push(d);
+  });
+  ['att', 'veh'].forEach((k) => {
+    const ds = hx[k].sort(); if (!ds.length) return;
+    if (daysBetween(ds[0], ds[ds.length - 1]).length <= 62) hxLoad(k, ds[0], ds[ds.length - 1]);   // ประวัติในทูลทิป
+    const ks = [...touched[k]]; if (!ks.length || !S[k].date) return;
+    const box = $(k + 'List'), inDom = (key) => box && box.querySelector(`.item[data-key="${CSS.escape(key)}"]`);
+    if (ks.length > 15 || !ks.every(inDom)) renderDay(k); else ks.forEach((key) => renderDay(k, key));
+  });
+  if (news.length) {
+    if (S.cm) S.cm.cache = {};
+    CW.news = [...news.reverse(), ...CW.news].slice(0, 60);
+    // กดปิดไปแล้ว = แจ้งแค่ปุ่มเล็ก "🔔 N" (ทีมกรอกพร้อมกันหลายคน จะไม่เด้งบังจอทุกนาที) · ชนกับที่แก้ค้างไว้ = เปิดเต็มเสมอ
+    if (CW.quiet) CW.unread += news.length; else CW.open = true;
+  }
+  if (news.some((x) => CW.conf[`day|${x[0]}|${x[1]}|${x[2]}`] === x)) CW.open = true;
+  cwBar();
+}
+/** แถบแจ้งเตือนด้านบน: ใครแก้อะไร + รายการที่ชนกับที่ตัวเองแก้ค้างไว้ */
+function cwBar() {
+  const el = $('cwBar'); if (!el) return;
+  const day = Object.entries(CW.conf).filter(([id]) => id.startsWith('day|') && isDirty(id.split('|')[1], id.split('|').slice(3).join('|')));
+  const nDash = Object.keys(CW.conf).filter((id) => id.startsWith('dash|')).length;
+  const dashOn = CW.dashStale && S.tab === 'dash';
+  const show = CW.open ? CW.news.length || day.length || CW.more || dashOn : CW.unread || day.length || CW.more || dashOn;
+  el.classList.toggle('hidden', !show);
+  el.classList.toggle('pill', !CW.open);
+  if (!show) return;
+  if (!CW.open) {   // ย่อเป็นปุ่มเล็ก
+    const n = CW.unread + day.length;
+    el.innerHTML = `<button type="button" class="cwpill" data-cwopen title="มีคนอื่นแก้ข้อมูล กดเพื่อดู">🔔 ${day.length ? `⚠️ ชนกัน ${day.length}` : n ? `แก้ใหม่ ${n}` : 'ข้อมูลเปลี่ยน'}</button>`;
+    return;
+  }
+  const MAX = 5;
+  const news = CW.news.slice(0, MAX).map((x) => `<li><button type="button" class="linkbtn" data-cwgo="${x[0]}|${x[1]}">${esc(cwLine(x))}</button></li>`).join('');
+  el.innerHTML = `<div class="cwh"><b>🔔 มีคนอื่นแก้ข้อมูลระหว่างที่คุณเปิดหน้านี้ไว้</b><button type="button" class="x" data-cwx aria-label="ปิด">✕</button></div>
+    ${day.length ? `<div class="cwc"><b>⚠️ ชนกับที่คุณแก้ค้างไว้ (ยังไม่บันทึก) ${day.length} รายการ</b> · ถ้ากดบันทึก จะทับของคนอื่น
+      <ul>${day.map(([id, x]) => `<li>${esc(cwLine(x))} <button type="button" class="btn sm" data-cwtake="${esc(id)}">ใช้ของ ${esc(x[3] || 'คนอื่น')}</button></li>`).join('')}</ul></div>` : ''}
+    ${CW.news.length ? `<div class="sub">อัปเดตบนหน้าให้แล้ว (กดรายการเพื่อไปดูวันนั้น)</div><ul>${news}</ul>${CW.news.length > MAX ? `<div class="muted">และอีก ${CW.news.length - MAX} รายการ</div>` : ''}` : ''}
+    ${CW.dashStale && S.tab === 'dash' ? `<div class="cwc">ตารางแดชบอร์ดที่เปิดอยู่เป็นข้อมูลก่อนแก้${nDash ? ` (${nDash} ช่อง)` : ''} <button type="button" class="btn sm primary" data-cwdash>โหลดแดชบอร์ดใหม่</button></div>` : ''}
+    ${CW.more ? `<div class="cwc">มีการแก้ไขจำนวนมาก (เช่น อัพไฟล์ / เปิดหน้าค้างไว้นาน) <button type="button" class="btn sm primary" data-cwall>โหลดข้อมูลใหม่ทั้งหน้า</button></div>` : ''}`;
+}
+function bindCwBar() {
+  $('cwBar').addEventListener('click', async (e) => {
+    if (e.target.closest('[data-cwx]')) { CW.open = false; CW.quiet = true; CW.unread = 0; cwBar(); return; }
+    if (e.target.closest('[data-cwopen]')) { CW.open = true; CW.unread = 0; cwBar(); return; }
+    if (e.target.closest('[data-cwdash]')) { await loadDash(); cwBar(); return; }
+    if (e.target.closest('[data-cwall]')) {
+      const n = dirtyKeys('att').length + dirtyKeys('veh').length;
+      if (n && !(await askConfirm(`มี ${n} รายการที่ยังไม่บันทึก โหลดใหม่จะทิ้งที่แก้ไว้ ต้องการโหลดใหม่ไหม?`, 'โหลดใหม่', true))) return;
+      await reloadAll(); return;
+    }
+    const tk = e.target.closest('[data-cwtake]');
+    if (tk) { cwTake([tk.dataset.cwtake]); return; }
+    const g = e.target.closest('[data-cwgo]');
+    if (g) { const [k, d] = g.dataset.cwgo.split('|'); if (window.APP_DASH_ONLY) return; showTab(k); if (S[k].date !== d) changeDate(k, d); }
+  });
+}
+/** ทิ้งที่ตัวเองแก้ค้างไว้ ใช้ค่าล่าสุดของคนอื่นแทน */
+function cwTake(ids) {
+  const keys = { att: new Set(), veh: new Set() };
+  ids.forEach((id) => {
+    const x = CW.conf[id]; delete CW.conf[id]; if (!x) return;
+    const [kind, d, key, by, at, vals] = x, st = S[kind];
+    if (d !== st.date) return;
+    delete st.edit[key];
+    if (!vals) delete st.saved[key];
+    else st.saved[key] = { ...(st.saved[key] || {}), status: vals[0], note: vals[1], ...(kind === 'veh' ? { tstatus: vals[2], tnote: vals[3] } : {}), by, at };
+    keys[kind].add(key);
+  });
+  ['att', 'veh'].forEach((k) => keys[k].forEach((key) => renderDay(k, key)));
+  updateSaveBar(); cwBar();
+}
+/** ก่อนบันทึก: เช็คอีกครั้งว่าช่องที่จะบันทึกเพิ่งถูกคนอื่นแก้ไหม -> { ok: บันทึกต่อได้, ids, hits: การแก้ของคนอื่นที่ชนกัน }
+ *  scope: day (หน้าบันทึกรายวัน) | ed (กล่องแก้หลายวัน) | dash (ตารางแดชบอร์ด) | cal (ปฏิทินรายคน) */
+async function cwGuard(scope, kind, cells, noText) {
+  try { await cwPoll(); } catch (e) { /* เช็คไม่ได้ (เน็ตหลุด) ไม่ขวางการบันทึก */ }
+  const ids = [...new Set(cells.map((c) => `${scope}|${kind}|${c.date}|${c.key}`))].filter((id) => CW.conf[id]);
+  const hits = ids.map((id) => CW.conf[id]);
+  if (!ids.length) return { ok: true, ids, hits };
+  const ok = await askConfirm(`⚠️ มีคนอื่นเพิ่งแก้ข้อมูลเดียวกับที่คุณกำลังบันทึก:\n${hits.slice(0, 6).map((x) => '• ' + cwLine(x)).join('\n')}${hits.length > 6 ? `\nและอีก ${hits.length - 6} รายการ` : ''}\n\nต้องการบันทึกทับของเขาไหม?`, 'บันทึกทับ', true, noText || 'ยกเลิก');
+  if (ok) { ids.forEach((id) => delete CW.conf[id]); cwBar(); }
+  return { ok, ids, hits };
+}
+const cwDrop = (prefix) => { Object.keys(CW.conf).forEach((id) => { if (id.startsWith(prefix)) delete CW.conf[id]; }); };
+
 /* ============================== โหลดข้อมูลหลัก ============================== */
 function buildMaster(boot) {
   S.boot = boot;
@@ -328,9 +532,10 @@ async function reloadAll() {
     const tNet = performance.now() - t0;
     buildMaster(boot);
     ['att', 'veh'].forEach((k) => {
-      S[k].date = boot.day[k].date; S[k].saved = boot.day[k].saved; S[k].edit = {};
+      S[k].date = boot.day[k].date; S[k].saved = boot.day[k].saved; S[k].edit = {}; S[k].at = boot.now || '';
       renderDay(k);
     });
+    cwStart(boot.now);   // นับการแก้ของคนอื่นตั้งแต่โหลดนี้
     if (window.APP_DASH_ONLY) hxLoad('veh', S.veh.date, S.veh.date);   // ปกติโหลดพร้อมทั้งเดือน (loadAttMonth / loadVehMonth)
     $('attDate').value = S.att.date; $('vehDate').value = S.veh.date;
     if (!$('dFrom').value) setRange('month');
@@ -350,13 +555,14 @@ async function reloadAll() {
 
 /* ============================== บันทึกรายวัน (คน / รถ) ============================== */
 async function loadDay(kind) {
-  const st = S[kind];
+  const st = S[kind], at = cwStamp();
   hxLoad(kind, st.date, st.date);
   const month = window.APP_DASH_ONLY ? null : kind === 'att' ? loadAttMonth() : loadVehMonth();
   const [saved] = await Promise.all([call(kind === 'att' ? 'getAttendance' : 'getVehicleLog', st.date),
     month && month.catch((e) => toast('โหลดข้อมูลทั้งเดือนไม่สำเร็จ: ' + errMsg(e), true))]);
-  st.saved = saved;
+  st.saved = saved; st.at = at;
   st.edit = {};
+  cwDrop('day|' + kind + '|'); cwBar();
   closeAsEd();
   if (kind === 'att') amSyncDay(); else vmSyncDay();
   renderDay(kind);
@@ -633,7 +839,15 @@ async function saveDay() {
     const v = S.vByNo[k] || {};
     return { key: k, head: v.head || '', status: e.status || '', note: e.note || '', tail: v.tail || '', tstatus: e.tstatus || '', tnote: e.tnote || '' };
   });
-  $('btnSave').disabled = true; loading(true, 'กำลังบันทึก…');
+  $('btnSave').disabled = true;
+  const g = await cwGuard('day', kind, entries.map((e) => ({ date: S[kind].date, key: e.key })), 'ใช้ของคนอื่น แล้วบันทึกที่เหลือ');
+  if (!g.ok) {   // ชนกัน + ไม่ทับ: รายการนั้นใช้ค่าล่าสุดของคนอื่น ที่เหลือบันทึกต่อ
+    cwTake(g.ids);
+    const skip = new Set(g.hits.map((x) => x[2]));
+    entries.splice(0, entries.length, ...entries.filter((e) => !skip.has(e.key)));
+    if (!entries.length) { $('btnSave').disabled = false; toast('ใช้ข้อมูลล่าสุดของคนอื่นแล้ว ไม่มีรายการอื่นต้องบันทึก'); return; }
+  }
+  loading(true, 'กำลังบันทึก…');
   try {
     const r = await call(kind === 'att' ? 'saveAttendance' : 'saveVehicleLog', S[kind].date, entries);
     hxSaved(kind, r.hist);
@@ -829,6 +1043,7 @@ function asShow(ed, ev, keep) {
 }
 function closeAsEd() {
   ['asEd', 'vsEd'].forEach((id) => { const ed = $(id); if (ed) ed.classList.add('hidden'); });
+  cwDrop('ed|');
   document.body.classList.remove('asopen');
   AS.key = null; AS.sel = null; AS.last = null; asPaint();
 }
@@ -857,6 +1072,11 @@ function bindAsEd(ed) {
 }
 async function asSave(status) {
   const key = AS.key; if (!key || !AS.sel || !AS.sel.size || AS.busy) return;
+  // เช็คก่อนว่ามีคนอื่นเพิ่งแก้วันที่เลือกไหม (ค่าล่าสุดถูกใส่ในแถบแล้ว)
+  AS.busy = true; $('asEd').classList.add('busy');
+  const g = await cwGuard('ed', 'att', [...AS.sel].map((d) => ({ date: d, key })));
+  AS.busy = false; $('asEd').classList.remove('busy');
+  if (!g.ok) { closeAsEd(); renderDay('att', key); toast('ยกเลิกแล้ว แถบวันที่แสดงข้อมูลล่าสุดของคนอื่น'); return; }
   const p = S.people.find((x) => x.key === key) || {}, note = (($('asNote') || {}).value || '').trim(), common = AS.common;
   const entries = [...AS.sel].sort().map((d) => {
     const [os, on] = amVal(key, d), st = sunFix(d, status, os);   // วันอาทิตย์: W -> WH, วันลา -> OFF
@@ -948,6 +1168,11 @@ function bindVsEd(ed) {
 }
 async function vsSave(clear) {
   const key = AS.key; if (!key || !AS.sel || !AS.sel.size || AS.busy) return;
+  // เช็คก่อนว่ามีคนอื่นเพิ่งแก้วันที่เลือกไหม (ค่าล่าสุดถูกใส่ในแถบแล้ว ส่วนที่ไม่ได้เลือกจะใช้ค่าล่าสุด)
+  AS.busy = true; $('vsEd').classList.add('busy');
+  const g = await cwGuard('ed', 'veh', [...AS.sel].map((d) => ({ date: d, key })));
+  AS.busy = false; $('vsEd').classList.remove('busy');
+  if (!g.ok) { closeAsEd(); renderDay('veh', key); toast('ยกเลิกแล้ว แถบวันที่แสดงข้อมูลล่าสุดของคนอื่น'); return; }
   const v = S.vByNo[key] || {}, tl = hasTail(v), P = AS.pick || {}, C = AS.common || {};
   const typed = { h: (($('vsNote_h') || {}).value || '').trim(), t: (($('vsNote_t') || {}).value || '').trim() };
   const entries = [];
@@ -1103,8 +1328,10 @@ async function loadC1() {
   $('calGrid').innerHTML = '<div class="empty" style="grid-column:1/-1">กำลังโหลด…</div>';
   try {
     hxLoad(c.kind, from, to, c.key);
+    const at = cwStamp();
     const rows = await call('getLogRange', c.kind, from, to, c.key);
     c.saved = {}; rows.forEach((r) => { c.saved[r.date] = r; });
+    c.at = at; cwDrop('cal|');
     c.edit = {}; c.sel = new Set();
     renderC1();
   } catch (e) { toast('โหลดปฏิทินไม่สำเร็จ: ' + errMsg(e), true); }
@@ -1183,7 +1410,10 @@ async function saveC1() {
       ? { date: d, key: c.key, name: who.p.name || '', vno: who.p.vno || '', status: e.status || '', note: e.note || '' }
       : { date: d, key: c.key, head: who.v.head || '', tail: who.v.tail || '', status: e.status || '', note: e.note || '', tstatus: e.tstatus || '', tnote: e.tnote || '' };
   });
-  $('calSave').disabled = true; $('calMsg').textContent = 'กำลังบันทึก…';
+  $('calSave').disabled = true;
+  const g = await cwGuard('cal', c.kind, entries, 'ยกเลิก แล้วโหลดข้อมูลล่าสุด');
+  if (!g.ok) { $('calSave').disabled = false; $('calMsg').textContent = ''; await loadC1(); return; }
+  $('calMsg').textContent = 'กำลังบันทึก…';
   try {
     const r = await call(c.kind === 'att' ? 'saveAttendanceMulti' : 'saveVehicleLogMulti', entries);
     hxSaved(c.kind, r.hist);
@@ -1355,7 +1585,9 @@ async function loadDash() {
   loading(true);
   try {
     hxLoad('veh', from, to);
-    S.dash = { from, to, data: await call('getDashboard', from, to) };
+    const at = cwStamp();
+    S.dash = { from, to, at, data: await call('getDashboard', from, to) };
+    cwDrop('dash|'); CW.dashStale = 0; cwBar();
     renderDash();
   } catch (e) { toast('โหลดแดชบอร์ดไม่สำเร็จ: ' + errMsg(e), true); }
   finally { loading(false); }
@@ -1638,7 +1870,7 @@ function renderDashVehicles() {
     <div class="card vgcard${S.vgFull ? ' vgfull' : ''}" id="vgCard"><h3>ตารางรายวัน (แบบชีต)</h3><div class="sub">ในช่องแสดงสถานะ (ช่องที่มีมุมสามเหลี่ยม = มีหมายเหตุ · ชี้เมาส์ที่ช่องเพื่อดูหมายเหตุและคนบันทึก) · <b>คลิกหรือลากเลือกหลายช่อง → เลือกสถานะ → กดบันทึก</b> · กด ▾ ที่หัวคอลัมน์เพื่อกรอง/เรียง · "ติดต่อกัน" นับถึง ${thDate(to)} (รวมวันก่อนช่วงที่เลือกด้วย)${gNote}</div>
       <div class="toolbar vsf">
         <label class="muted">แสดง</label><select id="vsPart"><option value="">หัว + หาง</option><option value="h">เฉพาะหัว</option><option value="t">เฉพาะหาง</option></select>
-        <label class="muted">สถานะล่าสุด</label>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
+        <select id="vsSMode" title="สถานะล่าสุด = ดูเฉพาะบันทึกวันล่าสุดในช่วง · เคยเป็น = มีอย่างน้อย 1 วันในช่วงที่เลือก"><option value="">สถานะล่าสุด</option><option value="any">เคยเป็น (ในช่วงที่เลือก)</option></select>${mselHtml('vsState', VST.map((x) => ({ v: x, dot: vColor(x) })), [['พร้อมปฏิบัติงาน', V_READY], ['ไม่พร้อมใช้งาน', V_NOTREADY]])}
         <label class="muted">ประเภท</label>${mselHtml('vsType', [...new Set(vehicles.map((v) => v.vtype).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th')).map((x) => ({ v: x })))}
         <div class="q4"><input type="search" id="vsQ" placeholder="ค้นหา เบอร์รถ / ทะเบียน"></div>
         <button class="btn sm hidden" id="vsClear">ล้างตัวกรองคอลัมน์</button>
@@ -1652,8 +1884,9 @@ function renderDashVehicles() {
   F.cf = F.cf || {}; delete F.cf.last;
   if (F.sort && F.sort.col === 'last') F.sort = null;
   Object.keys(F.cf).forEach((c) => { if (c.startsWith('d|') && !gdays.includes(c.split('|')[1])) delete F.cf[c]; });
-  $('vsPart').value = F.part; $('vsQ').value = F.q;
+  $('vsPart').value = F.part; $('vsQ').value = F.q; $('vsSMode').value = F.smode || '';
   $('vsPart').onchange = (e) => { F.part = e.target.value; renderVSummary(); };
+  $('vsSMode').onchange = (e) => { F.smode = e.target.value; renderVSummary(); };
   bindMsel('vsState', 'ทั้งหมด', () => F.states, (v) => { F.states = v; renderVSummary(); });
   bindMsel('vsType', 'ทุกประเภท', () => F.types, (v) => { F.types = v; renderVSummary(); });
   $('vsQ').oninput = (e) => { F.q = e.target.value; renderVSummary(); };
@@ -1699,7 +1932,7 @@ function vgContext(vehicles, per, rows, gdays, streaks) {
       const c = p[part] || {}, l = part === 'h' ? p.lh : p.lt;
       const ready = sumOf(c, V_READY), bad = sumOf(c, V_NOTREADY), park = sumOf(c, V_OTHER), n = ready + bad + park;
       const sk = (streaks[v.key] || {})[part] || null;   // [กลุ่ม, ตั้งแต่, วันล่าสุด]
-      return { ready, bad, park, n, pct: n ? Math.round(ready * 1000 / n) / 10 : null, l, sk, days: sk ? daysBetween(sk[1], sk[2]).length : 0 };
+      return { ready, bad, park, n, pct: n ? Math.round(ready * 1000 / n) / 10 : null, l, sk, days: sk ? daysBetween(sk[1], sk[2]).length : 0, cnt: c };
     };
     stats[v.key] = { h: one('h'), t: one('t') };
   });
@@ -1740,8 +1973,10 @@ function vgRows(except) {
     if (q && ![v.vno, v.head, v.tail, v.sup].some((x) => String(x || '').toLowerCase().includes(q))) return false;
     if (F.part === 't' && !hasTail(v)) return false;
     if (F.states.length) {
+      // สถานะล่าสุด = บันทึกวันล่าสุดในช่วง / เคยเป็น = มีอย่างน้อย 1 วันในช่วงที่เลือก (Got 2026-12-14)
       const st = stats[v.key];
-      const hs = F.states.includes(st.h.l && st.h.l.s), ts = hasTail(v) && F.states.includes(st.t.l && st.t.l.s);
+      const has = (p) => F.smode === 'any' ? F.states.some((x) => st[p].cnt[x] > 0) : F.states.includes(st[p].l && st[p].l.s);
+      const hs = has('h'), ts = hasTail(v) && has('t');
       if (F.part === 'h' ? !hs : F.part === 't' ? !ts : !(hs || ts)) return false;
     }
     return Object.keys(F.cf).every((c) => c === except || F.cf[c].has(vgVal(v, c)));
@@ -1872,7 +2107,13 @@ function bindVgEd(ed) {
 async function vgApply(status) {
   const cells = vgCells(); if (!cells.length || VG_ED.busy) return;
   const note = (($('vgEdNote') || {}).value || '').trim(), common = VG_ED.common;
+  VG_ED.busy = true; $('vgEd').classList.add('busy');
+  const g = await cwGuard('dash', 'veh', cells.map(({ k, d }) => ({ date: d, key: k })), 'ยกเลิก แล้วโหลดตารางใหม่');
+  VG_ED.busy = false; $('vgEd').classList.remove('busy');
+  if (!g.ok) { closeVgEd(); const w = $('vgWrap'); if (w) S.vgScroll = [w.scrollLeft, w.scrollTop]; await loadDash(); return; }
   const recs = vgRecMap(), ent = {};
+  // ช่องที่คนอื่นเพิ่งแก้ (บันทึกทับ): ส่วนที่ไม่ได้เลือก (เช่น หาง) ใช้ค่าล่าสุด ไม่ย้อนกลับเป็นค่าเก่าในตาราง
+  g.hits.forEach(([, d, k, , , v]) => { recs[d + '|' + k] = v ? v.slice(0, 4) : ['', '', '', '']; });
   cells.forEach(({ k, d, p }) => {
     const id = d + '|' + k, r = ent[id] || (ent[id] = (recs[id] || ['', '', '', '']).slice()), i = p === 't' ? 2 : 0;
     // หมายเหตุไม่เหมือนกันทุกช่อง + ไม่ได้พิมพ์ + สถานะเดิม = คงหมายเหตุเดิมของช่องนั้น
@@ -1938,6 +2179,7 @@ function renderVSummary() {
   const dayHead = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${dd} - ${TH_MONTH[m - 1]} <small>(${TH_DOW[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()]})</small>`; };
   const two = (v, f) => both && hasTail(v) ? `${f('h')}<div class="tl">${f('t')}</div>` : f(both ? 'h' : parts[0]);
   const skTxt = (st) => st.sk ? `<b class="sk ${st.sk[0]}">${st.sk[0] === 'park' && st.l && st.l.s === 'เช็คสภาพรถ' ? 'เช็คสภาพรถ' : VG_GRP_LABEL[st.sk[0]]} ${st.days} วัน</b> <small class="muted">ตั้งแต่ ${thDate(st.sk[1]).replace(/ \d{4}$/, '')}</small>` : '<span class="muted">-</span>';
+  const hit = new Set(S.vsF.smode === 'any' ? S.vsF.states : []);   // โหมด "เคยเป็น": ตีกรอบช่องที่ตรงสถานะที่เลือก
   const num = (v, col) => two(v, (p) => { const st = ctx.stats[v.key][p]; const x = col === 'pct' ? (st.pct == null ? '-' : st.pct + '%') : (st[col] || (st.n ? 0 : '')); return `<span${col === 'bad' && st.bad ? ' class="bad"' : ''}>${x}</span>`; });
 
   $('vsTable').innerHTML = `<thead>
@@ -1954,7 +2196,7 @@ function renderVSummary() {
         const r = cells[d]; const st = r && (p === 'h' ? r[0] : r[2]), nt = r && (p === 'h' ? r[1] : r[3]);
         const at = `data-k="${esc(v.key)}" data-d="${d}" data-p="${p}" data-ci="${di * parts.length + pi}"`;
         if (!st) return `<td class="vc${p === 't' ? ' pt' : ''}" ${at}></td>`;
-        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}${nt ? ' hn' : ''}" ${at}>${esc(st)}</td>`;
+        return `<td class="vc k-${VG_KEY[st] || 'park'}${p === 't' ? ' pt' : ''}${nt ? ' hn' : ''}${hit.has(st) ? ' vhit' : ''}" ${at}>${esc(st)}</td>`;
       }).join('')).join('')}
       <td class="sr sb">${two(v, (p) => skTxt(ctx.stats[v.key][p]))}</td>
       ${Object.keys(VG_NUM).map((c) => `<td class="num">${num(v, c)}</td>`).join('')}</tr>`;
@@ -2945,7 +3187,8 @@ async function jobPreview(keepChecks) {
   if (!JOB.files.length) { $('jobOut').innerHTML = ''; return; }
   const d = $('jobDate').value || '';
   $('jobDateClr').classList.toggle('hidden', !d);
-  $('jobDateHint').textContent = d ? `ทุกแถวในไฟล์จะลงวันที่ ${thDate(d)} (${TH_DOW[dow(d)]})` : 'ไม่ใส่วันที่ = ใช้วันที่ในชื่อไฟล์ (เช่น 2026-12-10_งานขนส่ง...) ถ้าชื่อไฟล์ไม่มีวันที่ ใช้หัวกระดาษ / "วันที่เวลาโหลด" ในไฟล์';
+  $('jobDateHint').textContent = d ? `ไฟล์ที่ไม่มีวันที่ในชื่อไฟล์ / หัวกระดาษ จะลงวันที่ ${thDate(d)} (${TH_DOW[dow(d)]}) · ไฟล์ที่มีวันที่ ยังลงตามวันที่ในไฟล์`
+    : 'ลงวันที่ตามวันที่ในชื่อไฟล์ (เช่น "งานขนส่ง 10.12.2569 รอบ1") ถ้าชื่อไฟล์ไม่มีวันที่ ใช้หัวกระดาษ / "วันที่เวลาโหลด" ในไฟล์';
   loading(true, 'กำลังอ่านไฟล์…');
   try {
     JOB.res = await call('previewJobFiles', JOB.files, d);
@@ -3005,8 +3248,9 @@ function renderJobs() {
   const dth = multi ? '<th>วันที่</th>' : '';
   const files = r.files.map((f) => f.error
     ? `<div>📄 <b>${esc(f.name)}</b> · <span class="bad">${esc(f.error)}</span></div>`
-    : `<div>📄 <b>${esc(f.name)}</b> · ${esc(f.types.map((t) => JOB_TYPE[t] || t).join(', ') || '-')} · ${f.rows} จุดส่ง · รถ ${f.vehicles} คัน · พขร. ${f.drivers} คน · ลงวันที่ <b>${f.dates.map(thDate).join(', ') || '-'}</b>${f.dsrc ? ` <span class="muted">(ตาม${esc(f.dsrc)})</span>` : ''}${
-      (f.loadDiff || []).length ? `<div class="muted jload">⚠️ วันที่โหลดในไฟล์ไม่ตรงกับ${esc(f.dsrc)}: ${f.loadDiff.map(([d, n]) => `${thDate(d)} (${n} แถว)`).join(', ')} · ระบบลงวันที่ตาม${esc(f.dsrc)}ทั้งไฟล์ ถ้าต้องการวันอื่น ใส่ช่อง "ลงวันที่"</div>` : ''}</div>`).join('');
+    : `<div>📄 <b>${esc(f.name)}</b> · ${esc(f.types.map((t) => JOB_TYPE[t] || t).join(', ') || '-')}${(f.rounds || []).length ? ` · <b>รอบ ${esc(f.rounds.join(', '))}</b>` : ' · <span class="muted">ไม่มีรอบงาน</span>'} · ${f.rows} จุดส่ง · รถ ${f.vehicles} คัน · พขร. ${f.drivers} คน · ลงวันที่ <b>${f.dates.map(thDate).join(', ') || '-'}</b>${f.dsrc ? ` <span class="muted">(ตาม${esc(f.dsrc)})</span>` : ''}${
+      f.ignored ? `<div class="jload jign">⚠️ ไฟล์นี้มีวันที่ใน${esc(f.dsrc)} จึงลงวันที่ ${f.dates.map(thDate).join(', ')} ตามไฟล์ <b>ไม่ใช้</b>ช่อง "ลงวันที่" (${thDate(f.ignored)}) · ถ้าวันที่ในไฟล์ผิด ให้แก้ชื่อไฟล์แล้วเลือกไฟล์ใหม่</div>` : ''}${
+      (f.loadDiff || []).length ? `<div class="muted jload">ℹ️ วันที่โหลดในไฟล์ไม่ตรงกับ${esc(f.dsrc)}: ${f.loadDiff.map(([d, n]) => `${thDate(d)} (${n} แถว)`).join(', ')} · ระบบลงวันที่ตาม${esc(f.dsrc)}ทั้งไฟล์${f.dsrc === 'วันที่โหลด' ? ' ถ้าต้องการวันเดียว ใส่ช่อง "ลงวันที่"' : ''}</div>` : ''}</div>`).join('');
   const lastSame = (a) => [...a].sort((x, y) => (x.action === 'same') - (y.action === 'same'));   // ที่จะเปลี่ยนขึ้นก่อน ที่บันทึกแล้วไว้ท้าย
   const vs = lastSame(r.vehicles), ps = lastSame(r.people);
   const nV = vs.filter((e) => e.action !== 'same' && jobOn('v', e)).length, nP = ps.filter((e) => e.action !== 'same' && jobOn('p', e)).length;
@@ -3600,12 +3844,13 @@ function showTab(t) {
   if (t === 'cal') loadCm();
   if (t === 'dash') { S.dash ? renderDash() : loadDash(); }
   if (t === 'route') rtOpen();
+  cwBar();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
   bindDayList('att'); bindDayList('veh'); bindAssign(); bindAsStrip();
-  bindC1(); bindCm(); bindJobs(); bindRoute();
+  bindC1(); bindCm(); bindJobs(); bindRoute(); bindCwBar();
   document.querySelectorAll('[data-shift]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.for; changeDate(k, addDays(S[k].date, +b.dataset.shift));
   }));

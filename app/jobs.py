@@ -70,15 +70,20 @@ def _date(v):
         return v.date().isoformat()
     if isinstance(v, date):
         return v.isoformat()
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if 30000 <= v < 80000:   # เลขวันที่แบบ Excel (เซลล์ไม่ได้ตั้งรูปแบบวันที่) 46000 = 2025-12-09
+            return date.fromordinal(date(1899, 12, 30).toordinal() + int(v)).isoformat()
+        return ""
     s = str_(v)
-    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    m = re.match(r"^(\d{4})\s*([-/.])\s*(\d{1,2})\s*\2\s*(\d{1,2})(?!\d)", s)
     if m:
-        y, mo, d = int(m[1]), int(m[2]), int(m[3])
+        y, mo, d = int(m[1]), int(m[3]), int(m[4])
     else:
-        m = re.match(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", s)
+        # 01.05.2026 / 01.05.2569 / 01-05-2026 / 01-05-2569 / 01/05/2026 / 01/05/2569 (Got 2026-12-14)
+        m = re.match(r"^(\d{1,2})\s*([/.-])\s*(\d{1,2})\s*\2\s*(\d{4})(?!\d)", s)
         if not m:
             return ""
-        d, mo, y = int(m[1]), int(m[2]), int(m[3])
+        d, mo, y = int(m[1]), int(m[3]), int(m[4])
     if y > 2400:
         y -= 543   # พ.ศ.
     try:
@@ -113,11 +118,17 @@ def _decode(f):
     return name, raw
 
 
+DATE_RE = re.compile(r"(?<!\d)(\d{4}) ?([-_.]) ?(\d{1,2}) ?\2 ?(\d{1,2})(?!\d)"
+                     r"|(?<!\d)(\d{1,2}) ?([-_./]) ?(\d{1,2}) ?\6 ?(\d{4})(?!\d)")
+
+
 def _find_date(s):
-    """วันที่แรกในข้อความ (ชื่อไฟล์ / หัวกระดาษ): 2026-12-08, 2026_12_08, 08.12.2026, 08/12/2569 ... -> YYYY-MM-DD หรือ """""
+    """วันที่แรกในข้อความ (ชื่อไฟล์ / หัวกระดาษ) -> YYYY-MM-DD หรือ ""
+    รับ 2026-12-08, 2026_12_08, 08.12.2026, 08.12.2569, 08-12-2026, 08-12-2569, 08/12/2026, 08/12/2569, 08_12_2569
+    (ตัวคั่นทั้ง 2 ที่ต้องเหมือนกัน กันเลขอื่นในชื่อไฟล์ เช่น รอบ1-2.2026 / พ.ศ. ลบ 543 ให้)"""
     s = str_(s)
-    for m in re.finditer(r"(?<!\d)(\d{4})[-_.](\d{1,2})[-_.](\d{1,2})(?!\d)|(?<!\d)(\d{1,2})[-_./](\d{1,2})[-_./](\d{4})(?!\d)", s):
-        y, mo, d = (m[1], m[2], m[3]) if m[1] else (m[6], m[5], m[4])
+    for m in DATE_RE.finditer(s):
+        y, mo, d = (m[1], m[3], m[4]) if m[1] else (m[8], m[7], m[5])
         d_ = _date(f"{int(d):02d}/{int(mo):02d}/{y}")
         if d_:
             return d_
@@ -128,8 +139,15 @@ def _title_info(texts):
     """ประเภทงาน / รอบ / วันที่ จากหัวกระดาษ + ชื่อไฟล์ (ไฟล์ที่ไม่มีคอลัมน์เหล่านี้ เช่น "ตารางจัดส่ง งานรวมปั๊ม ... รอบ1")"""
     s = " ".join(str_(x) for x in texts if x is not None)
     t = "B100" if re.search(r"B100", s, re.I) else "โอนคลัง" if "โอนคลัง" in s else "สถานี" if re.search("ปั๊ม|สถานี", s) else ""
-    m = re.search(r"รอบ\s*(\d+)", s)
-    return t, (m[1] if m else ""), _find_date(s)
+    m = re.search(r"รอบ(?:ที่)?\s*(\d+)", s)
+    return t, (str(int(m[1])) if m else ""), _find_date(s)
+
+
+def _round(v):
+    """ค่าในคอลัมน์ รอบงาน -> "1" ("1", 1.0, "รอบ 1", "รอบที่ 01" = "1" / ข้อความอื่นคงเดิม / ว่าง = "")"""
+    s = _cell(v)
+    m = re.fullmatch(r"(?:รอบ(?:ที่)?)?\s*0*(\d+)", s)
+    return (m[1] or "0") if m else s
 
 
 def _match_headers(h, c, only_empty=None):
@@ -167,9 +185,12 @@ def parse_file(raw, name=""):
                 top.extend(x for x in r if x not in (None, ""))
             if col is None:
                 continue
-            ttype, tround, _ = _title_info(top + [name])
-            # วันที่งาน: ชื่อไฟล์ก่อน (เช่น 2026-12-10_งานขนส่ง..., ตารางจัดส่ง ... 10.12.2026) > หัวกระดาษ > วันที่โหลดในแต่ละแถว
-            # (Got 2026-12-11: ให้ลงตาม ว/ด/ป ของไฟล์ ไม่ใช่วันที่โหลด ซึ่งบางแถวเป็นคืนก่อน / วันถัดไป)
+            ttype = _title_info(top + [name])[0]
+            # รอบงาน: ชื่อไฟล์ก่อน (Got 2026-12-14 "ชื่อไฟล์จะเขียนรอบงาน") > คอลัมน์ รอบงาน > หัวกระดาษ
+            nround, tround = _title_info([name])[1], _title_info(top)[1]
+            # วันที่งาน: ชื่อไฟล์ก่อน (เช่น 2026-12-10_งานขนส่ง..., ตารางจัดส่ง ... 10.12.2569) > หัวกระดาษ
+            # > ช่อง "ลงวันที่" (เฉพาะไฟล์ที่ไม่มีวันที่) > วันที่โหลดในแต่ละแถว
+            # (Got 2026-12-11 / 2026-12-14: ยึดตาม ว/ด/ป ของไฟล์ ไม่ใช่วันที่โหลด ซึ่งบางแถวเป็นคืนก่อน / วันถัดไป)
             fdate, dsrc = _find_date(name), "ชื่อไฟล์"
             if not fdate:
                 fdate, dsrc = _title_info(top)[2], "หัวกระดาษ"
@@ -204,8 +225,8 @@ def parse_file(raw, name=""):
                 dests = [x for x in dests if x] or [""]
                 # เที่ยว: Reference No. / ไม่มี = 1 แถว 1 เที่ยว (รถ + เวลาโหลด + ปลายทาง ซ้ำกัน = เที่ยวเดียวกัน)
                 trip = ref or f"{vno or plate_norm(hp)}|{_cell(g('LOAD'))}|{dest_raw}"
-                base = {"type": _cell(g("TYPE")) or ttype, "ref": ref, "round": _cell(g("ROUND")) or tround,
-                        "trip": trip, "date": fdate or _date(g("LOAD")), "load": _date(g("LOAD")),
+                base = {"type": _cell(g("TYPE")) or ttype, "ref": ref, "round": nround or _round(g("ROUND")) or tround,
+                        "trip": trip, "date": fdate or _date(g("LOAD")), "fdate": fdate, "load": _date(g("LOAD")),
                         "dsrc": dsrc if fdate else "วันที่โหลด", "vno": vno, "head": hp,
                         "tail": _cell(g("TAIL")), "drivers": drivers}
                 for n, d in enumerate(dests):
@@ -225,9 +246,11 @@ def _is_fleet(group, sup):
 
 
 def _merge_note(old, dests):
+    """ต่อท้ายหมายเหตุเดิมด้วยคำที่ยังไม่มี (ปลายทางซ้ำในรายการใหม่เอง เช่น คนละรอบ คงไว้)"""
     parts = [x.strip() for x in str_(old).split("/") if x.strip()]
+    had = set(parts)
     for d in dests:
-        if d and d not in parts:
+        if d and d not in had:
             parts.append(d)
     return SEP.join(parts)
 
@@ -244,14 +267,39 @@ def _split(note):
     return [x.strip() for x in str_(note).split("/") if x.strip()]
 
 
+def _rlabel(rd):
+    """รอบงาน -> ป้ายในหมายเหตุ ("1" -> "รอบ1" / ไม่มีรอบ = "")"""
+    rd = str_(rd)
+    return "" if not rd else rd if rd.startswith("รอบ") else f"รอบ{rd}"
+
+
 def _dests(items):
-    """{(วันที่, ประเภทงาน, รอบ): [(ลำดับ, ปลายทาง)]} -> ปลายทางเรียงตามประเภทงาน / รอบ / ลำดับ (ไม่ซ้ำ)"""
-    out = []
-    for b in sorted(items, key=lambda b: (_tord(b[1]), _num(b[2]))):
+    """{(วันที่, ประเภทงาน, รอบ): [(ลำดับ, ปลายทาง)]} -> คำในหมายเหตุ เรียง: ไม่มีรอบก่อน > รอบ > ประเภทงาน > ลำดับ
+    มีรอบงาน = ใส่ "รอบN: " หน้าปลายทางแรกของรอบนั้น (Got 2026-12-14) เช่น "รอบ1: ปั๊มA / ปั๊มB / รอบ2: ปั๊มC"
+    ไม่มีรอบ = ไม่ใส่ / ปลายทางซ้ำในรอบเดียวกันตัดออก (คนละรอบ = คนละเที่ยว คงไว้)"""
+    out, seen, cur = [], set(), ""
+    for b in sorted(items, key=lambda b: (bool(_rlabel(b[2])), _num(b[2]), _tord(b[1]))):
+        lab = _rlabel(b[2])
         for _, x in sorted(items[b], key=lambda t: t[0]):
-            if x and x not in out:
-                out.append(x)
+            if not x or (lab, x) in seen:
+                continue
+            seen.add((lab, x))
+            out.append(f"{lab}: {x}" if lab and lab != cur else x)
+            cur = lab
     return out
+
+
+def _jobwords(its):
+    """คำที่มาจากไฟล์ (ไว้แยกหมายเหตุที่พิมพ์เอง): ปลายทาง + "รอบN: ปลายทาง" (หมายเหตุก่อน/หลังมีป้ายรอบ รู้จักทั้งคู่)"""
+    w = set()
+    for (_, _, rd), x in its.items():
+        lab = _rlabel(rd)
+        for _, dd in x:
+            for p in _split(dd):
+                w.add(p)
+                if lab:
+                    w.add(f"{lab}: {p}")
+    return w
 
 
 def _part(old_st, old_note, ok, new_st, dl, jobparts):
@@ -325,26 +373,33 @@ def analyze(files, override_date=""):
     # ---------- อ่านไฟล์ ----------
     file_info, veh, ppl, miss_v, miss_p, nonfleet, summ, batches = [], {}, {}, {}, {}, {}, {}, set()
     for name, raw in decoded:
-        info = {"name": name, "rows": 0, "types": [], "dates": [], "dsrc": "", "loadDiff": [], "vehicles": 0, "drivers": 0,
-                "error": ""}
+        info = {"name": name, "rows": 0, "types": [], "rounds": [], "dates": [], "dsrc": "", "loadDiff": [], "vehicles": 0,
+                "drivers": 0, "ignored": "", "error": ""}
         file_info.append(info)
         try:
             rows = parse_file(raw, name)
         except AppError as e:
             info["error"] = str(e)
             continue
+        # วันที่ในไฟล์ (ชื่อไฟล์ / หัวกระดาษ) ชนะช่อง "ลงวันที่" เสมอ (Got 2026-12-14 "ยึดตามวันที่ในไฟล์")
+        # ช่องลงวันที่ใช้กับไฟล์ที่ไม่มีวันที่เท่านั้น (แทนวันที่โหลดในแต่ละแถว)
+        rdate = lambda r: r["fdate"] or override_date or r["load"]  # noqa: E731
         info["rows"] = len(rows)
         info["types"] = sorted({r["type"] for r in rows if r["type"]})
-        info["dates"] = sorted({override_date or r["date"] for r in rows if override_date or r["date"]})
-        info["dsrc"] = "ช่องลงวันที่" if override_date else (rows[0]["dsrc"] if rows else "")
+        info["rounds"] = sorted({r["round"] for r in rows if r["round"]}, key=_num)
+        info["dates"] = sorted({rdate(r) for r in rows if rdate(r)})
+        fd = rows[0]["fdate"] if rows else ""
+        info["dsrc"] = rows[0]["dsrc"] if fd else "ช่องลงวันที่" if override_date else "วันที่โหลด" if rows else ""
+        if override_date and fd and fd != override_date:
+            info["ignored"] = override_date   # แจ้งว่าไม่ได้ใช้ช่องลงวันที่กับไฟล์นี้
         diff = {}
         for r in rows:   # วันที่โหลดในไฟล์ ที่ไม่ตรงกับวันที่ที่ใช้ลง (แจ้งให้รู้ ไม่ได้ใช้)
-            if r["load"] and r["load"] != (override_date or r["date"]):
+            if r["load"] and r["load"] != rdate(r):
                 diff[r["load"]] = diff.get(r["load"], 0) + 1
         info["loadDiff"] = [[k, diff[k]] for k in sorted(diff)]
         vs, ds = set(), set()
         for r in rows:
-            d = override_date or r["date"]
+            d = rdate(r)
             if not d:
                 miss_v.setdefault(("", r["vno"] or r["head"]), {"date": "", "vno": r["vno"], "head": r["head"],
                                                                "dest": r["dest"], "file": name,
@@ -443,7 +498,7 @@ def analyze(files, override_date=""):
         e["_old"] = {b: x for b, x in its.items() if b in batches}
         dl = _dests({**{b: x for b, x in its.items() if b not in batches}, **e["_new"]})
         e["dest"] = SEP.join(_dests(e["_new"]))
-        return dl, {w for x in its.values() for _, dd in x for w in _split(dd)}
+        return dl, _jobwords(its)
 
     v_out = []
     for k, e in sorted(veh.items(), key=lambda kv: (kv[0][0], _num(kv[1]["vno"]))):
