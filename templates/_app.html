@@ -649,7 +649,7 @@ function buildMaster(boot) {
     const etype = String(cell(r, pc.ESTATUS) || '').trim(), leave = parseDMY(cell(r, pc.LEAVE));
     return {
       key: r.key, row: r.row, cells: r.cells, name, code: r.cells[pc.CODE],
-      vno, plate: pc.PLATE != null ? r.cells[pc.PLATE] : (v.head || ''), vtype: pc.VTYPE != null ? r.cells[pc.VTYPE] : (v.vtype || ''),
+      vno, plate: pc.PLATE != null ? r.cells[pc.PLATE] : (v.head || ''), vtype: v.vtype || (pc.VTYPE != null ? r.cells[pc.VTYPE] : '') || '',   // ประเภทรถของรถประจำ (= ประเภทพนักงาน ตามที่ Got ใช้)
       seq: pc.SEQ != null ? r.cells[pc.SEQ] : (a.seq || ''), phone: cell(r, pc.PHONE) || '', sup: v.sup || '',
       etype, leave, left: leave || (GONE_RE.test(etype) ? '0000-01-01' : '')
     };
@@ -1771,10 +1771,12 @@ function tile(label, val, color, hint) {
 }
 const shortDay = (d) => { const [, m, dd] = d.split('-').map(Number); return dd + '/' + m; };
 
-/* ---------- แดชบอร์ดคน: ตัวกรอง (Got 2026-12-18) หัวหน้างาน / ประเภทพนักงาน (คอลัมน์ T) / ประเภทรถ / ค้นหา ---------- */
+/* ---------- แดชบอร์ดคน: ตัวกรอง (Got 2026-12-18) หัวหน้างาน / ประเภทพนักงาน / ค้นหา + ตัวกรองที่หัวคอลัมน์
+   Got 18 ธ.ค. 19:01: "ประเภทพนักงาน คือ รถที่ขับเป็นประเภทอะไร" = ประเภทรถของรถประจำ (ไม่ใช่คอลัมน์ T สถานะพนักงาน) ---------- */
 const P_NOTYPE = '(ไม่ระบุ)';
-function pfState() { return S.pF || (S.pF = { sups: [], types: [], vtypes: [], q: '' }); }
-const pfOn = (F) => !!(F.sups.length || F.types.length || F.vtypes.length || F.q.trim());
+const P_NOVEH = '(ไม่มีรถประจำ)';
+function pfState() { return S.pF || (S.pF = { sups: [], vtypes: [], q: '', cf: {}, sort: null }); }
+const pfOn = (F) => !!(F.sups.length || F.vtypes.length || F.q.trim() || Object.keys(F.cf).length);
 /** คนในแดชบอร์ด: ตามหัวหน้างานด้านบน + ตัวกรอง · ตัดคนที่ออกก่อนช่วงที่เลือก */
 function pfPeople(from) {
   const sup = $('dSup').value, F = pfState(), q = F.q.trim().toLowerCase();
@@ -1782,27 +1784,24 @@ function pfPeople(from) {
     if (sup && p.sup !== sup) return false;
     if (p.left && p.left <= from) return false;
     if (F.sups.length && !F.sups.includes(p.sup || P_NOTYPE)) return false;
-    if (F.types.length && !F.types.includes(p.etype || P_NOTYPE)) return false;
-    if (F.vtypes.length && !F.vtypes.includes(p.vtype || P_NOTYPE)) return false;
+    if (F.vtypes.length && !F.vtypes.includes(p.vtype || P_NOVEH)) return false;
     return !q || [p.name, p.code, p.vno, p.vtype, p.etype, p.sup].join(' ').toLowerCase().includes(q);
   });
 }
 function renderDashPeople() {
   const F = pfState();
-  const opts = (vals) => [...new Set(vals.map((x) => x || P_NOTYPE))].sort((a, b) => (a === P_NOTYPE) - (b === P_NOTYPE) || a.localeCompare(b, 'th')).map((v) => ({ v }));
+  const opts = (vals, none) => [...new Set(vals.map((x) => x || none))].sort((a, b) => (a === none) - (b === none) || a.localeCompare(b, 'th')).map((v) => ({ v }));
   const live = S.people.filter((p) => !isGone(p));
   $('dash-p').innerHTML = `<div class="card pflt"><div class="toolbar">
-      <label class="muted">หัวหน้างาน</label>${mselHtml('pfSup', opts(live.map((p) => p.sup)))}
-      <label class="muted">ประเภทพนักงาน</label>${mselHtml('pfType', opts(live.map((p) => p.etype)))}
-      <label class="muted">ประเภทรถ</label>${mselHtml('pfVt', opts(live.map((p) => p.vtype)))}
+      <label class="muted">หัวหน้างาน</label>${mselHtml('pfSup', opts(live.map((p) => p.sup), P_NOTYPE))}
+      <label class="muted" title="ประเภทรถที่ขับ (จากรถประจำ)">ประเภทพนักงาน</label>${mselHtml('pfVt', opts(live.map((p) => p.vtype), P_NOVEH))}
       <div class="q4"><input type="search" id="pfQ" placeholder="ค้นหา ชื่อ / รหัส / เบอร์รถ" value="${esc(F.q)}"></div>
       <button class="btn sm" id="pfClear">ล้างตัวกรอง</button>
       <span class="muted cnt-r" id="pfCount"></span>
     </div></div><div id="dashPBody"></div>`;
   const go = () => renderDashPeopleBody();
   bindMsel('pfSup', 'ทุกคน', () => F.sups, (v) => { F.sups = v; go(); });
-  bindMsel('pfType', 'ทุกประเภท', () => F.types, (v) => { F.types = v; go(); });
-  bindMsel('pfVt', 'ทุกประเภทรถ', () => F.vtypes, (v) => { F.vtypes = v; go(); });
+  bindMsel('pfVt', 'ทุกประเภท', () => F.vtypes, (v) => { F.vtypes = v; go(); });
   let tq = null;
   $('pfQ').oninput = (e) => { F.q = e.target.value; clearTimeout(tq); tq = setTimeout(go, 200); };
   $('pfClear').onclick = () => { S.pF = null; renderDashPeople(); };
@@ -1812,7 +1811,12 @@ function renderDashPeopleBody() {
   const { from, to, data } = S.dash;
   const sup = $('dSup').value, F = pfState(), filtering = pfOn(F);
   const days = daysBetween(from, to);
-  const people = pfPeople(from);
+  // ตัวกรอง/เรียงที่หัวคอลัมน์ (เหมือนตารางรายวันของรถ): ใช้กับทุกส่วนของหน้านี้ รวมแถวสรุปรายวัน
+  const gAll = {};
+  data.attendance.forEach(([d, key, , , st]) => { if (ST_LABEL[st]) (gAll[key] = gAll[key] || {})[d] = st; });
+  S.pgCtx = { base: pfPeople(from), gAll, days, cnt: {} };
+  let people = pgRows(null);
+  if (F.sort) people = people.slice().sort((a, b) => pgCmp(a, b, F.sort.c) * F.sort.dir || a.name.localeCompare(b.name, 'th'));
   const allow = new Set(people.map((p) => p.key)), pBy = {};
   people.forEach((p) => { pBy[p.key] = p; });
   // บันทึกของคนที่ออกแล้ว (ตั้งแต่วันที่มีผล) ไม่นับ
@@ -1846,6 +1850,10 @@ function renderDashPeopleBody() {
 
   // แถวสรุปรายวันใต้ตาราง (Got 2026-12-18): ตามคนที่แสดงในตาราง
   const NC = 4 + ST_BTN.length;   // คอลัมน์ก่อนวันที่: ชื่อ รถ หัวหน้างาน ประเภท + จำนวนแต่ละสถานะ
+  const th = (col, label, cls) => {
+    const on = !!F.cf[col], so = F.sort && F.sort.c === col ? (F.sort.dir === 1 ? ' ↑' : ' ↓') : '';
+    return `<th class="${cls || ''}"><span class="th-in"><span>${label}${so}</span><button type="button" class="fbtn${on ? ' on' : ''}" data-pgc="${esc(col)}" title="ตัวกรอง / เรียง" aria-label="ตัวกรอง">${on ? FUNNEL : '▾'}</button></span></th>`;
+  };
   const dayCnt = (list, i) => list.reduce((a, s) => a + perDay[s][i], 0);
   const pct = (list, i) => (recDay[i] ? Math.round(dayCnt(list, i) * 1000 / recDay[i]) / 10 + '%' : '');
   const frow = (cls, label, f, tot, dot) => `<tr class="${cls}"><td class="sticky">${dot ? `<span class="dot" style="background:${dot}"></span>` : ''}${label}</td>`
@@ -1877,13 +1885,13 @@ function renderDashPeopleBody() {
     <div class="card"><h3>ตารางวันทำงานรายคน <button type="button" class="btn sm" id="pGoSum">⤓ ไปที่สรุปรายวัน</button></h3><div class="sub">สรุปจำนวนวันในช่วงที่เลือก · แถวสรุปรายวันอยู่ท้ายตาราง · ช่องสีเทา "ออก" = พนักงานออกแล้ว (ไม่นับ)</div>
       <div class="legend">${ST_BTN.map((s) => `<span><span class="dot" style="background:${stColor(s)}"></span>${stName(s, ' = ')}</span>`).join('')}</div>
       <div class="tscroll fit" id="pTblWrap" style="max-height:70vh"><table class="t mx ptab">
-        <thead><tr><th class="sticky">ชื่อ</th><th class="ctr">รถ</th><th>หัวหน้างาน</th><th>ประเภทพนักงาน</th>
-          ${ST_BTN.map((s) => `<th class="num">${s}</th>`).join('')}
-          ${days.map((d) => `<th class="d">${TH_DOW[dow(d)]}<br>${shortDay(d)}</th>`).join('')}</tr></thead>
+        <thead><tr>${th('name', 'ชื่อ', 'sticky')}${th('vno', 'รถ', 'ctr')}${th('sup', 'หัวหน้างาน')}${th('type', 'ประเภทพนักงาน')}
+          ${ST_BTN.map((s) => th('n|' + s, s, 'num')).join('')}
+          ${days.map((d) => th('d|' + d, `${TH_DOW[dow(d)]}<br>${shortDay(d)}`, 'd')).join('')}</tr></thead>
         <tbody>${persons.map((p) => {
           const g = grid[p.key] || {};
           const cnt = {}; Object.values(g).forEach((s) => { cnt[s] = (cnt[s] || 0) + 1; });
-          return `<tr><td class="sticky">${esc(p.name)}${p.left ? ` <small class="gone" title="วันออกงาน ${p.leave ? esc(thDate(p.leave)) : '-'}">${esc(p.etype || 'ออก')}${p.leave ? ' ' + esc(shortDay(p.leave)) : ''}</small>` : ''}</td><td class="ctr">${esc(p.vno || '')}</td><td>${esc(p.sup || '')}</td><td>${esc(p.etype || '')}</td>
+          return `<tr><td class="sticky">${esc(p.name)}${p.left ? ` <small class="gone" title="วันออกงาน ${p.leave ? esc(thDate(p.leave)) : '-'}">${esc(p.etype || 'ออก')}${p.leave ? ' ' + esc(shortDay(p.leave)) : ''}</small>` : ''}</td><td class="ctr">${esc(p.vno || '')}</td><td>${esc(p.sup || '')}</td><td>${esc(p.vtype || '')}</td>
             ${ST_BTN.map((s) => `<td class="num">${cnt[s] || ''}</td>`).join('')}
             ${days.map((d) => { if (isGone(p, d)) return '<td class="c"><span class="gone" title="ออกแล้ว">ออก</span></td>'; const s = g[d]; return `<td class="c">${s ? `<span class="${DARK_INK[s] ? 'dark-ink' : ''}" style="background:${stColor(s)}" title="${esc(thDate(d) + ' ' + ST_LABEL[s])}">${s}</span>` : ''}</td>`; }).join('')}</tr>`;
         }).join('') || `<tr><td colspan="${NC + days.length}" class="muted">ไม่มีข้อมูล</td></tr>`}</tbody>
@@ -1891,8 +1899,111 @@ function renderDashPeopleBody() {
       </table></div></div>`;
   $('dashPBody').innerHTML = html;
   $('pGoSum').onclick = () => { const w = $('pTblWrap'), f = w.querySelector('tfoot'); if (f) w.scrollTop = f.offsetTop - 40; w.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  $('pTblWrap').onclick = (e) => {
+    const fb = e.target.closest('.fbtn[data-pgc]'); if (!fb) return;
+    e.stopPropagation();
+    const pop = $('fpop'), at = 'pg' + fb.dataset.pgc;
+    const same = !pop.classList.contains('hidden') && pop.dataset.at === at;
+    closeFilter();
+    if (!same) { pop.dataset.at = at; S.pgOpenAt = Date.now(); openPgFilter(fb.dataset.pgc, fb); } else pop.dataset.at = '';
+  };
+  // เลื่อนตารางแล้วปิดกล่องตัวกรอง (ไม่นับการเลื่อนที่เกิดจากการกดปุ่มเอง ช่วง 0.3 วินาทีแรก)
+  $('pTblWrap').addEventListener('scroll', () => { if (($('fpop').dataset.at || '').startsWith('pg') && Date.now() - (S.pgOpenAt || 0) > 300) { closeFilter(); $('fpop').dataset.at = ''; } }, { passive: true });
   drawChart('chP', days.map(shortDay), ST_STACK.map((s) => ({ label: stName(s), data: perDay[s], backgroundColor: stColor(s) })));
   rd.wire();
+}
+
+/** ค่าในคอลัมน์ของตารางวันทำงานรายคน (ใช้กรอง/เรียง) */
+function pgVal(p, col) {
+  const X = S.pgCtx;
+  if (col === 'name') return p.name;
+  if (col === 'vno') return p.vno || '';
+  if (col === 'sup') return p.sup || '';
+  if (col === 'type') return p.vtype || '';
+  if (col.startsWith('d|')) { const d = col.slice(2); return isGone(p, d) ? 'ออก' : (X.gAll[p.key] || {})[d] || ''; }
+  if (col.startsWith('n|')) {
+    let c = X.cnt[p.key];
+    if (!c) { c = X.cnt[p.key] = {}; const g = X.gAll[p.key] || {}; X.days.forEach((d) => { const st = g[d]; if (st && !isGone(p, d)) c[st] = (c[st] || 0) + 1; }); }
+    return c[col.slice(2)] || 0;
+  }
+  return '';
+}
+const pgNum = (col) => col.startsWith('n|');
+/** คนที่ผ่านตัวกรองหัวคอลัมน์ทั้งหมด ยกเว้นคอลัมน์ except (ไว้นับตัวเลือกของคอลัมน์นั้น) */
+function pgRows(except) {
+  const cf = pfState().cf, cols = Object.keys(cf).filter((c) => c !== except);
+  return S.pgCtx.base.filter((p) => cols.every((c) => cf[c].has(pgVal(p, c))));
+}
+function pgCmp(a, b, col) {
+  const x = pgVal(a, col), y = pgVal(b, col);
+  if (pgNum(col)) return x - y;
+  if (x === '' && y !== '') return 1; if (y === '' && x !== '') return -1;
+  return String(x).localeCompare(String(y), 'th', { numeric: true });
+}
+/** ตัวกรอง/เรียงที่หัวคอลัมน์ของตารางวันทำงานรายคน */
+function openPgFilter(col, btn) {
+  const F = pfState(), numeric = pgNum(col);
+  const counts = new Map();
+  if (!numeric) {
+    pgRows(col).forEach((p) => { const t = pgVal(p, col); counts.set(t, (counts.get(t) || 0) + 1); });
+    if (F.cf[col]) F.cf[col].forEach((t) => { if (!counts.has(t)) counts.set(t, 0); });
+  }
+  const order = (x) => (ST_LABEL[x] ? ST_BTN.indexOf(x) : null);
+  const opts = [...counts.keys()].sort((a, b) => {
+    if (a === '') return 1; if (b === '') return -1;
+    const oa = order(a), ob = order(b);
+    return oa != null && ob != null && oa >= 0 && ob >= 0 ? oa - ob : String(a).localeCompare(String(b), 'th', { numeric: true });
+  }).map((v) => ({ v, label: v === '' ? (col === 'type' ? P_NOVEH : '(ว่าง)') : ST_LABEL[v] ? stName(v, ' = ') : v, n: counts.get(v) }));
+  const cur = F.cf[col], sort = F.sort;
+  const title = col.startsWith('d|') ? thDate(col.slice(2)) : col.startsWith('n|') ? 'จำนวนวัน ' + stName(col.slice(2), ' = ')
+    : { name: 'ชื่อ', vno: 'รถ', sup: 'หัวหน้างาน', type: 'ประเภทพนักงาน (ประเภทรถที่ขับ)' }[col];
+  const [l1, l2] = numeric ? ['น้อย → มาก', 'มาก → น้อย'] : ['เรียง ก→ฮ / 0→9', 'เรียง ฮ→ก / 9→0'];
+  const pop = $('fpop');
+  pop.innerHTML = `
+    <div class="fp-h">${esc(title)}</div>
+    <div class="fp-sort">
+      <button class="btn sm${sort && sort.c === col && sort.dir === 1 ? ' on' : ''}" data-sort="1">${l1}</button>
+      <button class="btn sm${sort && sort.c === col && sort.dir === -1 ? ' on' : ''}" data-sort="-1">${l2}</button>
+    </div>
+    ${numeric ? '<div style="height:8px"></div>' : `${opts.length > 8 ? '<div class="fp-s"><input type="search" placeholder="ค้นหาค่าในคอลัมน์"></div>' : '<div style="height:8px"></div>'}
+    <div class="fp-a"><a data-all="1">เลือกทั้งหมด</a><a data-all="0">ล้าง</a></div>
+    <div class="fp-l">${opts.map((o, i) => `<label data-txt="${esc(String(o.label).toLowerCase())}"><input type="checkbox" data-i="${i}" ${!cur || cur.has(o.v) ? 'checked' : ''}>${ST_LABEL[o.v] ? `<span class="dot" style="background:${stColor(o.v)}"></span>` : ''}<span class="v">${esc(o.label)}</span><span class="n">${o.n}</span></label>`).join('') || '<div class="muted" style="padding:8px">ไม่มีข้อมูล</div>'}</div>
+    <div class="fp-f"><button class="btn sm" data-act="cancel">ยกเลิก</button><button class="btn sm primary" data-act="ok">ตกลง</button></div>`}`;
+  pop.classList.remove('hidden');
+  const r = btn.getBoundingClientRect();
+  const w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+  pop.style.top = (r.bottom + 4 + h > window.innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+  const boxes = () => [...pop.querySelectorAll('.fp-l label:not(.hidden) input')];
+  const search = pop.querySelector('.fp-s input');
+  if (search) {
+    search.focus();
+    search.addEventListener('input', () => {
+      const q = search.value.trim().toLowerCase();
+      pop.querySelectorAll('.fp-l label').forEach((l) => l.classList.toggle('hidden', !!q && !l.dataset.txt.includes(q)));
+    });
+  }
+  const keepScroll = () => { const wr = $('pTblWrap'); return wr ? [wr.scrollLeft, wr.scrollTop] : null; };
+  const redraw = () => { const sc = keepScroll(); renderDashPeopleBody(); const wr = $('pTblWrap'); if (sc && wr) { wr.scrollLeft = sc[0]; } };
+  pop.onclick = (e) => {
+    const a = e.target.closest('[data-all]');
+    if (a) { boxes().forEach((b) => { b.checked = a.dataset.all === '1'; }); return; }
+    const so = e.target.closest('[data-sort]');
+    if (so) {
+      const dir = +so.dataset.sort;
+      F.sort = sort && sort.c === col && sort.dir === dir ? null : { c: col, dir };
+      closeFilter(); $('fpop').dataset.at = ''; redraw(); return;
+    }
+    const act = e.target.closest('[data-act]');
+    if (!act) return;
+    if (act.dataset.act === 'ok') {
+      const all = [...pop.querySelectorAll('.fp-l input')];
+      const picked = all.filter((b) => b.checked).map((b) => opts[+b.dataset.i].v);
+      if (picked.length === all.length) delete F.cf[col]; else F.cf[col] = new Set(picked);
+      closeFilter(); $('fpop').dataset.at = ''; redraw(); return;
+    }
+    closeFilter(); $('fpop').dataset.at = '';
+  };
 }
 
 /** สรุปความพร้อมของคน (เหมือนสรุปความพร้อมของรถ): จำนวน/เปอร์เซ็นต์ ณ วันที่เลือก + กราฟ % รายวัน
