@@ -557,7 +557,7 @@ function cwBar() {
     return `<li class="${on ? 'on' : ''}"><button type="button" class="linkbtn" data-cwi="${esc(id)}" aria-expanded="${on}"><span class="cwar">${on ? '▾' : '▸'}</span>${esc(cwLine(x))}</button>${on ? cwDetail(x) : ''}</li>`;
   }).join('');
   const rest = CW.news.length - MAX;
-  el.innerHTML = `<div class="cwh"><b>🔔 มีคนอื่นแก้ข้อมูลระหว่างที่คุณเปิดหน้านี้ไว้${CW.news.length > 1 ? ` (${CW.news.length} รายการ)` : ''}</b><button type="button" class="x" data-cwx aria-label="ปิด">✕</button></div>
+  el.innerHTML = `<div class="cwh"><b>${CW.news.length ? `🔔 มีคนอื่นแก้ข้อมูลระหว่างที่คุณเปิดหน้านี้ไว้${CW.news.length > 1 ? ` (${CW.news.length} รายการ)` : ''}` : '🔔 การแจ้งเตือน'}</b><button type="button" class="x" data-cwx aria-label="ปิด">✕</button></div>
     ${day.length ? `<div class="cwc"><b>⚠️ ชนกับที่คุณแก้ค้างไว้ (ยังไม่บันทึก) ${day.length} รายการ</b> · ถ้ากดบันทึก จะทับของคนอื่น
       <ul>${day.map(([id, x]) => `<li>${esc(cwLine(x))} <button type="button" class="btn sm" data-cwtake="${esc(id)}">ใช้ของ ${esc(x[3] || 'คนอื่น')}</button></li>`).join('')}</ul></div>` : ''}
     ${CW.news.length ? `<div class="sub">อัปเดตบนหน้าให้แล้ว · กดรายการเพื่อดูว่าเปลี่ยนอะไร${window.APP_DASH_ONLY ? '' : ' และไปที่รายการนั้น'}</div><ul class="cwl">${news}</ul>${rest > 0 ? `<button type="button" class="btn sm cwmore" data-cwall-list>${CW.all ? '▴ ย่อรายการ' : `▾ ดูอีก ${rest} รายการ`}</button>` : ''}` : ''}
