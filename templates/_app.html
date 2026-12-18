@@ -295,7 +295,7 @@ document.documentElement.addEventListener('mouseleave', hideTip);
 // - ที่ตัวเองแก้ค้างไว้ (ยังไม่บันทึก) / กล่องแก้ที่เปิดอยู่ / ตารางแดชบอร์ด / ปฏิทินรายคน: ไม่ทับให้ แต่จำว่า "ชนกัน"
 //   แล้วก่อนบันทึก (cwGuard) ถามก่อนว่าจะบันทึกทับของคนอื่นไหม
 const CW = { since: '', off: 0, mine: new Set(), inflight: 0, seen: new Set(), act: Date.now(), timer: null, run: null,
-  news: [], conf: {}, more: false, dashStale: 0, open: false, quiet: false, unread: 0 };
+  news: [], conf: {}, more: false, dashStale: 0, open: false, quiet: false, unread: 0, exp: new Set(), all: false };
 const CW_FAST = 60e3, CW_SLOW = 300e3, CW_IDLE = 300e3;
 const bkkMs = (t) => Date.parse(String(t).replace(' ', 'T') + '+07:00');
 /** เวลาของเซิร์ฟเวอร์ (กรุงเทพ) โดยประมาณ "YYYY-MM-DD HH:MM:SS" (ใช้เทียบกับเวลาบันทึก) */
@@ -308,6 +308,7 @@ function cwStart(now) {   // หลังโหลดข้อมูลทั้
   if (!now) return;
   CW.since = now; CW.off = bkkMs(now) - Date.now();
   CW.seen = new Set(); CW.news = []; CW.conf = {}; CW.more = false; CW.dashStale = 0; CW.open = false; CW.unread = 0;
+  CW.exp = new Set(); CW.all = false;
   cwBar(); cwSchedule();
 }
 function cwSchedule(ms) {
@@ -353,13 +354,93 @@ function cwPoll() {
   return CW.run;
 }
 const cwWho = (kind, key) => (kind === 'veh' ? `รถ ${(S.vByNo[key] || {}).vno || key}` : ((S.people || []).find((p) => p.key === key) || {}).name || String(key).replace(/^ชื่อ:/, ''));
-function cwWhat(kind, key, vals) {
-  if (!vals) return 'ลบข้อมูล';
-  const one = (st, n) => (st || 'ว่าง') + (n ? ` "${n.length > 40 ? n.slice(0, 40) + '…' : n}"` : '');
-  if (kind === 'att' || !hasTail(S.vByNo[key]) || (vals[0] === vals[2] && vals[1] === vals[3])) return one(vals[0], vals[1]);
-  return `หัว ${one(vals[0], vals[1])} · หาง ${one(vals[2], vals[3])}`;
+/* รายละเอียดการแก้ 1 รายการ x = [kind, วันที่, key, คนแก้, เวลา, ค่าใหม่, ค่าเดิมจากเซิร์ฟเวอร์, ค่าที่หน้านี้แสดงก่อนอัปเดต]
+   ค่าเดิม: เซิร์ฟเวอร์ (ก่อนการแก้ครั้งนี้) ก่อน ช่องที่เซิร์ฟเวอร์ไม่รู้ ใช้ค่าที่หน้านี้แสดงอยู่ก่อนอัปเดต / ไม่รู้ทั้งคู่ = null (Got 2026-12-18) */
+const cwN = (kind) => (kind === 'veh' ? 4 : 2);
+const cwId = (x) => `${x[0]}|${x[1]}|${x[2]}|${x[4]}`;
+function cwOld(x) {
+  const sv = x[6] || [], pg = x[7] || [];
+  return Array.from({ length: cwN(x[0]) }, (_, i) => (sv[i] != null ? sv[i] : pg[i] != null ? pg[i] : null));
 }
-const cwLine = (x) => `${x[4].slice(11, 16)} น. ${x[3] || '-'} แก้ ${cwWho(x[0], x[2])} วันที่ ${thDate(x[1])} → ${cwWhat(x[0], x[2], x[5])}`;
+const cwNew = (x) => x[5] || Array(cwN(x[0])).fill('');
+/** บันทึกซ้ำค่าเดิม (รู้ค่าเดิมครบและเหมือนกัน) = ไม่ต้องแจ้ง */
+const cwSame = (x) => { const o = cwOld(x), n = cwNew(x); return o.every((v, i) => v != null && v === (n[i] || '')); };
+/** แถวรายละเอียด: [ชื่อช่อง, เดิม (null = ไม่รู้), ใหม่, เป็นหมายเหตุ] */
+function cwRows(x) {
+  const [kind, , key] = x, o = cwOld(x), n = cwNew(x);
+  if (kind === 'att') return [['สถานะ', o[0], n[0] || ''], ['หมายเหตุ', o[1], n[1] || '', 1]];
+  const r = [['หัว', o[0], n[0] || ''], ['หมายเหตุหัว', o[1], n[1] || '', 1]];
+  if (hasTail(S.vByNo[key]) || n[2] || n[3] || o[2] || o[3]) r.push(['หาง', o[2], n[2] || ''], ['หมายเหตุหาง', o[3], n[3] || '', 1]);
+  return r;
+}
+const cwShort = (t, m = 40) => `"${t.length > m ? t.slice(0, m) + '…' : t}"`;
+/** สรุปสั้นๆ ว่าเปลี่ยนอะไร เช่น "หัว CM → PM · เพิ่มหมายเหตุหัว "เข้าศูนย์"" */
+function cwWhat(x) {
+  const rows = cwRows(x), att = x[0] === 'att', out = [];
+  if (!x[5]) {
+    const was = rows.filter((r) => !r[3] && r[1]).map((r) => (att ? '' : r[0] + ' ') + r[1]);
+    return 'ลบข้อมูล' + (was.length ? ` (เดิม ${was.join(' · ')})` : '');
+  }
+  let skipTail = false;
+  if (!att && rows.length > 2) {   // หัวกับหางเปลี่ยนเหมือนกัน = รวมเป็น "หัว+หาง"
+    const [h, , t] = rows;
+    if (h[1] === t[1] && h[2] === t[2] && h[1] !== h[2]) { out.push(`หัว+หาง ${h[1] == null ? '' : (h[1] || 'ว่าง') + ' → '}${h[2] || 'ว่าง'}`); skipTail = true; }
+  }
+  rows.forEach(([lb, o, nv, isNote], i) => {
+    if (o === nv || (skipTail && (i === 0 || i === 2))) return;
+    const name = att && !isNote ? '' : lb + ' ';
+    if (!isNote) out.push(o == null ? `${name}${nv || 'ว่าง'}`.trim() : `${name}${o || 'ว่าง'} → ${nv || 'ว่าง'}`.trim());
+    else if (o == null) { if (nv) out.push(`${lb} ${cwShort(nv)}`); }
+    else out.push(!o ? `เพิ่ม${lb} ${cwShort(nv)}` : !nv ? `ลบ${lb}` : `แก้${lb} → ${cwShort(nv)}`);
+  });
+  return out.join(' · ') || 'บันทึกซ้ำ (ค่าเดิม)';
+}
+const cwLine = (x) => `${x[4].slice(11, 16)} น. ${x[3] || '-'} แก้ ${cwWho(x[0], x[2])} วันที่ ${thDate(x[1])}: ${cwWhat(x)}`;
+/** กล่องรายละเอียดใต้รายการ: ตาราง เดิม / ใหม่ ทุกช่อง + ปุ่มไปที่รายการ */
+function cwDetail(x) {
+  const [kind, d, key, by, at] = x;
+  const v = kind === 'veh' ? S.vByNo[key] : null, p = kind === 'att' ? (S.people || []).find((q) => q.key === key) : null;
+  const info = v ? [v.head && 'หัว ' + v.head, hasTail(v) && 'หาง ' + v.tail, v.vtype, v.sup].filter(Boolean)
+    : p ? [p.vno && 'รถ ' + p.vno, p.code && 'รหัส ' + p.code, p.sup].filter(Boolean) : [];
+  const cell = (t, isNote) => (t == null ? '<span class="muted" title="ไม่ทราบค่าเดิม (บันทึกก่อนเปิดหน้านี้ และยังไม่มีประวัติ)">ไม่ทราบ</span>'
+    : t ? (isNote ? esc(t) : `<b>${esc(kind === 'att' ? stName(t) : t)}</b>`) : '<span class="muted">ว่าง</span>');
+  const rows = cwRows(x).map(([lb, o, nv, isNote]) => `<tr class="${o === nv ? 'same' : 'chg'}"><th>${lb}</th><td>${cell(o, isNote)}</td><td>${cell(nv, isNote)}</td></tr>`).join('');
+  const where = window.APP_DASH_ONLY ? '' : kind === 'veh' && !(S.fleet || []).some((f) => f.key === key)
+    ? '<span class="muted">รถคันนี้ไม่อยู่ในกลุ่ม Fleet SR จึงไม่มีในหน้าบันทึกสถานะรถ (ดูได้ในแดชบอร์ด)</span>'
+    : `<button type="button" class="btn sm primary" data-cwjump="${esc(cwId(x))}">📍 ไปที่รายการนี้</button> <span class="muted">ชี้เมาส์ที่ช่องหมายเหตุ เพื่อดูประวัติการแก้ทั้งหมด</span>`;
+  return `<div class="cwd">
+    <div><b>${esc(cwWho(kind, key))}</b>${info.length ? ` <span class="muted">· ${info.map(esc).join(' · ')}</span>` : ''}</div>
+    <div class="muted">วันที่ ${TH_DOW[dow(d)]}. ${thDate(d)} · แก้โดย <b>${esc(by || '-')}</b> เวลา ${at.slice(11, 16)} น.${at.slice(0, 10) !== cwStamp().slice(0, 10) ? ` (${thDate(at.slice(0, 10))})` : ''}</div>
+    <table class="cwt"><thead><tr><th></th><th>เดิม</th><th>ใหม่</th></tr></thead><tbody>${rows}</tbody></table>
+    ${where ? `<div class="cwdf">${where}</div>` : ''}
+  </div>`;
+}
+/** กดรายการ: ไปที่วันนั้นในหน้าบันทึก เลื่อนไปที่คน/รถคันนั้น แล้วกะพริบแถวและช่องวันที่ */
+async function cwJump(x) {
+  const [kind, d, key] = x;
+  if (window.APP_DASH_ONLY || !S[kind]) return;
+  const pool = kind === 'att' ? S.people : S.fleet, it = (pool || []).find((q) => q.key === key), who = cwWho(kind, key);
+  if (!it) { toast(kind === 'veh' ? `${who} ไม่อยู่ในกลุ่ม Fleet SR จึงไม่มีในหน้าบันทึกสถานะรถ (ดูได้ในแดชบอร์ด)` : `ไม่พบ ${who} ในรายชื่อ พขร.`, true); return; }
+  if (S.tab !== kind) showTab(kind);
+  if (S[kind].date !== d) { await changeDate(kind, d); if (S[kind].date !== d) return; }   // ยกเลิก (มีที่แก้ค้างไว้)
+  if (!filtered(kind).some((q) => q.key === key)) {   // ถูกซ่อนด้วยตัวกรอง/คำค้น -> ล้างให้
+    const sup = $(kind === 'att' ? 'attSup' : 'vehSup');
+    S[kind].pick = null; $(kind === 'att' ? 'attSearch' : 'vehSearch').value = '';
+    if (sup.value && sup.value !== it.sup) sup.value = '';
+    renderDay(kind);
+    toast(`ล้างตัวกรองเพื่อแสดง ${who}`);
+  }
+  const el = $(kind + 'List').querySelector(`.item[data-key="${CSS.escape(key)}"]`); if (!el) return;
+  const stick = $('tab-' + kind).querySelector('.stick'), bar = $('cwBar');
+  let top = (stick ? stick.getBoundingClientRect().bottom : 0) + 8;
+  const r = el.getBoundingClientRect(), bb = bar.classList.contains('hidden') ? 0 : bar.getBoundingClientRect().bottom + 10;
+  if (bb > top && bb + Math.min(r.height, 220) < window.innerHeight) top = bb;   // ไม่ให้แถบแจ้งเตือนบังแถว
+  window.scrollBy({ top: r.top - top, behavior: 'smooth' });
+  const md = el.querySelector(`.md[data-md="${d}"]`), mx = md && md.closest('.mdays');
+  if (mx) { const a = md.getBoundingClientRect(), b = mx.getBoundingClientRect(); mx.scrollLeft += a.left - b.left - (b.width - a.width) / 2; }
+  [el, md].forEach((e) => { if (e) { e.classList.remove('cwhit'); void e.offsetWidth; e.classList.add('cwhit'); } });
+  setTimeout(() => [el, md].forEach((e) => e && e.classList.remove('cwhit')), 3200);
+}
 /** ใส่ค่าล่าสุดลงหน้า (เฉพาะที่ไม่ได้แก้ค้างไว้) + จำที่ชนกัน */
 function cwApply(list) {
   const touched = { att: new Set(), veh: new Set() }, hx = { att: [], veh: [] }, news = [];
@@ -371,12 +452,18 @@ function cwApply(list) {
     const [kind, d, key, by, at, vals] = x, st = S[kind], id = `${kind}|${d}|${key}`;
     if (!st) return;
     const M = kind === 'att' ? S.am : S.vm, inMonth = M && M.ym && d.slice(0, 7) === M.ym;
+    // ค่าที่หน้านี้แสดงอยู่ก่อนอัปเดต (ใช้เป็น "เดิม" ในรายละเอียด ถ้าเซิร์ฟเวอร์ไม่รู้ค่าเดิม)
+    const blank = Array(n(kind)).fill('');
+    if (d === st.date && st.saved) x[7] = rec(kind, st.saved[key]) || blank;
+    else if (inMonth) x[7] = ((M.map[key] || {})[d] || blank).slice(0, n(kind));
+    else if (kind === 'veh' && S.dash && S.dash.data && d >= S.dash.from && d <= S.dash.to) x[7] = (dashRecs || (dashRecs = vgRecMap()))[d + '|' + key] || blank;
+    if (x[7]) x[7] = x[7].map((v) => v || '');
     // หน้านี้แสดงค่านี้อยู่แล้วไหม (เช่น บันทึกในวินาทีเดียวกับที่โหลดหน้า) -> ไม่ต้องแจ้ง / ไม่นับว่าชนกัน
     const onDay = d === st.date && !!st.saved, sameDay = onDay && eq(kind, rec(kind, st.saved[key]), vals);
     const sameMonth = inMonth && eq(kind, (M.map[key] || {})[d], vals);
     if ((onDay || inMonth) && (!onDay || sameDay) && (!inMonth || sameMonth)) {
       if (!(S.dash && d >= S.dash.from && d <= S.dash.to)) return;
-    } else news.push(x);
+    } else if (!cwSame(x)) news.push(x);
     if (onDay && !sameDay) {   // วันที่เปิดอยู่ในหน้าบันทึก
       if (isDirty(kind, key)) { if (at >= (st.at || '')) CW.conf['day|' + id] = x; }
       else {
@@ -413,7 +500,7 @@ function cwApply(list) {
   });
   if (news.length) {
     if (S.cm) S.cm.cache = {};
-    CW.news = [...news.reverse(), ...CW.news].slice(0, 60);
+    CW.news = [...news.reverse(), ...CW.news].slice(0, 150);
     // กดปิดไปแล้ว = แจ้งแค่ปุ่มเล็ก "🔔 N" (ทีมกรอกพร้อมกันหลายคน จะไม่เด้งบังจอทุกนาที) · ชนกับที่แก้ค้างไว้ = เปิดเต็มเสมอ
     if (CW.quiet) CW.unread += news.length; else CW.open = true;
   }
@@ -435,12 +522,16 @@ function cwBar() {
     el.innerHTML = `<button type="button" class="cwpill" data-cwopen title="มีคนอื่นแก้ข้อมูล กดเพื่อดู">🔔 ${day.length ? `⚠️ ชนกัน ${day.length}` : n ? `แก้ใหม่ ${n}` : 'ข้อมูลเปลี่ยน'}</button>`;
     return;
   }
-  const MAX = 5;
-  const news = CW.news.slice(0, MAX).map((x) => `<li><button type="button" class="linkbtn" data-cwgo="${x[0]}|${x[1]}">${esc(cwLine(x))}</button></li>`).join('');
-  el.innerHTML = `<div class="cwh"><b>🔔 มีคนอื่นแก้ข้อมูลระหว่างที่คุณเปิดหน้านี้ไว้</b><button type="button" class="x" data-cwx aria-label="ปิด">✕</button></div>
+  const MAX = 5, shown = CW.all ? CW.news : CW.news.slice(0, MAX);
+  const news = shown.map((x) => {
+    const id = cwId(x), on = CW.exp.has(id);
+    return `<li class="${on ? 'on' : ''}"><button type="button" class="linkbtn" data-cwi="${esc(id)}" aria-expanded="${on}"><span class="cwar">${on ? '▾' : '▸'}</span>${esc(cwLine(x))}</button>${on ? cwDetail(x) : ''}</li>`;
+  }).join('');
+  const rest = CW.news.length - MAX;
+  el.innerHTML = `<div class="cwh"><b>🔔 มีคนอื่นแก้ข้อมูลระหว่างที่คุณเปิดหน้านี้ไว้${CW.news.length > 1 ? ` (${CW.news.length} รายการ)` : ''}</b><button type="button" class="x" data-cwx aria-label="ปิด">✕</button></div>
     ${day.length ? `<div class="cwc"><b>⚠️ ชนกับที่คุณแก้ค้างไว้ (ยังไม่บันทึก) ${day.length} รายการ</b> · ถ้ากดบันทึก จะทับของคนอื่น
       <ul>${day.map(([id, x]) => `<li>${esc(cwLine(x))} <button type="button" class="btn sm" data-cwtake="${esc(id)}">ใช้ของ ${esc(x[3] || 'คนอื่น')}</button></li>`).join('')}</ul></div>` : ''}
-    ${CW.news.length ? `<div class="sub">อัปเดตบนหน้าให้แล้ว (กดรายการเพื่อไปดูวันนั้น)</div><ul>${news}</ul>${CW.news.length > MAX ? `<div class="muted">และอีก ${CW.news.length - MAX} รายการ</div>` : ''}` : ''}
+    ${CW.news.length ? `<div class="sub">อัปเดตบนหน้าให้แล้ว · กดรายการเพื่อดูว่าเปลี่ยนอะไร${window.APP_DASH_ONLY ? '' : ' และไปที่รายการนั้น'}</div><ul class="cwl">${news}</ul>${rest > 0 ? `<button type="button" class="btn sm cwmore" data-cwall-list>${CW.all ? '▴ ย่อรายการ' : `▾ ดูอีก ${rest} รายการ`}</button>` : ''}` : ''}
     ${CW.dashStale && S.tab === 'dash' ? `<div class="cwc">ตารางแดชบอร์ดที่เปิดอยู่เป็นข้อมูลก่อนแก้${nDash ? ` (${nDash} ช่อง)` : ''} <button type="button" class="btn sm primary" data-cwdash>โหลดแดชบอร์ดใหม่</button></div>` : ''}
     ${CW.more ? `<div class="cwc">มีการแก้ไขจำนวนมาก (เช่น อัพไฟล์ / เปิดหน้าค้างไว้นาน) <button type="button" class="btn sm primary" data-cwall>โหลดข้อมูลใหม่ทั้งหน้า</button></div>` : ''}`;
 }
@@ -456,8 +547,19 @@ function bindCwBar() {
     }
     const tk = e.target.closest('[data-cwtake]');
     if (tk) { cwTake([tk.dataset.cwtake]); return; }
-    const g = e.target.closest('[data-cwgo]');
-    if (g) { const [k, d] = g.dataset.cwgo.split('|'); if (window.APP_DASH_ONLY) return; showTab(k); if (S[k].date !== d) changeDate(k, d); }
+    if (e.target.closest('[data-cwall-list]')) { CW.all = !CW.all; cwBar(); return; }
+    const find = (id) => CW.news.find((x) => cwId(x) === id);
+    const jb = e.target.closest('[data-cwjump]');
+    if (jb) { const x = find(jb.dataset.cwjump); if (x) cwJump(x); return; }
+    const g = e.target.closest('[data-cwi]');
+    if (g) {   // กดรายการ = เปิดรายละเอียด + ไปที่รายการนั้น / กดอีกครั้ง = ปิดรายละเอียด
+      const id = g.dataset.cwi, x = find(id); if (!x) return;
+      if (CW.exp.has(id)) { CW.exp.delete(id); cwBar(); return; }
+      CW.exp.add(id); cwBar();
+      const bar = $('cwBar'), li = [...bar.querySelectorAll('[data-cwi]')].find((b) => b.dataset.cwi === id);   // เลื่อนในกล่องให้เห็นรายละเอียด
+      if (li) { const a = li.closest('li').getBoundingClientRect(), r = bar.getBoundingClientRect(); if (a.bottom > r.bottom - 6) bar.scrollTop += Math.min(a.bottom - r.bottom + 10, a.top - r.top - 8); }
+      cwJump(x);
+    }
   });
 }
 /** ทิ้งที่ตัวเองแก้ค้างไว้ ใช้ค่าล่าสุดของคนอื่นแทน */

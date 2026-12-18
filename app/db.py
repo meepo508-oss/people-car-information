@@ -40,6 +40,19 @@ create table if not exists vehicle_log (
   by text not null default '', at text not null default '',
   primary key (date, key)
 );
+-- ค่าก่อนบันทึกครั้งล่าสุด {"at": เวลาบันทึก, "v": [สถานะ, หมายเหตุ(, หาง, หมายเหตุหาง)]}
+-- ให้แถบแจ้งเตือน "มีคนอื่นแก้ข้อมูล" บอกได้ว่า เดิม -> ใหม่ (Got 2026-12-18) · ใช้เฉพาะเมื่อ at ตรงกับแถว
+-- เช็คก่อน: alter table ล็อกทั้งตารางทุกครั้งที่เซิร์ฟเวอร์เริ่ม แม้คอลัมน์มีอยู่แล้ว
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema()
+                 and table_name = 'attendance' and column_name = 'prev') then
+    alter table attendance add column prev text;
+  end if;
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema()
+                 and table_name = 'vehicle_log' and column_name = 'prev') then
+    alter table vehicle_log add column prev text;
+  end if;
+end $$;
 create table if not exists ratio_targets (
   type text primary key,
   target double precision,

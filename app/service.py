@@ -244,8 +244,9 @@ CHANGES_MAX = 300
 
 def get_changes(since, kinds=("veh", "att")):
     """สถานะรถ / วันทำงาน ที่ถูกบันทึกตั้งแต่เวลา since (รวมวินาทีเดียวกัน หน้าเว็บตัดที่ซ้ำเอง)
-    -> {"now", "items": [[kind, วันที่, key, คนบันทึก, เวลา, ค่าล่าสุด]], "more"}
+    -> {"now", "items": [[kind, วันที่, key, คนบันทึก, เวลา, ค่าล่าสุด, ค่าเดิม]], "more"}
     ค่าล่าสุด: รถ = [หัว, หมายเหตุหัว, หาง, หมายเหตุหาง] / คน = [สถานะ, หมายเหตุ] / None = ถูกลบ
+    ค่าเดิม (ก่อนการแก้ครั้งนี้ รูปแบบเดียวกัน): ช่องที่ไม่รู้ = None / ไม่รู้ทั้งหมด = None (ดู _changes_old)
     การลบดูจาก edit_history (แถวในตารางหลักหายไปแล้ว) / เวลาที่ไม่ใช่รูปแบบ YYYY-MM-DD HH:MM:SS (ข้อมูลเก่าจากชีต) ไม่นับ"""
     now = now_()
     since = str_(since)
@@ -260,13 +261,14 @@ def get_changes(since, kinds=("veh", "att")):
         if kind not in HIST_TABLE:
             raise AppError("ประเภทไม่ถูกต้อง")
         cols = "status, note, tstatus, tnote" if kind == "veh" else "status, note"
-        rows = db.query(f"select date, key, {cols}, by, at from {HIST_TABLE[kind]} where at >= %s and at <= %s "
+        rows = db.query(f"select date, key, {cols}, by, at, prev from {HIST_TABLE[kind]} where at >= %s and at <= %s "
                         f"order by at limit %s", (since, now, CHANGES_MAX + 1))
         more = more or len(rows) > CHANGES_MAX
         for r in rows[:CHANGES_MAX]:
             vals = [config.vst(r["status"]) or "", r["note"] or "", config.vst(r["tstatus"]) or "", r["tnote"] or ""] \
                 if kind == "veh" else [r["status"] or "", r["note"] or ""]
-            items[(kind, r["date"], r["key"])] = [kind, r["date"], r["key"], r["by"] or "", r["at"], vals]
+            items[(kind, r["date"], r["key"])] = [kind, r["date"], r["key"], r["by"] or "", r["at"], vals,
+                                                  _prev_vals(r.get("prev"), r["at"], len(vals))]
         gone = db.query("select date, key, max(at) as at, (array_agg(by order by id desc))[1] as by from edit_history "
                         "where kind=%s and at >= %s and at <= %s and status='' and note='' group by date, key limit %s",
                         (kind, since, now, CHANGES_MAX + 1))
@@ -277,8 +279,56 @@ def get_changes(since, kinds=("veh", "att")):
             still = {(r["date"], r["key"]) for r in db.query(f"select date, key from {HIST_TABLE[kind]} where {where}", params)}
             for r in gone:
                 if (r["date"], r["key"]) in set(miss) - still:
-                    items[(kind, r["date"], r["key"])] = [kind, r["date"], r["key"], r["by"] or "", r["at"], None]
+                    items[(kind, r["date"], r["key"])] = [kind, r["date"], r["key"], r["by"] or "", r["at"], None, None]
+        _changes_old(kind, [x for x in items.values() if x[0] == kind and x[6] is None])
     return {"now": now, "items": sorted(items.values(), key=lambda x: x[4]), "more": more}
+
+
+def _prev_json(kind, row, at):
+    """ค่าของแถวก่อนบันทึกครั้งนี้ (เก็บในคอลัมน์ prev) -> แถบแจ้งเตือนบอกได้ว่า เดิม -> ใหม่"""
+    v = [x for _, sf, nf in HIST_PARTS[kind] for x in _hist_val(kind, row, sf, nf)]
+    return json.dumps({"at": at, "v": v}, ensure_ascii=False)
+
+
+def _prev_vals(raw, at, n):
+    """อ่านคอลัมน์ prev: ใช้ได้เฉพาะเมื่อเป็นค่าก่อนการบันทึกครั้งล่าสุดของแถว (at ตรงกัน)
+    แถวที่บันทึกก่อนมีคอลัมน์นี้ / ดึงจากชีตทับ -> None"""
+    try:
+        p = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(p, dict) or p.get("at") != at or not isinstance(p.get("v"), list) or len(p["v"]) != n:
+        return None
+    return [str_(x) for x in p["v"]]
+
+
+def _changes_old(kind, need):
+    """ค่าเดิมจาก edit_history สำหรับการลบ และแถวที่ไม่มี prev (แก้ items[i][6] ในที่)
+    ต่อช่อง (หัว/หาง): มีบรรทัดประวัติที่เวลาเท่ากับการแก้ -> ค่าของบรรทัดก่อนหน้า
+    ไม่มีบรรทัดที่เวลานั้นแต่มีประวัติ = ช่องนี้ไม่ได้แก้ -> ค่าเดิม = ค่าใหม่
+    ไม่มีประวัติเลย: ค่าใหม่ว่าง = เดิมก็ว่าง / มีค่า = ไม่รู้ (เพิ่งกรอกครั้งแรก หรือคนเดิมบันทึกซ้ำ) -> None"""
+    if not need:
+        return
+    where, params = _cells_where([(x[1], x[2]) for x in need])
+    lines = {}
+    for r in db.query(f"select date, key, part, status, note, at from edit_history where kind=%s and {where} order by id",
+                      [kind, *params]):
+        lines.setdefault((r["date"], r["key"], r["part"]), []).append(r)
+    parts = HIST_PARTS[kind]
+    for x in need:
+        new = x[5] or [""] * (2 * len(parts))
+        old = []
+        for i, (p, _, _) in enumerate(parts):
+            ls, nv = lines.get((x[1], x[2], p), []), new[2 * i:2 * i + 2]
+            at_i = [j for j, ln in enumerate(ls) if ln["at"] == x[4]]
+            if at_i:
+                j = at_i[-1]
+                old += [ls[j - 1]["status"], ls[j - 1]["note"]] if j > 0 else [None, None]
+            elif ls:
+                old += list(nv)
+            else:
+                old += ["", ""] if not any(nv) else [None, None]
+        x[6] = old if any(v is not None for v in old) else None
 
 
 # ===================== เป้า Driver ratio =====================
@@ -460,18 +510,20 @@ def save_attendance_multi(user, entries):
             if not key:
                 continue
             touched.append([e["date"], key])
+            prev = _prev_json("att", old.get((e["date"], key)), at)
             _hist_record("att", user, at, e["date"], key,
                          {"status": e["status"], "note": str_(e.get("note")) if e["status"] else "", "by": user, "at": at},
                          old, last)
             if not e.get("status"):
                 deleted += db.execute("delete from attendance where date=%s and key=%s", (e["date"], key))
                 continue
-            db.execute("""insert into attendance (date, key, name, vno, status, note, by, at)
-                          values (%s,%s,%s,%s,%s,%s,%s,%s)
+            db.execute("""insert into attendance (date, key, name, vno, status, note, by, at, prev)
+                          values (%s,%s,%s,%s,%s,%s,%s,%s,%s)
                           on conflict (date, key) do update set name=excluded.name, vno=excluded.vno,
-                            status=excluded.status, note=excluded.note, by=excluded.by, at=excluded.at""",
+                            status=excluded.status, note=excluded.note, by=excluded.by, at=excluded.at,
+                            prev=excluded.prev""",
                        (e["date"], key, str_(e.get("name")), str_(e.get("vno")), e["status"],
-                        str_(e.get("note")), user, at))
+                        str_(e.get("note")), user, at, prev))
             saved += 1
         if touched:
             enqueue("log", {"kind": "att", "keys": touched})
@@ -505,6 +557,7 @@ def save_vehicle_log_multi(user, entries):
                 continue
             touched.append([e["date"], key])
             gone = not e.get("status") and not e.get("tstatus")
+            prev = _prev_json("veh", old.get((e["date"], key)), at)
             _hist_record("veh", user, at, e["date"], key,
                          {} if gone else {"status": str_(e.get("status")), "note": str_(e.get("note")),
                                           "tstatus": str_(e.get("tstatus")), "tnote": str_(e.get("tnote")),
@@ -512,13 +565,13 @@ def save_vehicle_log_multi(user, entries):
             if gone:
                 deleted += db.execute("delete from vehicle_log where date=%s and key=%s", (e["date"], key))
                 continue
-            db.execute("""insert into vehicle_log (date, key, head, status, note, tail, tstatus, tnote, by, at)
-                          values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            db.execute("""insert into vehicle_log (date, key, head, status, note, tail, tstatus, tnote, by, at, prev)
+                          values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                           on conflict (date, key) do update set head=excluded.head, status=excluded.status,
                             note=excluded.note, tail=excluded.tail, tstatus=excluded.tstatus, tnote=excluded.tnote,
-                            by=excluded.by, at=excluded.at""",
+                            by=excluded.by, at=excluded.at, prev=excluded.prev""",
                        (e["date"], key, str_(e.get("head")), str_(e.get("status")), str_(e.get("note")),
-                        str_(e.get("tail")), str_(e.get("tstatus")), str_(e.get("tnote")), user, at))
+                        str_(e.get("tail")), str_(e.get("tstatus")), str_(e.get("tnote")), user, at, prev))
             saved += 1
         if touched:
             enqueue("log", {"kind": "veh", "keys": touched})

@@ -374,7 +374,7 @@ header.top a.btn{text-decoration:none;color:inherit}
 /* มีคนอื่นแก้ข้อมูลระหว่างเปิดหน้าค้างไว้ (Got 2026-12-14) */
 .cwbar{position:fixed;top:calc(var(--hdr-h,56px) + 8px);right:12px;width:min(580px,calc(100vw - 24px));max-height:min(60vh,520px);overflow:auto;z-index:25;
   background:var(--surface);color:var(--ink);border:1px solid var(--warn);border-left:5px solid var(--warn);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.18);padding:10px 12px;font-size:14px;line-height:1.5}
-.cwbar .cwh{display:flex;align-items:flex-start;gap:8px}.cwbar .cwh b{flex:1;font-size:15px}
+.cwbar .cwh{display:flex;align-items:flex-start;gap:8px;position:sticky;top:-10px;margin:-10px 0 0;padding:10px 0 4px;background:var(--surface);z-index:2}.cwbar .cwh b{flex:1;font-size:15px}
 .cwbar .x{border:0;background:none;font-size:18px;line-height:1;cursor:pointer;color:var(--ink-2);padding:2px 6px}
 .cwbar ul{margin:4px 0;padding-left:18px}.cwbar li{margin:2px 0}
 .cwbar .linkbtn{border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;padding:0;text-decoration:underline dotted var(--ink-3,#999)}
@@ -383,6 +383,26 @@ header.top a.btn{text-decoration:none;color:inherit}
 .cwbar .cwc{margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--warn-bg)}
 .cwbar .cwc .btn{margin-left:6px}
 .cwbar.pill{width:auto;padding:0;border:0;background:none;box-shadow:none;overflow:visible}
+/* กดรายการ = รายละเอียด เดิม / ใหม่ + ไปที่รายการ (Got 2026-12-18) */
+.cwbar ul.cwl{list-style:none;padding-left:0}
+.cwbar .cwl li{margin:3px 0;padding:3px 6px;border-radius:7px}
+.cwbar .cwl li.on{background:color-mix(in srgb,var(--warn) 9%,var(--surface));padding-bottom:6px}
+.cwbar .cwl .linkbtn{display:flex;gap:4px;width:100%}
+.cwbar .cwar{flex:none;width:14px;color:var(--ink-2);text-decoration:none}
+.cwbar .cwd{margin:6px 0 2px 18px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.cwbar .cwt{border-collapse:collapse;margin:6px 0;width:100%;font-size:14px}
+.cwbar .cwt th,.cwbar .cwt td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.cwbar .cwt thead th{background:var(--surface-2);font-weight:600;color:var(--ink-2)}
+.cwbar .cwt tbody th{white-space:nowrap;font-weight:600;width:1%}
+.cwbar .cwt tr.chg td:last-child{background:color-mix(in srgb,var(--ok,#2f9e44) 14%,var(--surface))}
+.cwbar .cwt tr.chg td:nth-child(2){text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--bad,#c92a2a) 60%,transparent)}
+.cwbar .cwt tr.same{color:var(--ink-2)}
+.cwbar .cwdf{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px}
+.cwbar .cwmore{margin-top:4px}
+.item.cwhit{animation:cwhit 1.4s ease-out 2}
+.md.cwhit{animation:cwhitc 1.4s ease-out 2;position:relative;z-index:1}
+@keyframes cwhit{0%,45%{box-shadow:0 0 0 4px var(--warn)}100%{box-shadow:0 0 0 0 transparent}}
+@keyframes cwhitc{0%,45%{box-shadow:0 0 0 3px var(--warn)}100%{box-shadow:0 0 0 0 transparent}}
 .cwpill{border:1px solid var(--warn);border-left:5px solid var(--warn);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 14px;font:inherit;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.15)}
 @media (max-width:640px){header.top .bar{flex-wrap:wrap;gap:6px}header.top h1{flex-basis:100%}header.top .perf,header.top .user{display:none}header.top .bar .btn.sm,header.top .sync{padding:4px 8px;font-size:13px}}
 
