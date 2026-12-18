@@ -3045,7 +3045,9 @@ document.addEventListener('keydown', (e) => {
 function renderGonePanel() {
   const el = $('pGone'), btn = $('pGoneBtn'); if (!el || !btn) return;
   const on = S.pView === 'gone', rm = S.boot.removed || [];
-  const nGone = S.people.filter((p) => isGone(p)).length, old = rm.filter((r) => !r[9]);
+  // คนที่ถูกลบแถวด้วยวิธีเดิม แต่มีคนใส่แถวกลับเข้าชีตแล้ว = ไม่นับซ้ำ และไม่ขึ้นว่า "ลบแถวแล้ว"
+  const inSheet = (r) => S.people.some((p) => (r[2] && String(p.code) === String(r[2])) || (!r[2] && p.name === r[3]));
+  const nGone = S.people.filter((p) => isGone(p)).length, old = rm.filter((r) => !r[9] && !inSheet(r));
   btn.textContent = on ? '← กลับไปพนักงานปัจจุบัน' : `🚪 พนักงานที่ออก (${nGone + old.length})`;
   btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on));
   el.classList.toggle('hidden', !on);
@@ -3055,7 +3057,7 @@ function renderGonePanel() {
     <div class="sub">ตารางด้านล่าง = คนที่ออกแล้วซึ่งแถวยังอยู่ในชีตข้อมูลคน (${nGone} คน) ดูข้อมูลได้ครบทุกคอลัมน์ · กดที่ชื่อเพื่อดู/แก้ · ไม่นับในสรุปตั้งแต่วันออกงาน${soon.length ? ` · กำลังจะออก (ยังอยู่ในรายชื่อปัจจุบัน): ${soon.map((p) => `${esc(p.name)} มีผล ${esc(thDate(p.left))}`).join(', ')}` : ''}</div>
     ${rm.length ? `<details class="glog"${old.length ? ' open' : ''}><summary>ประวัติการลบพนักงาน (${rm.length} รายการ)${old.length ? ` · ในนี้ ${old.length} คนถูกลบแถวออกจากชีตไปแล้ว (วิธีเดิม ก่อน 18 ธ.ค. 2569)` : ''}</summary>
       <div class="tscroll" style="max-height:40vh"><table class="t gone-log"><thead><tr><th>วันที่มีผล</th><th>ชื่อ</th><th>รหัส</th><th>รถ</th><th>เหตุผล</th><th>หมายเหตุ</th><th>ผู้บันทึก</th><th>ข้อมูลเดิมทั้งแถว</th></tr></thead><tbody>
-      ${rm.map((r) => `<tr><td>${r[8] ? esc(thDate(r[8])) : '-'}</td><td><b>${esc(r[3])}</b>${r[9] ? '' : ' <small class="gone">ลบแถวแล้ว</small>'}</td><td>${esc(r[2])}</td><td>${esc(r[4])}</td><td>${esc(r[5])}</td><td>${esc(r[6])}</td><td>${esc(r[1])}<br><small class="muted">${esc(String(r[0] || '').slice(0, 16))}</small></td><td>${r[7] ? `<details><summary>ดู</summary><div class="rowdata">${esc(r[7]).replace(/ \| /g, '<br>')}</div></details>` : ''}</td></tr>`).join('')}
+      ${rm.map((r) => `<tr><td>${r[8] ? esc(thDate(r[8])) : '-'}</td><td><b>${esc(r[3])}</b>${r[9] || inSheet(r) ? '' : ' <small class="gone">ลบแถวแล้ว</small>'}</td><td>${esc(r[2])}</td><td>${esc(r[4])}</td><td>${esc(r[5])}</td><td>${esc(r[6])}</td><td>${esc(r[1])}<br><small class="muted">${esc(String(r[0] || '').slice(0, 16))}</small></td><td>${r[7] ? `<details><summary>ดู</summary><div class="rowdata">${esc(r[7]).replace(/ \| /g, '<br>')}</div></details>` : ''}</td></tr>`).join('')}
       </tbody></table></div></details>` : ''}</div>`;
 }
 
