@@ -559,9 +559,18 @@ def derived_values(sh):
         vno = str_(r[vc["VNO"]])
         if vno and vno not in by_vno:
             by_vno[vno] = (str_(r[vc["VTYPE"]]) if "VTYPE" in vc else "", str_(r[vc["SUPERVISOR"]]))
+    vcols, vfill = {}, set()
     if "COUNT" in vc:
-        out["vehicles"] = (V, {vc["COUNT"]: [cnt_of.get(str_(r[vc["VNO"]]), "") if str_(r[vc["VNO"]]) else ""
-                                              for r in V["disp"][V["hrow"]:]]})
+        vcols[vc["COUNT"]] = [cnt_of.get(str_(r[vc["VNO"]]), "") if str_(r[vc["VNO"]]) else ""
+                              for r in V["disp"][V["hrow"]:]]
+    comp = _comp_lookup(sh) if "COMP" in vc else None
+    if comp is not None:
+        # ช่อง = VLOOKUP(เบอร์รถ, ข้อมูลอัพงาน!A:Z, 26) ถ้ามีประเภท · แบบ "เติมช่องว่าง": ค่าที่ทีมพิมพ์เองไม่ทับ
+        vcols[vc["COMP"]] = [comp.get(str_(r[vc["VNO"]]), "") if str_(r[vc["VNO"]]) and "VTYPE" in vc
+                             and str_(r[vc["VTYPE"]]) else "" for r in V["disp"][V["hrow"]:]]
+        vfill.add(vc["COMP"])
+    if vcols:
+        out["vehicles"] = (V, vcols, vfill)
     P = _sheet_snapshot(sh, "people")
     pcol = {k: v - 1 for k, v in P["cfg"]["COL"].items()}
     cols = {pcol[k]: [] for k in ("VTYPE", "VNO", "SEQ", "SUP") if k in pcol}
@@ -572,7 +581,29 @@ def derived_values(sh):
         for k, v in (("VTYPE", vt), ("VNO", vno), ("SEQ", seq), ("SUP", sup)):
             if k in pcol:
                 cols[pcol[k]].append(v)
-    out["people"] = (P, cols)
+    out["people"] = (P, cols, set())
+    return out
+
+
+UPLOAD_INFO_SHEET = "ข้อมูลอัพงาน"
+
+
+def _comp_lookup(sh):
+    """ชีต ข้อมูลอัพงาน: เบอร์ (คอลัมน์ A) -> ช่อง (คอลัมน์ Z) แถวแรกที่เจอ · ไม่มีชีต = None (ไม่ทำ)"""
+    if not sh.sheet_by_name(UPLOAD_INFO_SHEET):
+        return None
+    rows = sh.get(UPLOAD_INFO_SHEET, "A1:AZ", "FORMATTED_VALUE")
+    if not rows:
+        return None
+    hdr = [norm_header(h) for h in rows[0]]
+    ki = hdr.index("เบอร์") if "เบอร์" in hdr else 0
+    vi = (len(hdr) - 1 - hdr[::-1].index("ช่อง")) if "ช่อง" in hdr else 25
+    out = {}
+    for r in rows[1:]:
+        k = str_(r[ki]) if ki < len(r) else ""
+        if k and k not in out:
+            v = str_(r[vi]) if vi < len(r) else ""
+            out[k] = "" if v.startswith("#") else v
     return out
 
 
@@ -598,7 +629,7 @@ def refresh_derived(sh, convert=False, by="ระบบ"):
     data = derived_values(sh)
     reqs, backup, skipped, written, nform = [], [], [], 0, 0
     stamp = now_()
-    for kind, (S, cols) in data.items():
+    for kind, (S, cols, fill) in data.items():
         title, hrow, sid, form, disp, raw = S["title"], S["hrow"], S["p"]["sheetId"], S["form"], S["disp"], S["raw"]
         if convert:
             bad = [f"{col_letter(c + 1)}{r + 1}" for r in range(len(form)) for c in range(S["w"])
@@ -627,7 +658,13 @@ def refresh_derived(sh, convert=False, by="ระบบ"):
                 r = hrow + i
                 cur = str_(disp[r][c])
                 cur = "" if cur.startswith("#") else cur
-                if convert and has_f:
+                if c in fill:
+                    # เติมช่องว่าง: สูตรเดิม -> ค่าที่คำนวณ (ไม่เจอ = ค่าที่แสดงอยู่) · ช่องที่พิมพ์เองไม่ทับ
+                    if convert and _is_f(form[r][c]):
+                        v, need = (v if str_(v) != "" else cur), True
+                    else:
+                        need = cur == "" and str_(v) != ""
+                elif convert and has_f:
                     # สูตรรายแถว = เขียนทับ · สูตรหลายช่องที่หัวตาราง: เปลี่ยนหัวเป็นข้อความแล้วช่องจะว่างหมด ต้องเขียนค่าที่มี
                     need = _is_f(form[r][c]) or str_(v) != ""
                 else:

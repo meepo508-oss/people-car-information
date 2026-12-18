@@ -1423,7 +1423,11 @@ def fake2():
     vh = ["หัวหน้างาน", "เบอร์รถ", "หัว", "หาง", "ประเภท", "ช่อง", "กลุ่มรถ", _f(AF, "จำนวนคน")]
     vrow = [["ข้อมูลรถ"], [""], vh,
             ["หน.เอ", "R01", "70-1111", "70-2222", "10 ล้อ", _f("=VLOOKUP(B4,X,26,0)", "4"), "Fleer SR", _sp("2")],
-            ["หน.บี", 302, "70-3333", "-", "6 ล้อ", "", "Fleer SR", _sp("1")]]
+            ["หน.บี", 302, "70-3333", "-", "6 ล้อ", "", "Fleer SR", _sp("1")],
+            ["หน.บี", 303, "70-4444", "70-5555", "6 ล้อ", "3", "Fleer SR", _sp("")]]   # ช่อง 3 = ทีมพิมพ์เอง
+    # ชีต ข้อมูลอัพงาน: เบอร์ -> ช่อง (สูตรเดิม VLOOKUP คอลัมน์ 26) แถวแรกที่เจอ
+    urow = [["เบอร์", "ชื่อพขร.1", "เบอร์รถ", "ช่อง"], ["R01", "", "R01", "4"], ["302", "", "302", "6"],
+            ["R01", "", "R01", "9"], ["303", "", "303", "8"]]
     arow = [[_f(AF, "จำนวนพขร."), "", "", "เบอร์รถ", "พขร.", "ชื่อ"],
             [_sp("2"), "", "", "R01", 1, "สมชาย ใจดี"],
             [_sp("2"), "", "", "R01", 2, "สมศักดิ์ รักงาน"],
@@ -1433,7 +1437,7 @@ def fake2():
         cur.execute("drop schema public cascade; create schema public;")
     db._schema_ready = False
     sh = FakeSheets([FakeSheet(966172745, "ข้อมูลคน", prow), FakeSheet(1959790490, "ข้อมูลรถ", vrow),
-                     FakeSheet(2036449808, "พขร.ประจำรถ", arow)])
+                     FakeSheet(2036449808, "พขร.ประจำรถ", arow), FakeSheet(77, "ข้อมูลอัพงาน", urow)])
     sync.import_all(sh=sh)
     return sh
 
@@ -1441,7 +1445,7 @@ def fake2():
 def test_derived_skips_formula_columns_until_converted(fake2):
     r = sync.refresh_derived(fake2)
     assert r["written"] == 0 and r["formulas"] == 0
-    assert sorted(r["skipped"]) == ["ข้อมูลคน!A", "ข้อมูลคน!B", "ข้อมูลคน!C", "ข้อมูลคน!H", "ข้อมูลรถ!H"]
+    assert sorted(r["skipped"]) == ["ข้อมูลคน!A", "ข้อมูลคน!B", "ข้อมูลคน!C", "ข้อมูลคน!H", "ข้อมูลรถ!F", "ข้อมูลรถ!H"]
     assert fake2.get("ข้อมูลคน", "B4", "FORMULA") == [["=XLOOKUP(D4)"]]       # ยังเป็นสูตรเดิม
 
 
@@ -1457,7 +1461,8 @@ def test_convert_formulas_to_values(fake2):
         ["10 ล้อ", "R01", "2", "สมศักดิ์ รักงาน", "E002", "", "", "หน.เอ"],
         ["", "", "", "มานี มีนา", "E003"]]                                     # ไม่มีรถประจำ: เดิม #N/A -> ว่าง
     assert fake2.book["ข้อมูลคน"].cell(3, 2)["userEnteredValue"] == {"numberValue": 1.0}   # ตัวเลขเป็นตัวเลขเหมือนเดิม
-    assert fake2.get("ข้อมูลรถ", "F4:H5") == [["4", "Fleer SR", "2"], ["", "Fleer SR", "1"]]
+    # ช่อง: สูตรเดิม -> ค่า, ช่องว่างที่มีประเภท -> เติมจาก ข้อมูลอัพงาน, ค่าที่พิมพ์เอง (3) ไม่ทับ
+    assert fake2.get("ข้อมูลรถ", "F4:H6") == [["4", "Fleer SR", "2"], ["6", "Fleer SR", "1"], ["3", "Fleer SR"]]   # 303 ไม่มีในหน้า พขร. = ว่าง (เดิม #N/A)
     assert fake2.get("ข้อมูลรถ", "H3")[0] == ["จำนวนคน"]
     bk = fake2.get(sync.FORMULA_BACKUP_SHEET, "A1:E")
     assert bk[0] == sync.FORMULA_BACKUP_HEADERS and len(bk) == 9
@@ -1483,3 +1488,7 @@ def test_convert_formulas_to_values(fake2):
     assert r["written"] == 4
     assert fake2.get("ข้อมูลคน", "A5:C5") == [["10 ล้อ", "R01", "2"]]
     assert sync.refresh_and_import(fake2)["written"] == 0                        # ไม่มีอะไรเปลี่ยน = ไม่เขียน
+    # ช่อง: ล้างค่าในชีต -> เติมให้ใหม่ · ค่าที่พิมพ์เองยังอยู่
+    fake2.update_values([("'ข้อมูลรถ'!F5", [[""]])])
+    assert sync.refresh_and_import(fake2)["written"] == 1
+    assert fake2.get("ข้อมูลรถ", "F4:F6") == [["4"], ["6"], ["3"]]
