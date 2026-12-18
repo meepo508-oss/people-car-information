@@ -859,12 +859,12 @@ def test_vehicle_streaks(fake):
     service.save_vehicle_log("admin", "2026-11-05", [{"key": "R02", "status": "ช่วยคลัง"}])
     d = service.get_dashboard("2026-11-01", "2026-11-05")
     st = d["streaks"]
-    assert st["R01"]["h"] == ["bad", "2026-10-28", "2026-11-05"]
-    assert st["R01"]["t"] == ["park", "2026-11-05", "2026-11-05"]
+    assert st["R01"]["h"] == ["bad", "2026-10-25", "2026-11-05"]   # จอด 25 ต.ค. ก็เป็นไม่พร้อม (Got 2026-12-18)
+    assert st["R01"]["t"] == ["bad", "2026-11-05", "2026-11-05"]
     assert st["R02"]["h"] == ["ok", "2026-11-05", "2026-11-05"]
     assert "t" not in st["R02"]
-    # ดูถึงวันที่ 30 ต.ค. -> ยังเป็น CM ตั้งแต่ 28 ต.ค.
-    assert service.get_dashboard("2026-10-01", "2026-10-30")["streaks"]["R01"]["h"] == ["bad", "2026-10-28", "2026-10-28"]
+    # ดูถึงวันที่ 30 ต.ค. -> ไม่พร้อม (จอด แล้ว CM) ตั้งแต่ 25 ต.ค.
+    assert service.get_dashboard("2026-10-01", "2026-10-30")["streaks"]["R01"]["h"] == ["bad", "2026-10-25", "2026-10-28"]
 
 
 def test_grid_push_from_web(fake):

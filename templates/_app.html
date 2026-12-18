@@ -2132,9 +2132,9 @@ function renderDashVehicles() {
 
 /* ---------- ตารางรายวันแบบชีต (สรุปรายคัน) ---------- */
 const VG_KEY = { 'ปฏิบัติงาน': 'ok', 'ช่วยคลัง': 'wh', 'คลังยืม': 'br', CM: 'cm', PM: 'pm', 'ซ่อมอุบัติเหตุ': 'acc', BreakDown: 'bd', 'ซ่อม+เช็ค GPS': 'gps', 'จอด': 'park', 'เช็คสภาพรถ': 'chk' };
-const VG_GRP_LABEL = { ok: 'พร้อม', bad: 'ไม่พร้อม', park: 'จอด' };
+const VG_GRP_LABEL = { ok: 'พร้อม', bad: 'ไม่พร้อม', park: 'อื่นๆ' };
 const VG_MAX_DAYS = 62;
-const VG_NUM = { ready: 'พร้อม', bad: 'ไม่พร้อม', park: 'จอด/เช็ค', pct: '% พร้อม' };   // จอด/เช็ค = นับรวมอยู่ใน ไม่พร้อม แล้ว
+const VG_NUM = { ready: 'พร้อม', bad: 'ไม่พร้อม', park: 'ในนั้นจอด/เช็ค', pct: '% พร้อม' };   // จอด/เช็ค = นับรวมอยู่ใน ไม่พร้อม แล้ว (แสดงแยกให้เห็นว่ากี่วัน)
 
 /** เตรียมข้อมูลตาราง: ช่องรายวันของแต่ละคัน + สรุปหัว/หาง (คิดครั้งเดียวต่อการโหลด) */
 function vgContext(vehicles, per, rows, gdays, streaks) {
@@ -2161,7 +2161,7 @@ function vgVal(v, col) {
   if (col === 'type') return v.vtype || '';
   const st = S.vsCtx.stats[v.key][vgPart()];
   if (col === 'last') return st.l ? st.l.s : '';
-  if (col === 'streak') return st.sk ? (st.sk[0] === 'park' ? 'จอด / เช็คสภาพรถ' : VG_GRP_LABEL[st.sk[0]]) : '';
+  if (col === 'streak') return st.sk ? VG_GRP_LABEL[st.sk[0]] : '';
   if (col in VG_NUM) return col === 'pct' ? (st.pct == null ? -1 : st.pct) : st[col];
   const [, d, part] = col.split('|');
   const r = (S.vsCtx.cell[v.key] || {})[d];
@@ -2393,7 +2393,8 @@ function renderVSummary() {
   const PL = { h: 'หัว', t: 'หาง' };
   const dayHead = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${dd} - ${TH_MONTH[m - 1]} <small>(${TH_DOW[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()]})</small>`; };
   const two = (v, f) => both && hasTail(v) ? `${f('h')}<div class="tl">${f('t')}</div>` : f(both ? 'h' : parts[0]);
-  const skTxt = (st) => st.sk ? `<b class="sk ${st.sk[0]}">${st.sk[0] === 'park' && st.l && st.l.s === 'เช็คสภาพรถ' ? 'เช็คสภาพรถ' : VG_GRP_LABEL[st.sk[0]]} ${st.days} วัน</b> <small class="muted">ตั้งแต่ ${thDate(st.sk[1]).replace(/ \d{4}$/, '')}</small>` : '<span class="muted">-</span>';
+  // จอด / เช็คสภาพรถ = ไม่พร้อม (Got 2026-12-18) บอกสถานะล่าสุดในวงเล็บ เช่น "ไม่พร้อม 19 วัน (จอด)"
+  const skTxt = (st) => st.sk ? `<b class="sk ${st.sk[0]}">${VG_GRP_LABEL[st.sk[0]]} ${st.days} วัน${st.sk[0] === 'bad' && st.l && V_PARK.includes(st.l.s) ? ` (${esc(st.l.s)})` : ''}</b> <small class="muted">ตั้งแต่ ${thDate(st.sk[1]).replace(/ \d{4}$/, '')}</small>` : '<span class="muted">-</span>';
   const hit = new Set(S.vsF.smode === 'any' ? S.vsF.states : []);   // โหมด "เคยเป็น": ตีกรอบช่องที่ตรงสถานะที่เลือก
   const num = (v, col) => two(v, (p) => { const st = ctx.stats[v.key][p]; const x = col === 'pct' ? (st.pct == null ? '-' : st.pct + '%') : (st[col] || (st.n ? 0 : '')); return `<span${col === 'bad' && st.bad ? ' class="bad"' : ''}>${x}</span>`; });
 
@@ -2476,7 +2477,7 @@ function openVgFilter(col, btn) {
     vgRows(col).forEach((v) => { const t = vgVal(v, col); counts.set(t, (counts.get(t) || 0) + 1); });
     if (F.cf[col]) F.cf[col].forEach((t) => { if (!counts.has(t)) counts.set(t, 0); });
   }
-  const order = (x) => (VG_KEY[x] ? VST.indexOf(x) : col === 'streak' ? ['ไม่พร้อม', 'จอด', 'พร้อม'].indexOf(x) : null);
+  const order = (x) => (VG_KEY[x] ? VST.indexOf(x) : col === 'streak' ? ['ไม่พร้อม', 'อื่นๆ', 'พร้อม'].indexOf(x) : null);
   const opts = [...counts.keys()].sort((a, b) => {
     if (a === '') return 1; if (b === '') return -1;
     const oa = order(a), ob = order(b);

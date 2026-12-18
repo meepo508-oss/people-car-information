@@ -667,7 +667,7 @@ STREAK_LOOKBACK_DAYS = 400
 
 
 def vehicle_streaks(to):
-    """แต่ละคัน: กลุ่มสถานะล่าสุด (ok=พร้อม, bad=ไม่พร้อม, park=จอด/อื่นๆ) ถึงวันที่ to และเป็นแบบนี้ติดต่อกันมาตั้งแต่วันไหน
+    """แต่ละคัน: กลุ่มสถานะล่าสุด (ok=พร้อม, bad=ไม่พร้อม รวม จอด/เช็คสภาพรถ, park=สถานะอื่นที่ไม่รู้จัก) ถึงวันที่ to และเป็นแบบนี้ติดต่อกันมาตั้งแต่วันไหน
     (นับเฉพาะวันที่มีบันทึก วันที่ไม่มีบันทึกไม่ตัดช่วง)  -> {key: {"h": [กลุ่ม, ตั้งแต่, วันล่าสุด], "t": [...]}}"""
     lo = (date.fromisoformat(to) - timedelta(days=STREAK_LOOKBACK_DAYS)).isoformat()
     alias = {v: [k for k, a in config.VEHICLE_STATUS_ALIASES.items() if a == v] for v in config.VEHICLE_STATUSES}
