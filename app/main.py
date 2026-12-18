@@ -139,6 +139,7 @@ def _dash_only_view(fn, res):
         res["people"] = {**res["people"], "rows": []}
         res["assign"] = {**res["assign"], "rows": []}
         res["day"]["att"]["saved"] = {}
+        res["removed"] = []
         res["dashOnly"] = True
     elif fn == "getDashboard":
         res["attendance"] = []
@@ -198,7 +199,18 @@ def api_cron_sync():
     secret = os.environ.get("CRON_SECRET", "")
     if not secret or not hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + secret):
         abort(401)
-    return jsonify(sync.flush(time_budget=50))
+    try:   # ถึงวันที่มีผลของพนักงานที่ลบไว้ล่วงหน้า -> เอาชื่อออกจากช่อง พขร.ประจำรถ (แล้วส่งไปชีตในรอบเดียวกัน)
+        service.apply_due_departures()
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+    r = sync.flush(time_budget=40)
+    if r.get("ok") and not r.get("busy"):
+        try:   # ชีตข้อมูลคน/ข้อมูลรถไม่มีสูตร: เติมค่าให้ตรงกับหน้า พขร.ประจำรถ (กรณีแก้ในชีตโดยตรง)
+            r["derived"] = sync.refresh_and_import()
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            r["derived_error"] = str(e)
+    return jsonify(r)
 
 
 @app.get("/api/export.xlsx")
@@ -276,6 +288,12 @@ def admin():
                 r = sync.flush(time_budget=50)
                 msg = f"ส่งไปชีตแล้ว {r['done']} รายการ" + (" (มีงานอื่นกำลังส่งอยู่ ลองใหม่อีกครั้ง)" if r.get("busy") else "")
                 err = r.get("error", "")
+            elif act in ("derived", "derived_convert"):
+                conv = act == "derived_convert"
+                r = sync.refresh_and_import(convert=conv)
+                msg = (f"เปลี่ยนสูตรเป็นค่าแล้ว {r['formulas']} สูตร (สำรองสูตรเดิมไว้ในชีต \"{sync.FORMULA_BACKUP_SHEET}\") · " if conv else "") + \
+                    f"อัปเดตค่า เบอร์รถ/พขร./ประเภทรถ/หัวหน้างาน/จำนวนคน {r['written']} ช่อง" + \
+                    (f" · ยังเป็นสูตรอยู่ (ไม่แตะ): {', '.join(r['skipped'])}" if r["skipped"] else "")
             elif act == "skip":
                 msg = "ข้ามรายการแรกแล้ว" if sync.skip_first() else "ไม่มีรายการค้าง"
         except Exception as e:  # noqa: BLE001

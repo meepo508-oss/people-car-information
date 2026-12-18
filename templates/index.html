@@ -15,6 +15,7 @@
       <span class="user" id="user"></span>
       <span class="perf" id="perf" title="เวลาโหลดข้อมูล"></span>
       <button class="sync" id="syncBadge" title="สถานะการส่งข้อมูลไป Google Sheet"></button>
+      <button class="btn sm bell" id="btnBell" type="button" title="การแก้ไขของคนอื่นระหว่างที่เปิดหน้านี้ (กดเพื่อเปิด/ปิด)" aria-label="การแก้ไขของคนอื่น" aria-expanded="false">🔔<span class="bdg hidden" id="bellN"></span></button>
       <button class="btn sm" id="btnExcel" title="ดาวน์โหลดข้อมูลเป็นไฟล์ Excel">⬇ Excel</button>
       <button class="btn sm" id="btnReload" title="โหลดข้อมูลใหม่">↻ โหลดใหม่</button>
       <button class="btn sm theme" id="btnTheme" title="สลับโหมดมืด / สว่าง" aria-label="สลับโหมดมืด / สว่าง">🌙</button>
@@ -135,12 +136,14 @@
         <div class="q4"><input type="search" id="pSearch" placeholder="ค้นหา ชื่อ / รหัส / เบอร์รถ / เบอร์โทร"></div>
         <select id="pSup" aria-label="หัวหน้างาน"><option value="">ทุกหัวหน้างาน</option></select>
         <button class="btn primary" data-add="people">＋ เพิ่มพนักงาน</button>
+        <button class="btn sm" id="pGoneBtn" type="button" aria-pressed="false" title="ดูพนักงานที่ออกแล้ว และข้อมูลของแต่ละคน">🚪 พนักงานที่ออก</button>
         <button class="btn sm hidden" id="pClear">✕ ล้างตัวกรอง</button>
         <button class="btn sm hidden" id="pCopy">📋 คัดลอก</button>
         <button class="btn sm" id="pXlsx" title="ดาวน์โหลดรายการที่เห็นในตาราง (ตามที่กรอง/เรียงไว้) เป็นไฟล์ Excel">⬇ Excel</button>
         <span class="muted cnt-r" id="pCount"></span>
       </div>
       <p class="muted mhint">ลากเมาส์เลือกหลายช่องได้เหมือน Sheet แล้วกด Ctrl+C (หรือปุ่มคัดลอก) · กดหัวคอลัมน์ = เลือกทั้งคอลัมน์ · ปุ่ม ⬇ Excel = ดาวน์โหลดรายการที่กรองไว้ · <b>กดที่ชื่อ</b> เพื่อแก้ไขข้อมูลคนนั้น (บันทึกแล้วส่งไปแก้ในชีต "ข้อมูลคน" ให้อัตโนมัติ)</p>
+      <div id="pGone" class="hidden"></div>
       <div class="tscroll fill"><table class="t" id="pTable"></table></div>
     </section>
 
@@ -255,13 +258,16 @@
         <label><input type="radio" name="delReason" value="ปลดออก"> ปลดออก</label>
         <label><input type="radio" name="delReason" value="อื่นๆ"> อื่นๆ (ระบุในหมายเหตุ)</label>
       </fieldset>
+      <label class="fl" for="delDate">วันที่มีผล (วันออกงาน) <span class="req">*</span></label>
+      <input type="date" id="delDate">
+      <p class="muted dhelp" id="delDateHelp"></p>
       <label class="fl" for="delNote">หมายเหตุ</label>
-      <textarea id="delNote" rows="2" placeholder="เช่น มีผลวันที่ / รายละเอียดเพิ่มเติม"></textarea>
+      <textarea id="delNote" rows="2" placeholder="รายละเอียดเพิ่มเติม (ถ้ามี)"></textarea>
       <label class="fl" for="delCode">พิมพ์รหัสพนักงานของคนนี้เพื่อยืนยัน <span class="req">*</span></label>
       <input id="delCode" autocomplete="off" spellcheck="false">
       <p class="msg bad" id="delMsg" role="alert"></p>
     </div>
-    <div class="df"><button class="btn" id="delNo">ยกเลิก</button><button class="btn danger" id="delOk">ลบพนักงาน</button></div>
+    <div class="df"><button class="btn" id="delNo">ยกเลิก</button><button class="btn danger" id="delOk">ยืนยันพนักงานออก</button></div>
   </dialog>
 
   <dialog id="calDlg" class="caldlg">

@@ -382,7 +382,6 @@ header.top a.btn{text-decoration:none;color:inherit}
 .cwbar .sub{color:var(--ink-2);font-size:13px;margin-top:4px}
 .cwbar .cwc{margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--warn-bg)}
 .cwbar .cwc .btn{margin-left:6px}
-.cwbar.pill{width:auto;padding:0;border:0;background:none;box-shadow:none;overflow:visible}
 /* กดรายการ = รายละเอียด เดิม / ใหม่ + ไปที่รายการ (Got 2026-12-18) */
 .cwbar ul.cwl{list-style:none;padding-left:0}
 .cwbar .cwl li{margin:3px 0;padding:3px 6px;border-radius:7px}
@@ -403,7 +402,11 @@ header.top a.btn{text-decoration:none;color:inherit}
 .md.cwhit{animation:cwhitc 1.4s ease-out 2;position:relative;z-index:1}
 @keyframes cwhit{0%,45%{box-shadow:0 0 0 4px var(--warn)}100%{box-shadow:0 0 0 0 transparent}}
 @keyframes cwhitc{0%,45%{box-shadow:0 0 0 3px var(--warn)}100%{box-shadow:0 0 0 0 transparent}}
-.cwpill{border:1px solid var(--warn);border-left:5px solid var(--warn);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 14px;font:inherit;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.15)}
+/* กระดิ่งที่แถบบนสุด (Got 2026-12-18) */
+.btn.bell{position:relative;font-size:15px;line-height:1}
+.btn.bell.on{background:var(--warn-bg);border-color:var(--warn)}
+.btn.bell .bdg{position:absolute;top:-7px;right:-7px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--bad);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center;box-shadow:0 0 0 2px var(--surface)}
+.btn.bell .bdg.warn{background:var(--warn);color:#111}
 @media (max-width:640px){header.top .bar{flex-wrap:wrap;gap:6px}header.top h1{flex-basis:100%}header.top .perf,header.top .user{display:none}header.top .bar .btn.sm,header.top .sync{padding:4px 8px;font-size:13px}}
 
 /* ===== ธีมพาสเทล: สีสันอ่อนๆ ดูสบายตา ===== */
@@ -612,6 +615,24 @@ table.vg .sk.bad{color:var(--bad)} table.vg .sk.ok{color:var(--ok)} table.vg .sk
 table.vg .pill{display:inline-block;border-radius:5px;padding:0 6px;font-weight:700;font-size:12px}
 table.vg tbody tr:hover td:not(.vc){background:var(--surface-2)}
 @media (max-width:640px){table.vg .sl0{min-width:70px;max-width:70px}table.vg .sl1{left:70px}}
+/* แถวสรุปรายวันใต้ตารางรายวัน (Got 2026-12-18) */
+table.vg tfoot.vgsum td{height:26px;padding:2px 5px;font-size:12px;background:var(--surface);font-weight:400}
+table.vg tfoot.vgsum td.vsl{position:sticky;left:0;z-index:1;text-align:left;white-space:normal;line-height:1.25;background:var(--surface);box-shadow:inset -2px 0 0 var(--line-strong);min-width:168px;max-width:168px}
+table.vg tfoot.vgsum td.num{text-align:center}
+table.vg tfoot.vgsum td.w{font-weight:700}
+table.vg tfoot.vgsum tr.fh td{background:var(--surface-2);font-weight:700;border-top:3px solid var(--line-strong)}
+table.vg tfoot.vgsum tr.fh td small{font-weight:400;color:var(--ink-2)}
+table.vg tfoot.vgsum tr.g td{font-weight:700;background:var(--surface-2)}
+table.vg tfoot.vgsum tr.g.top td{border-top:2px solid var(--line-strong)}
+table.vg tfoot.vgsum tr.g td.vsl .dot{margin-right:6px}
+table.vg tfoot.vgsum tr.s td.vsl{padding-left:24px;color:var(--ink-2)}
+table.vg tfoot.vgsum tr.tot td{font-weight:700;border-top:2px solid var(--line-strong)}
+table.vg tfoot.vgsum tr.pc td{font-weight:700}
+table.vg tfoot.vgsum tr.pc.ok td.num{color:var(--ok)}
+table.vg tfoot.vgsum tr.pc.bad td.num{color:var(--bad)}
+table.vg tfoot.vgsum tr:hover td{background:var(--surface-2)}
+@media (max-width:640px){table.vg tfoot.vgsum td.vsl{min-width:128px;max-width:128px}}
+table.rsum th.whole,table.rsum.w3 td.num:nth-child(2){background:color-mix(in srgb,var(--accent) 7%,transparent)}
 @media (min-width:900px){
   table.vg .sr{position:sticky;right:0;z-index:1;min-width:150px;box-shadow:inset 2px 0 0 var(--line-strong)}
   table.vg thead th.sr{z-index:3}
@@ -683,6 +704,34 @@ table.rsum.psum{min-width:0;width:100%}
 @media (max-width:600px){table.psum th,table.psum td{padding-left:6px;padding-right:6px}table.psum tr.s td:first-child{padding-left:18px}table.psum th.asof input[type=date]{max-width:132px;font-size:14px;padding:2px 4px}table.psum td:first-child{white-space:normal}}
 table.rsum tr.sep td{border-top:2px solid var(--line-strong)}
 .grid2.pready{align-items:start}
+/* ข้อมูลคน: พนักงานที่ออก (Got 2026-12-18) */
+#pGoneBtn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.card.gonec{margin-bottom:10px}
+.card.gonec .glog summary{cursor:pointer;font-weight:600;margin:6px 0}
+table.gone-log td{vertical-align:top;font-size:14px}
+table.gone-log .rowdata{font-size:12px;color:var(--ink-2);max-width:360px;white-space:normal}
+dialog.deldlg input[type=date]{font:inherit;padding:6px 10px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink)}
+dialog.deldlg .dhelp{font-size:13px;margin:4px 0 0}
+/* แดชบอร์ดคน: ตัวกรอง + แถวสรุปรายวันท้ายตาราง (Got 2026-12-18) */
+.card.pflt{padding-top:4px;padding-bottom:4px}
+.card.pflt .toolbar{margin:8px 0}
+.card.pflt .toolbar label{font-size:14px}
+small.gone{display:inline-block;margin-left:4px;padding:0 6px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line-strong);color:var(--ink-2);font-size:11px;font-weight:600;vertical-align:middle}
+table.mx td.c span.gone{background:var(--line-strong);color:var(--ink-2);font-weight:600}
+table.ptab tfoot.psum-day td{font-weight:400;background:var(--surface);border-top:1px solid var(--line)}
+table.ptab tfoot.psum-day td.sticky{background:var(--surface);white-space:nowrap}
+table.ptab tfoot.psum-day tr.fh td{border-top:3px solid var(--line-strong);background:var(--surface-2);font-weight:700}
+table.ptab tfoot.psum-day tr.fh td.sticky{background:var(--surface-2);z-index:3}
+table.ptab tfoot.psum-day tr.g td{font-weight:700;background:var(--surface-2)}
+table.ptab tfoot.psum-day tr.g td.sticky{background:var(--surface-2)}
+table.ptab tfoot.psum-day tr.g.top td{border-top:2px solid var(--line-strong)}
+table.ptab tfoot.psum-day tr.g td .dot,table.ptab tfoot.psum-day tr.g td.sticky .dot{margin-right:6px}
+table.ptab tfoot.psum-day tr.s td.sticky{padding-left:26px;color:var(--ink-2)}
+table.ptab tfoot.psum-day tr.tot td{font-weight:700;border-top:2px solid var(--line-strong)}
+table.ptab tfoot.psum-day tr.pc td{font-weight:700}
+table.ptab tfoot.psum-day tr.pc.ok td.num{color:var(--ok)}
+table.ptab tfoot.psum-day tr.pc.bad td.num{color:var(--bad)}
+table.ptab tfoot.psum-day td.num{font-size:12px;padding-left:4px;padding-right:4px}
 /* Driver ratio ตามกลุ่มรถ */
 table.rgrp tr.g td{font-weight:700;background:var(--surface-2);border-top:2px solid var(--line-strong)}
 table.rgrp tr.s td:first-child{padding-left:28px;color:var(--ink-2)}

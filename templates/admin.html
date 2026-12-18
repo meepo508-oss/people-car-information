@@ -81,6 +81,13 @@
     </div>
 
     {% if sheets_on %}
+    <div class="card" id="derived">
+      <h3>ชีตข้อมูลคน / ข้อมูลรถ แบบไม่มีสูตร</h3>
+      <p>เว็บคำนวณ <b>ข้อมูลคน</b>: ประเภทรถ, เบอร์รถ, พขร., หัวหน้างาน (จากหน้า พขร.ประจำรถ + ข้อมูลรถ) และ <b>ข้อมูลรถ</b>: จำนวนคน ด้วยลอจิกเดียวกับสูตรเดิม แล้วเขียนเป็นค่า
+      <span class="muted">(ทำให้เองทุกครั้งที่แก้รายชื่อ/ย้าย พขร. ในเว็บ และทุกคืนตอนเที่ยงคืน · ถ้าแก้หน้า พขร.ประจำรถ ในชีตโดยตรง กดปุ่มนี้เพื่ออัปเดตทันที)</span></p>
+      <form method="post" action="/admin#derived"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="derived"><button class="btn primary">อัปเดตค่าในชีตตอนนี้</button></form>
+      <form method="post" action="/admin#derived" onsubmit="return confirm('เปลี่ยนสูตรทั้งหมดในชีตข้อมูลคนและข้อมูลรถเป็นค่า? (สำรองสูตรเดิมไว้ในชีต สำรองสูตรเดิม)')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="act" value="derived_convert"><button class="btn">เปลี่ยนสูตรเป็นค่า (ทำครั้งเดียว)</button></form>
+    </div>
     <div class="card" id="reload">
       <h3>ดึงรายชื่อคน / รถ / พขร.ประจำรถ จากชีตใหม่</h3>
       <p>ใช้เมื่อมีคนแก้รายชื่อในชีตโดยตรง แล้วชื่อในเว็บไม่ตรงกับชีต <span class="muted">(ไม่แตะบันทึกวันทำงานและบันทึกสถานะรถ)</span><br>

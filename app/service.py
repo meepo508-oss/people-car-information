@@ -66,12 +66,18 @@ HEADER_ALIASES = {
                "SEQ": ("พขร", "ลำดับพขร"), "NAME": ("ชื่อ", "ชื่อสกุล", "ชื่อนามสกุล"),
                "CODE": ("รหัส", "รหัสพนักงาน", "รหัสคน"), "PHONE": ("เบอร์โทร", "โทร", "เบอร์โทรศัพท์", "โทรศัพท์"),
                "SAP": ("รหัสSAP", "SAP"), "IDCARD": ("รหัสบัตรประชาชน", "บัตรประชาชน", "เลขบัตรประชาชน", "บัตร"),
-               "START": ("วันเข้างาน", "วันเริ่มงาน", "เริ่มงาน"), "SUP": ("หัวหน้างาน",)},
+               "START": ("วันเข้างาน", "วันเริ่มงาน", "เริ่มงาน"), "SUP": ("หัวหน้างาน",),
+               # Got 2026-12-18: S วันออกงาน / T สถานะพนักงาน (ปฎิบัตงาน, Senior Driver, ช่วยLINDE, ลาออก, ปลดออก ...)
+               "LEAVE": ("วันออกงาน", "วันที่ออก", "วันออก", "วันลาออก"), "ESTATUS": ("สถานะพนักงาน", "ประเภทพนักงาน")},
     "vehicles": {"SUPERVISOR": ("หัวหน้างาน",), "VNO": ("เบอร์รถ",), "HEAD": ("หัว", "ทะเบียนหัว"),
-                 "TAIL": ("หาง", "ทะเบียนหาง"), "VTYPE": ("ประเภท", "ประเภทรถ"), "GROUP": ("กลุ่มรถ", "กลุ่ม")},
+                 "TAIL": ("หาง", "ทะเบียนหาง"), "VTYPE": ("ประเภท", "ประเภทรถ"), "GROUP": ("กลุ่มรถ", "กลุ่ม"),
+                 "COUNT": ("จำนวนคน",)},
     "assign": {"COUNT": ("จำนวนพขร",), "PLATE": ("ทะเบียนรถ", "ทะเบียน"), "VTYPE": ("ประเภทรถ", "ประเภท"),
                "VNO": ("เบอร์รถ",), "SEQ": ("พขร",), "NAME": ("ชื่อ", "ชื่อสกุล")},
 }
+# Got 2026-12-18: ชีตข้อมูลคน/ข้อมูลรถไม่ใช้สูตรแล้ว คอลัมน์เหล่านี้เว็บคำนวณให้ (ลอจิกเดียวกับสูตรเดิม) แก้เองไม่ได้
+# ข้อมูลคน: ประเภทรถ / เบอร์รถ / พขร. / หัวหน้างาน (จากหน้า พขร.ประจำรถ + ข้อมูลรถ) · ข้อมูลรถ: จำนวนคน (จาก พขร.ประจำรถ)
+DERIVED_COLS = {"people": ("VTYPE", "VNO", "SEQ", "SUP"), "vehicles": ("COUNT",)}
 # ต้องมีครบ ไม่งั้นไม่ดึงข้อมูลมาทับ (กันชื่อคนเพี้ยน)
 REQUIRED_COLS = {"people": ("NAME", "CODE"), "vehicles": ("VNO", "HEAD", "TAIL", "SUPERVISOR"),
                  "assign": ("VNO", "SEQ", "NAME")}
@@ -135,8 +141,17 @@ def master_cfg(kind):
         cfg = default_cfg(kind)
         return cfg, None
     cfg = default_cfg(kind)
-    cfg["COL"] = meta["col"]
+    cfg["COL"] = dict(meta["col"])
     cfg["CARD_FROM"], cfg["CARD_TO"], cfg["LAST_COL"] = meta["card_from"], meta["card_to"], meta["last_col"]
+    # ชื่อหัวที่เพิ่งเพิ่มในโค้ด (เช่น วันออกงาน / สถานะพนักงาน) ใช้ได้ทันทีโดยไม่ต้องดึงชีตใหม่ (เฉพาะคอลัมน์ที่เก็บไว้แล้ว)
+    h = [norm_header(x) for x in (meta.get("headers") or [])]
+    for k, names in HEADER_ALIASES.get(kind, {}).items():
+        if k in cfg["COL"]:
+            continue
+        for i, x in enumerate(h[:cfg["LAST_COL"]]):
+            if x and x in names and (i + 1) not in cfg["COL"].values():
+                cfg["COL"][k] = i + 1
+                break
     return cfg, meta
 
 
@@ -167,6 +182,11 @@ def enqueue(op, payload):
 
 
 # ===================== ข้อมูลหลัก (คน / รถ) =====================
+def derived_cols(kind, cfg):
+    """คอลัมน์ (เริ่ม 0) ที่เว็บคำนวณให้ แก้เองไม่ได้"""
+    return sorted(cfg["COL"][k] - 1 for k in DERIVED_COLS.get(kind, ()) if cfg["COL"].get(k))
+
+
 def read_master(kind):
     cfg, meta = master_cfg(kind)
     n = cfg["LAST_COL"]
@@ -186,6 +206,7 @@ def read_master(kind):
         "cardFrom": cfg["CARD_FROM"] - 1,
         "cardTo": cfg["CARD_TO"] - 1,
         "col": {k: v - 1 for k, v in cfg["COL"].items()},
+        "derivedCols": derived_cols(kind, cfg),
         "layout": layout_sig(meta["headers"]) if meta else "",
         "loaded": bool(meta),
     }
@@ -206,6 +227,10 @@ def get_bootstrap(user, att_date="", veh_date=""):
     veh_date = veh_date or today
     validate_date(att_date)
     validate_date(veh_date)
+    try:   # ถึงวันที่มีผลของคนที่ลบไว้ล่วงหน้า -> เอาออกจากช่อง พขร.ประจำรถ (ปกติ cron ทำตอนเที่ยงคืนแล้ว)
+        apply_due_departures()
+    except Exception:  # noqa: BLE001
+        pass
     people = read_master("people"); mark("people")
     vehicles = read_master("vehicles"); mark("vehicles")
     assign = read_master("assign")
@@ -233,6 +258,7 @@ def get_bootstrap(user, att_date="", veh_date=""):
         "ratio": ratio,
         "day": {"att": {"date": att_date, "saved": att}, "veh": {"date": veh_date, "saved": veh}},
         "needsImport": not (people["loaded"] and vehicles["loaded"]),
+        "removed": get_removed_people(),
         "perf": perf,
     }
 
@@ -714,6 +740,8 @@ def update_master_row(user, kind, row, expected_key, changes, layout=None):
                 raise AppError("คอลัมน์ไม่ถูกต้อง: " + str(k))
             if c in r["formula_cols"]:
                 raise AppError(f'คอลัมน์ "{headers[c]}" เป็นสูตร แก้ไม่ได้')
+            if c in derived_cols(kind, cfg) and str_(val) != cells[c]:
+                raise AppError(f'คอลัมน์ "{headers[c]}" คำนวณให้อัตโนมัติจากหน้า พขร.ประจำรถ / ข้อมูลรถ แก้ตรงนี้ไม่ได้')
             new = str_(val)
             if new == cells[c]:
                 continue
@@ -739,12 +767,15 @@ def add_master_row(user, kind, expected_top_key, values, layout=None):
     allowed = people_add_cols(cfg) if kind == "people" else (
         [cfg["COL"][k] - 1 for k in ("VNO", "SEQ", "NAME")] if kind == "assign" else None)
     clean = {}
+    dcols = derived_cols(kind, cfg)
     for k, v in (values or {}).items():
         c, v = int(k), str_(v)
         if not (0 <= c < n):
             raise AppError("คอลัมน์ไม่ถูกต้อง: " + str(k))
         if allowed is not None and c not in allowed:
             raise AppError("คอลัมน์นี้กรอกตอนเพิ่มคนไม่ได้: " + str(k))
+        if c in dcols:
+            continue   # คำนวณให้หลังส่งไปชีต
         check_format(kind, cfg, c, v)
         if v:
             clean[c] = v
@@ -850,8 +881,10 @@ def _person_vno(cfg, cells):
 
 
 def delete_master_row(user, kind, row, expected_key, info=None):
-    """ลบแถวคน/รถ แล้วเลื่อนแถวด้านล่างขึ้น 1 แถว (เหมือนลบแถวในชีต) จากนั้นส่งไปลบในชีต
-    ลบคน: info = {"reason": ลาออก|ปลดออก|อื่นๆ, "note": หมายเหตุ, "code": รหัสพนักงานที่พิมพ์ยืนยัน}"""
+    """ลบแถวรถ / ช่อง พขร. แล้วเลื่อนแถวด้านล่างขึ้น 1 แถว (เหมือนลบแถวในชีต) จากนั้นส่งไปลบในชีต
+    ลบคน (Got 2026-12-18 "เก็บแถวไว้"): ไม่ลบแถว ใส่วันออกงาน/สถานะพนักงานแทน -> remove_person"""
+    if kind == "people":
+        return remove_person(user, row, expected_key, info)
     cfg, meta = master_cfg(kind)
     try:
         row = int(row)
@@ -889,6 +922,108 @@ def delete_master_row(user, kind, row, expected_key, info=None):
             pl["removed"] = removed
         enqueue("master_delete", pl)
     return {"row": row, "master": read_master(kind)}
+
+
+GONE_RE = re.compile(r"ออก|เลิกจ้าง|พ้นสภาพ")
+
+
+def leave_iso(text):
+    """ค่าในคอลัมน์ วันออกงาน (dd/mm/ปปปป พ.ศ. หรือ ค.ศ. / yyyy-mm-dd) -> YYYY-MM-DD ('' = อ่านไม่ได้)"""
+    t = str_(text)
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", t) or None
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    else:
+        m = re.match(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$", t)
+        if not m:
+            return ""
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if y > 2400:
+        y -= 543
+    try:
+        return date(y, mo, d).isoformat()
+    except ValueError:
+        return ""
+
+
+def remove_person(user, row, expected_key, info=None):
+    """ลบพนักงาน (Got 2026-12-18): เก็บแถวไว้ในชีตข้อมูลคน แล้วใส่ S วันออกงาน = วันที่มีผล (dd/mm/ปปปป พ.ศ. แบบเดียวกับในชีต)
+    + T สถานะพนักงาน = ลาออก / ปลดออก / ออก (หมายเหตุ) · ไม่นับในสรุปตั้งแต่วันที่มีผล
+    · ช่อง พขร.ประจำรถ: วันที่มีผล <= วันนี้ เอาชื่อออกทันที ไม่งั้นรอบเที่ยงคืนของวันนั้น (apply_due_departures)
+    info = {"reason", "note", "code" (พิมพ์ยืนยัน), "date": YYYY-MM-DD}"""
+    cfg, meta = master_cfg("people")
+    li, ei = col_i(cfg, "LEAVE"), col_i(cfg, "ESTATUS")
+    if li is None or ei is None:
+        raise AppError('ชีตข้อมูลคนไม่มีคอลัมน์ "วันออกงาน" และ "สถานะพนักงาน" (ต้องมีทั้ง 2 คอลัมน์) '
+                       'เพิ่มหัวคอลัมน์ในชีตแล้วกด "ดึงข้อมูลจากชีต" ในหน้าผู้ดูแลก่อน')
+    info = info if isinstance(info, dict) else {}
+    try:
+        d = date.fromisoformat(str_(info.get("date")))
+    except ValueError:
+        raise AppError("กรุณาใส่วันที่มีผล (วันที่ออกงาน)") from None
+    if not (2000 <= d.year <= 2100):
+        raise AppError("วันที่มีผลไม่ถูกต้อง")
+    try:
+        row = int(row)
+    except (TypeError, ValueError):
+        row = 0
+    if row < data_start(meta):
+        raise AppError("เลขแถวไม่ถูกต้อง")
+    n = cfg["LAST_COL"]
+    r = db.one("select * from master_rows where kind='people' and row_no=%s", (row,))
+    if not r:
+        raise AppError('ไม่พบแถวนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+    cells = (list(r["cells"]) + [""] * n)[:n]
+    if row_key("people", cfg, cells) != expected_key:
+        raise AppError('ข้อมูลแถวนี้ถูกเปลี่ยน/เรียงใหม่ระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+    name = str_(cells[cfg["COL"]["NAME"] - 1])
+    if str_(cells[li]) or GONE_RE.search(str_(cells[ei])):
+        raise AppError(f'"{name}" บันทึกว่าออกแล้ว ({str_(cells[ei]) or "-"} วันออกงาน {str_(cells[li]) or "-"})')
+    reason, note, code = _check_remove_info(cfg, cells, info)
+    status = reason if reason != "อื่นๆ" else f"ออก ({note[:40]})"
+    dmy = f"{d.day:02d}/{d.month:02d}/{d.year + 543}"
+    eff, today = d.isoformat(), today_()
+    with db.transaction():
+        vno = _person_vno(cfg, cells)
+        res = update_master_row(user, "people", row, expected_key, {str(li): dmy, str(ei): status})
+        removed = [now_(), user, code, name, vno, reason, f"วันที่มีผล {dmy}" + (f" · {note}" if note else ""),
+                   " | ".join(x for x in cells if x)]
+        db.execute("insert into people_removed (at, by, code, name, vno, reason, note, row_data, eff, slot_done, kept) "
+                   "values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true)", removed + [eff, eff <= today])
+        enqueue("removed_log", {"row": removed})
+        freed = release_slots(user, name) if eff <= today else []
+    return {"row": row, "key": res["key"], "cells": res["cells"], "eff": eff, "freed": freed,
+            "master": read_master("people"), "assign": read_master("assign"), "removed": get_removed_people()}
+
+
+def release_slots(user, name):
+    """เอาชื่อนี้ออกจากทุกช่องในหน้า พขร.ประจำรถ (คืน ["รถ 123 พขร.1", ...])"""
+    acfg, _ = master_cfg("assign")
+    if not name or not acfg["COL"].get("NAME"):
+        return []
+    out = []
+    for a in db.query("select row_no, key from master_rows where kind='assign' and cells->>%s = %s order by row_no",
+                      (acfg["COL"]["NAME"] - 1, name)):
+        assign_driver(user, a["row_no"], a["key"], "")
+        out.append("รถ " + a["key"].replace("|", " พขร."))
+    return out
+
+
+def apply_due_departures(user="ระบบ (ถึงวันออกงาน)"):
+    """คนที่ลบไว้ล่วงหน้า (วันที่มีผลในอนาคต): ถึงวันแล้ว -> เอาชื่อออกจากช่อง พขร.ประจำรถ (cron เที่ยงคืน + ตอนเปิดเว็บ)"""
+    out = []
+    for r in db.query("select id, name from people_removed where kept and not slot_done and eff <> '' and eff <= %s",
+                      (today_(),)):
+        with db.transaction():
+            out += release_slots(user, r["name"])
+            db.execute("update people_removed set slot_done = true where id=%s", (r["id"],))
+    return out
+
+
+def get_removed_people():
+    """พนักงานที่ออก (หน้า ข้อมูลคน > พนักงานที่ออก): ประวัติการลบทั้งหมด (รวมที่ลบแถวทิ้งก่อน 2026-12-18)"""
+    return [[r["at"], r["by"], r["code"], r["name"], r["vno"], r["reason"], r["note"], r["row_data"], r["eff"], r["kept"]]
+            for r in db.query("select * from people_removed order by id desc")]
 
 
 # ===================== พขร. ประจำรถ (ย้ายคนไปประจำรถ) =====================

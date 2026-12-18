@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from psycopg.types.json import Jsonb
 
 from . import config, db
-from .service import AppError, cfg_from_headers, is_vehicle_row, master_cfg, norm_header, row_key, str_
+from .service import AppError, cfg_from_headers, is_vehicle_row, master_cfg, norm_header, now_, row_key, str_
 from .sheets import Sheets, SheetsError, col_letter
 
 EPOCH = date(1899, 12, 30)
@@ -496,6 +496,153 @@ def apply_master_delete(sh, pl):
         sh.append(config.REMOVED_SHEET, [pl["removed"]])
 
 
+# ===================== ข้อมูลคน / ข้อมูลรถ แบบไม่มีสูตร (Got 2026-12-18) =====================
+FORMULA_BACKUP_SHEET = "สำรองสูตรเดิม"
+FORMULA_BACKUP_HEADERS = ["เวลา", "ชีต", "เซลล์", "สูตรเดิม", "ค่าที่แสดงตอนนั้น"]
+
+
+def _typed(v):
+    """ค่าที่จะเขียนลงชีต: ตัวเลข = number (เหมือนผลของสูตรเดิม) / ข้อความ / ว่าง"""
+    if isinstance(v, bool):
+        return {"userEnteredValue": {"boolValue": v}}
+    if isinstance(v, (int, float)):
+        return {"userEnteredValue": {"numberValue": v}}
+    v = str_(v)
+    if v == "" or v.startswith("#"):          # #N/A #REF! ... = ว่าง
+        return {}
+    if NUM.match(v) and not re.match(r"^-?0\d", v):
+        return {"userEnteredValue": {"numberValue": float(v)}}
+    return {"userEnteredValue": {"stringValue": v}}
+
+
+def _sheet_snapshot(sh, kind):
+    """ผังชีต + ค่าที่แสดง + สูตร ของทั้งชีต (ตั้งแต่แถว 1)"""
+    p, title, hrow, hdr, cfg = live_master(sh, kind)
+    w = min(max(p["gridProperties"].get("columnCount", cfg["LAST_COL"]), cfg["LAST_COL"]), 60)
+    rng = f"A1:{col_letter(w)}"
+    disp = sh.get(title, rng, "FORMATTED_VALUE")
+    form = sh.get(title, rng, "FORMULA")
+    raw = sh.get(title, rng, "UNFORMATTED_VALUE")
+    n = max(len(disp), len(form))
+    disp = [pad(x, w) for x in (disp + [[]] * n)[:n]]
+    form = [pad(x, w) for x in (form + [[]] * n)[:n]]
+    raw = [pad(x, w) for x in (raw + [[]] * n)[:n]]
+    return {"p": p, "title": title, "hrow": hrow, "cfg": cfg, "w": w, "disp": disp, "form": form, "raw": raw}
+
+
+def _is_f(x):
+    return isinstance(x, str) and x.startswith("=")
+
+
+def derived_values(sh):
+    """คำนวณค่าแทนสูตรเดิม -> {kind: (snapshot, {คอลัมน์: [ค่าแต่ละแถวตั้งแต่ใต้หัวตาราง]})}
+    สูตรเดิม (XLOOKUP เจอแถวแรก, ไม่เจอ = #N/A -> ตอนนี้เป็นช่องว่าง):
+      ข้อมูลคน  ประเภทรถ = ประเภทของ เบอร์รถ ในข้อมูลรถ · เบอร์รถ / พขร. = ช่องที่ชื่อนี้อยู่ในหน้า พขร.ประจำรถ
+                หัวหน้างาน = หัวหน้างานของ เบอร์รถ ในข้อมูลรถ
+      ข้อมูลรถ  จำนวนคน = จำนวนพขร. (คอลัมน์ A) ของแถวแรกที่เป็นรถคันนี้ในหน้า พขร.ประจำรถ"""
+    _, at, ahr, _, acfg = live_master(sh, "assign")
+    an = acfg["LAST_COL"]
+    ac = {k: v - 1 for k, v in acfg["COL"].items()}
+    by_name, cnt_of = {}, {}
+    for r in sh.get(at, f"A{ahr + 1}:{col_letter(an)}", "FORMATTED_VALUE"):
+        r = [str_(x) for x in pad(r, an)]
+        vno, name = r[ac["VNO"]], r[ac["NAME"]]
+        if name and name not in by_name:
+            by_name[name] = (vno, r[ac["SEQ"]])
+        if vno and vno not in cnt_of and "COUNT" in ac:
+            cnt_of[vno] = r[ac["COUNT"]]
+    out = {}
+    V = _sheet_snapshot(sh, "vehicles")
+    vc = {k: v - 1 for k, v in V["cfg"]["COL"].items()}
+    by_vno = {}
+    for r in V["disp"][V["hrow"]:]:
+        vno = str_(r[vc["VNO"]])
+        if vno and vno not in by_vno:
+            by_vno[vno] = (str_(r[vc["VTYPE"]]) if "VTYPE" in vc else "", str_(r[vc["SUPERVISOR"]]))
+    if "COUNT" in vc:
+        out["vehicles"] = (V, {vc["COUNT"]: [cnt_of.get(str_(r[vc["VNO"]]), "") if str_(r[vc["VNO"]]) else ""
+                                              for r in V["disp"][V["hrow"]:]]})
+    P = _sheet_snapshot(sh, "people")
+    pcol = {k: v - 1 for k, v in P["cfg"]["COL"].items()}
+    cols = {pcol[k]: [] for k in ("VTYPE", "VNO", "SEQ", "SUP") if k in pcol}
+    for r in P["disp"][P["hrow"]:]:
+        name = str_(r[pcol["NAME"]])
+        vno, seq = by_name.get(name, ("", "")) if name else ("", "")
+        vt, sup = by_vno.get(vno, ("", "")) if vno else ("", "")
+        for k, v in (("VTYPE", vt), ("VNO", vno), ("SEQ", seq), ("SUP", sup)):
+            if k in pcol:
+                cols[pcol[k]].append(v)
+    out["people"] = (P, cols)
+    return out
+
+
+def _runs_req(sid, row0, col, cells):
+    """[(แถวในชีต, cellData)] ที่ติดกัน -> updateCells ทีละช่วง"""
+    reqs, i = [], 0
+    while i < len(cells):
+        j = i
+        while j + 1 < len(cells) and cells[j + 1][0] == cells[j][0] + 1:
+            j += 1
+        reqs.append({"updateCells": {"range": {"sheetId": sid, "startRowIndex": cells[i][0] - 1, "endRowIndex": cells[j][0],
+                                               "startColumnIndex": col, "endColumnIndex": col + 1},
+                                     "rows": [{"values": [c]} for _, c in cells[i:j + 1]], "fields": "userEnteredValue"}})
+        i = j + 1
+    return reqs
+
+
+def refresh_derived(sh, convert=False, by="ระบบ"):
+    """เขียนค่าที่คำนวณได้ลงชีต (เฉพาะช่องที่ค่าต่างจากเดิม)
+    convert=False: คอลัมน์ที่ยังเป็นสูตรอยู่ = ข้าม (ยังไม่ได้เปลี่ยนเป็นค่า)
+    convert=True : สำรองสูตรทั้งหมดของ 2 ชีตไว้ในชีต "สำรองสูตรเดิม" แล้วเปลี่ยนทุกสูตรเป็นค่า (คอลัมน์ที่คำนวณได้ = ค่าที่คำนวณ)
+    -> {"written": จำนวนช่อง, "formulas": จำนวนสูตรที่เปลี่ยน, "skipped": [คอลัมน์ที่ข้าม]}"""
+    data = derived_values(sh)
+    reqs, backup, skipped, written, nform = [], [], [], 0, 0
+    stamp = now_()
+    for kind, (S, cols) in data.items():
+        title, hrow, sid, form, disp, raw = S["title"], S["hrow"], S["p"]["sheetId"], S["form"], S["disp"], S["raw"]
+        if convert:
+            bad = [f"{col_letter(c + 1)}{r + 1}" for r in range(len(form)) for c in range(S["w"])
+                   if _is_f(form[r][c]) and c not in cols and (ARRAY_FN.search(form[r][c]) or form[r][c].startswith("={"))]
+            if bad:
+                raise AppError(f'ชีต "{title}" มีสูตรแบบหลายช่อง (ARRAYFORMULA) ในคอลัมน์ที่เว็บคำนวณแทนไม่ได้ ที่ '
+                               f'{", ".join(bad[:5])} จึงยังไม่เปลี่ยน')
+            for r in range(len(form)):
+                for c in range(S["w"]):
+                    if not _is_f(form[r][c]):
+                        continue
+                    nform += 1
+                    backup.append([stamp, title, f"{col_letter(c + 1)}{r + 1}", form[r][c], str_(disp[r][c])])
+                    if r >= hrow and c in cols:
+                        continue   # ค่าที่คำนวณ เขียนด้านล่าง
+                    # หัวตารางที่เป็นสูตร เช่น ={"ประเภทรถ";ARRAYFORMULA(...)} -> "ประเภทรถ" · สูตรเดี่ยวอื่น -> ค่าที่แสดงอยู่ตอนนี้
+                    v = str_(disp[r][c]) if r == hrow - 1 else raw[r][c]
+                    reqs += _runs_req(sid, 0, c, [(r + 1, _typed(v))])
+        for c, vals in cols.items():
+            has_f = any(_is_f(form[r][c]) for r in range(len(form)))
+            if has_f and not convert:
+                skipped.append(f"{title}!{col_letter(c + 1)}")
+                continue
+            ch = []
+            for i, v in enumerate(vals):
+                r = hrow + i
+                cur = str_(disp[r][c])
+                cur = "" if cur.startswith("#") else cur
+                if convert and has_f:
+                    # สูตรรายแถว = เขียนทับ · สูตรหลายช่องที่หัวตาราง: เปลี่ยนหัวเป็นข้อความแล้วช่องจะว่างหมด ต้องเขียนค่าที่มี
+                    need = _is_f(form[r][c]) or str_(v) != ""
+                else:
+                    need = cur != str_(v)
+                if need:
+                    ch.append((r + 1, _typed(v)))
+            written += len(ch)
+            reqs += _runs_req(sid, 0, c, ch)
+    if convert and backup:
+        sh.ensure_sheet(FORMULA_BACKUP_SHEET, FORMULA_BACKUP_HEADERS)
+        sh.append(FORMULA_BACKUP_SHEET, backup)
+    sh.batch_update(reqs)
+    return {"written": written, "formulas": nform, "skipped": skipped}
+
+
 def _try_lock(seconds=120):
     return db.execute("update sync_lock set until = now() + make_interval(secs => %s) where id=1 and until < now()",
                       (seconds,)) == 1
@@ -503,6 +650,12 @@ def _try_lock(seconds=120):
 
 def _unlock():
     db.execute("update sync_lock set until = now() - interval '1 minute' where id=1")
+
+
+def apply_removed_log(sh, pl):
+    """ประวัติพนักงานที่ออก -> ชีต "พนักงานที่ลบออก" (แถวในชีตข้อมูลคนเก็บไว้ ใส่วันออกงาน/สถานะแทน)"""
+    sh.ensure_sheet(config.REMOVED_SHEET, config.REMOVED_HEADERS)
+    sh.append(config.REMOVED_SHEET, [pl["row"]])
 
 
 MASTER_OPS = ("master_update", "master_add", "master_delete")
@@ -548,6 +701,8 @@ def flush(time_budget=40, sh=None):
                 elif first["op"] == "master_delete":
                     apply_master_delete(sh, first["payload"])
                     sh.meta(refresh=True)
+                elif first["op"] == "removed_log":
+                    apply_removed_log(sh, first["payload"])
                 else:
                     raise SyncConflict("ไม่รู้จักงาน: " + first["op"])
             except (SheetsError, SyncConflict, Exception) as e:  # noqa: BLE001
@@ -568,13 +723,34 @@ def flush(time_budget=40, sh=None):
             left = db.one("select count(*) as n from sync_queue where done_at is null and op = any(%s)",
                           (list(MASTER_OPS),))["n"]
             if not left:
+                try:   # ชีตไม่มีสูตรแล้ว: อัปเดต เบอร์รถ / พขร. / ประเภทรถ / หัวหน้างาน / จำนวนคน ให้ตรงกับหน้า พขร.ประจำรถ
+                    refresh_derived(sh)
+                except Exception as e:  # noqa: BLE001
+                    err = "ส่งไปชีตแล้ว แต่อัปเดตค่า เบอร์รถ/พขร./หัวหน้างาน/จำนวนคน ไม่สำเร็จ: " + str(e)
                 try:
                     import_masters(sh)
                 except Exception as e:  # noqa: BLE001
-                    err = "ส่งไปชีตแล้ว แต่ดึงข้อมูลคน/รถกลับไม่สำเร็จ: " + str(e)
+                    err = err or "ส่งไปชีตแล้ว แต่ดึงข้อมูลคน/รถกลับไม่สำเร็จ: " + str(e)
     finally:
         _unlock()
     return {"ok": not err, "busy": False, "done": done, "error": err}
+
+
+def refresh_and_import(sh=None, convert=False):
+    """ปุ่ม "อัปเดตค่าในชีต" / cron เที่ยงคืน / เปลี่ยนเป็นค่า (convert): คำนวณค่าแทนสูตรแล้วเขียนลงชีต แล้วดึงรายชื่อกลับ
+    (กรณีมีคนแก้หน้า พขร.ประจำรถ หรือ ข้อมูลรถ ในชีตโดยตรง)"""
+    if db.one("select count(*) as n from sync_queue where done_at is null and op = any(%s)", (list(MASTER_OPS),))["n"]:
+        raise AppError('ยังมีการแก้รายชื่อที่ยังไม่ได้ส่งไปชีต กด "ส่งไปชีตตอนนี้" ก่อน')
+    if not _try_lock():
+        raise AppError("มีการส่งข้อมูลไปชีตอยู่ ลองใหม่อีกครั้งในอีกสักครู่")
+    try:
+        sh = sh or Sheets()
+        r = refresh_derived(sh, convert=convert)
+        if r["written"] or r["formulas"]:
+            import_masters(sh)
+        return r
+    finally:
+        _unlock()
 
 
 def skip_first():

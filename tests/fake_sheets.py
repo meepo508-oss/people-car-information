@@ -38,12 +38,12 @@ class FakeSheet:
         self.row_count = max(len(self.rows), 2)
 
     @staticmethod
-    def mk(v):
+    def mk(v, raw=False):
         if isinstance(v, dict):
             return v
         if v is None or v == "":
             return {}
-        if isinstance(v, str) and v.startswith("="):
+        if isinstance(v, str) and v.startswith("=") and not raw:
             return {"userEnteredValue": {"formulaValue": v}}
         if isinstance(v, (int, float)):
             return {"userEnteredValue": {"numberValue": v}}
@@ -72,8 +72,10 @@ class FakeSheet:
 
 def render(cell, mode):
     uev = cell.get("userEnteredValue") or {}
-    if "formulaValue" in uev:
-        return uev["formulaValue"] if mode == "FORMULA" else "(calc)"
+    if "formulaValue" in uev:   # "_disp" = ผลของสูตร (จำลอง) ถ้าไม่ระบุ = "(calc)"
+        return uev["formulaValue"] if mode == "FORMULA" else cell.get("_disp", "(calc)")
+    if not uev and "_disp" in cell:   # ช่องที่ได้ค่ามาจาก ARRAYFORMULA ด้านบน (ไม่มีค่าของตัวเอง)
+        return cell["_disp"]
     if "stringValue" in uev:
         return uev["stringValue"]
     if "numberValue" in uev:
@@ -132,14 +134,14 @@ class FakeSheets(Sheets):
             sh = self.book[title]
             for i, row in enumerate(vals):
                 for j, v in enumerate(row):
-                    sh.set(r1 + i, c1 + j, FakeSheet.mk(v) if not isinstance(v, str) or v else {})
+                    sh.set(r1 + i, c1 + j, FakeSheet.mk(v, raw) if not isinstance(v, str) or v else {})
 
     def append(self, title, rows):
         sh = self.book[title]
         start = sh.last_row()
         for i, row in enumerate(rows):
             for j, v in enumerate(row):
-                sh.set(start + i, j, FakeSheet.mk(v) if v != "" else {})
+                sh.set(start + i, j, FakeSheet.mk(v, True) if v != "" else {})  # RAW like the real API
 
     def clear(self, title, rng):
         sh = self.book[title]
@@ -220,6 +222,12 @@ class FakeSheets(Sheets):
                     for j, cell in enumerate(row["values"]):
                         r, c = rng["startRowIndex"] + i, rng["startColumnIndex"] + j
                         cur = dict(sh.cell(r, c))
+                        was = (cur.get("userEnteredValue") or {}).get("formulaValue", "")
+                        if "ARRAYFORMULA" in was and "formulaValue" not in (cell.get("userEnteredValue") or {}):
+                            for rr in range(r + 1, len(sh.rows)):   # ลบ ARRAYFORMULA = ค่าที่กระจายลงมาหายไป
+                                if c < len(sh.rows[rr]):
+                                    sh.rows[rr][c] = {k: v for k, v in sh.rows[rr][c].items() if k != "_disp"}
+                        cur.pop("_disp", None)
                         for f in fields:
                             if f == "userEnteredFormat.numberFormat":
                                 if "userEnteredFormat" in cell:

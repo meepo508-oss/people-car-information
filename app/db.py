@@ -68,6 +68,15 @@ create table if not exists people_removed (
   id bigserial primary key,
   at text, by text, code text, name text, vno text, reason text, note text, row_data text
 );
+-- Got 2026-12-18: ลบพนักงาน = เก็บแถวไว้ในชีต (kept) + วันที่มีผล (eff) · slot_done = เอาชื่อออกจากช่อง พขร.ประจำรถ แล้ว
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema()
+                 and table_name = 'people_removed' and column_name = 'eff') then
+    alter table people_removed add column eff text not null default '';
+    alter table people_removed add column slot_done boolean not null default true;
+    alter table people_removed add column kept boolean not null default false;
+  end if;
+end $$;
 -- ประวัติการแก้ไขรายช่อง: เก็บเฉพาะช่องที่ถูกแก้หลังบันทึกครั้งแรก
 -- แก้ทุกครั้ง = เพิ่มบรรทัดใหม่ต่อท้าย (ตั้งแต่ 2026-12-12; ก่อนหน้านั้นคนเดิมแก้ซ้ำ = อัปเดตบรรทัดเดิม n+1)
 create table if not exists edit_history (

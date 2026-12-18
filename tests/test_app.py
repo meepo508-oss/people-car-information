@@ -26,7 +26,7 @@ CARDS = ["TOP", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "FPT"]
 
 def people_sheet():
     hdr = ["ลำดับ", "ทะเบียน", "ประเภทรถ", "เบอร์รถ", "พขร.", "ชื่อ-สกุล", "รหัส", "เบอร์โทร", "SAP", "บัตรประชาชน",
-           *CARDS, "วันเริ่มงาน"]
+           *CARDS, "วันเริ่มงาน", "วันออกงาน", "สถานะพนักงาน"]
     rows = [
         ["หัวเรื่อง"],
         ["=ARRAYFORMULA(ROW(A4:A)-3)"],
@@ -345,12 +345,15 @@ def test_sheet_sorted_or_rows_moved_still_syncs(fake):
     fake.book["ข้อมูลคน"].row_count += 1
     service.add_master_row("admin", "people", "E001", {"5": "ใหม่ มากมาย", "6": "E010"})
     service.update_master_row("admin", "people", 5, "E001", {"7": "081-0000000"})  # เว็บ: E001 ถูกดันไปแถว 5
-    service.delete_master_row("admin", "people", 6, "ชื่อ:มานี มีนา", {"reason": "ลาออก", "code": "มานี มีนา"})   # ไม่มีรหัส = พิมพ์ชื่อ
+    service.delete_master_row("admin", "people", 6, "ชื่อ:มานี มีนา",
+                              {"reason": "ลาออก", "code": "มานี มีนา", "date": "2026-12-01"})   # ไม่มีรหัส = พิมพ์ชื่อ
     flush(fake)
-    assert [x[5:8] for x in fake.get("ข้อมูลคน", "A5:H7")] == [
-        ["ใหม่ มากมาย", "E010"], ["สมชาย ใจดี", "E001", "081-0000000"], ["สมศักดิ์ รักงาน", "E002", "089-9999999"]]
+    assert [x[5:8] for x in fake.get("ข้อมูลคน", "A5:H8")] == [
+        ["ใหม่ มากมาย", "E010"], ["สมชาย ใจดี", "E001", "081-0000000"], ["มานี มีนา"], ["สมศักดิ์ รักงาน", "E002", "089-9999999"]]
+    assert fake.get("ข้อมูลคน", "U7:V7") == [["01/12/2569", "ลาออก"]]      # คนที่ออก: แถวยังอยู่ ใส่วันออกงาน/สถานะ
     p = service.read_master("people")
-    assert p["dataStart"] == 5 and [(x["row"], x["key"]) for x in p["rows"]] == [(5, "E010"), (6, "E001"), (7, "E002")]
+    assert p["dataStart"] == 5 and [(x["row"], x["key"]) for x in p["rows"]] == [
+        (5, "E010"), (6, "E001"), (7, "ชื่อ:มานี มีนา"), (8, "E002")]
 
 
 def _del_cols(sheet, *cols):
@@ -589,48 +592,80 @@ def test_admin_page(client):
     assert client.post("/admin", data={"act": "skip"}).status_code == 400   # ไม่มี csrf
 
 
-INFO = {"reason": "ลาออก", "note": "มีผล 1 ธ.ค.", "code": "E002"}
+INFO = {"reason": "ลาออก", "note": "ย้ายบ้าน", "code": "E002", "date": "2026-12-01"}
 
 
-def test_delete_master_row(fake):
-    # ลบคน: ต้องมีเหตุผล / หมายเหตุ (ถ้า อื่นๆ) / รหัสพนักงานที่ตรง
-    for bad, msg in (({}, "เหตุผล"), ({"reason": "ย้าย", "code": "E002"}, "เหตุผล"),
-                     ({"reason": "อื่นๆ", "code": "E002"}, "หมายเหตุ"), ({"reason": "ลาออก"}, "พิมพ์รหัส"),
-                     ({"reason": "ปลดออก", "code": "E001"}, "ไม่ตรง")):
+def test_remove_person_keeps_row(fake):
+    # Got 2026-12-18: ลบคน = เก็บแถวไว้ ใส่ วันออกงาน (วันที่มีผล, ปี พ.ศ. แบบในชีต) + สถานะพนักงาน + เอาออกจากช่อง พขร.ประจำรถ
+    d = "2026-12-01"
+    for bad, msg in (({}, "วันที่มีผล"), ({"reason": "ลาออก", "code": "E002", "date": "1/12/2026"}, "วันที่มีผล"),
+                     ({"date": d}, "เหตุผล"), ({"reason": "ย้าย", "code": "E002", "date": d}, "เหตุผล"),
+                     ({"reason": "อื่นๆ", "code": "E002", "date": d}, "หมายเหตุ"), ({"reason": "ลาออก", "date": d}, "พิมพ์รหัส"),
+                     ({"reason": "ปลดออก", "code": "E001", "date": d}, "ไม่ตรง")):
         with pytest.raises(service.AppError, match=msg):
             service.delete_master_row("admin", "people", 5, "E002", bad)
-    assert len(service.read_master("people")["rows"]) == 3
     r = service.delete_master_row("admin", "people", 5, "E002", INFO)
-    assert [(x["row"], x["key"]) for x in r["master"]["rows"]] == [(4, "E001"), (5, "ชื่อ:มานี มีนา")]
-    assert db.query("select code, name, vno, reason, note, by from people_removed") == [
-        {"code": "E002", "name": "สมศักดิ์ รักงาน", "vno": "R01", "reason": "ลาออก", "note": "มีผล 1 ธ.ค.", "by": "admin"}]
-    with pytest.raises(service.AppError):   # แถวเปลี่ยนไปแล้ว
+    assert [(x["row"], x["key"]) for x in r["master"]["rows"]] == [(4, "E001"), (5, "E002"), (6, "ชื่อ:มานี มีนา")]
+    c = r["master"]["col"]
+    assert r["master"]["rows"][1]["cells"][c["LEAVE"]] == "01/12/2569" and r["master"]["rows"][1]["cells"][c["ESTATUS"]] == "ลาออก"
+    assert r["eff"] == d and r["freed"] == ["รถ R01 พขร.2"]
+    assert r["removed"][0][3] == "สมศักดิ์ รักงาน" and r["removed"][0][8:] == [d, True]
+    assert db.query("select code, name, vno, reason, note, by, eff, kept, slot_done from people_removed") == [
+        {"code": "E002", "name": "สมศักดิ์ รักงาน", "vno": "R01", "reason": "ลาออก", "note": "วันที่มีผล 01/12/2569 · ย้ายบ้าน",
+         "by": "admin", "eff": d, "kept": True, "slot_done": True}]
+    with pytest.raises(service.AppError, match="ออกแล้ว"):   # ลบซ้ำไม่ได้
         service.delete_master_row("admin", "people", 5, "E002", INFO)
     flush(fake)
     rem = fake.get("พนักงานที่ลบออก", "A1:H")
-    assert rem[0] == config.REMOVED_HEADERS and rem[1][1:7] == ["admin", "E002", "สมศักดิ์ รักงาน", "R01", "ลาออก", "มีผล 1 ธ.ค."]
-    assert fake.get("ข้อมูลคน", "F4:G5") == [["สมชาย ใจดี", "E001"], ["มานี มีนา"]]
-    assert fake.get("ข้อมูลคน", "B5")[0] == ["(calc)"]       # สูตรของแถวที่เลื่อนขึ้นยังอยู่
-    audit = fake.get("ประวัติแก้ไขข้อมูล", "A2:H")
-    assert audit[-1][5] == "(ลบแถว)" and "สมศักดิ์ รักงาน" in audit[-1][6]
+    assert rem[0] == config.REMOVED_HEADERS and rem[1][1:7] == [
+        "admin", "E002", "สมศักดิ์ รักงาน", "R01", "ลาออก", "วันที่มีผล 01/12/2569 · ย้ายบ้าน"]
+    assert fake.get("ข้อมูลคน", "F4:G6") == [["สมชาย ใจดี", "E001"], ["สมศักดิ์ รักงาน", "E002"], ["มานี มีนา"]]   # แถวยังอยู่
+    assert fake.get("ข้อมูลคน", "U5:V5") == [["01/12/2569", "ลาออก"]]
+    assert [x[0] if x else "" for x in fake.get("พขร.ประจำรถ", "F4:F5")] + [""] * 0 in (["สมชาย ใจดี", ""], ["สมชาย ใจดี"])
     p = service.read_master("people")
-    assert [(x["row"], x["key"]) for x in p["rows"]] == [(4, "E001"), (5, "ชื่อ:มานี มีนา")]
+    assert p["rows"][1]["cells"][p["col"]["LEAVE"]] == "01/12/2569"     # ดึงจากชีตกลับมาแล้วยังตรง
 
 
-def test_add_then_delete_in_order(fake):
+def test_remove_person_future_date(fake, monkeypatch):
+    # วันที่มีผลในอนาคต: ยังอยู่ช่องรถจนถึงวันนั้น แล้ว cron / เปิดเว็บ เอาออกให้
+    monkeypatch.setattr(service, "today_", lambda: "2026-12-10")
+    r = service.delete_master_row("admin", "people", 5, "E002", {**INFO, "reason": "อื่นๆ", "note": "ย้ายไปสาขาอื่น", "date": "2026-12-20"})
+    assert r["freed"] == [] and service.apply_due_departures() == []
+    a = service.read_master("assign")
+    assert a["rows"][1]["cells"][a["col"]["NAME"]] == "สมศักดิ์ รักงาน"
+    monkeypatch.setattr(service, "today_", lambda: "2026-12-20")
+    assert service.apply_due_departures() == ["รถ R01 พขร.2"]
+    assert service.apply_due_departures() == []
+    a = service.read_master("assign")
+    assert a["rows"][1]["cells"][a["col"]["NAME"]] == ""
+    flush(fake)
+    assert fake.get("ข้อมูลคน", "U5:V5") == [["20/12/2569", "ออก (ย้ายไปสาขาอื่น)"]]
+
+
+def test_remove_person_needs_leave_columns(fake):
+    hdr = fake.book["ข้อมูลคน"].rows[2]
+    del hdr[-2:]
+    sync.import_all(sh=fake, force=True)
+    with pytest.raises(service.AppError, match="วันออกงาน"):
+        service.delete_master_row("admin", "people", 5, "E002", INFO)
+
+
+def test_add_then_remove_in_order(fake):
     service.add_master_row("admin", "people", "E001", {"5": "ใหม่ มากมาย", "6": "E010"})
     service.delete_master_row("admin", "people", 6, "E002", INFO)     # E002 ถูกดันไปแถว 6
     flush(fake)
-    assert [r[0] if r else "" for r in fake.get("ข้อมูลคน", "G4:G7")] == ["E010", "E001"]
-    assert fake.get("ข้อมูลคน", "F6")[0] == ["มานี มีนา"]
+    assert [r[0] if r else "" for r in fake.get("ข้อมูลคน", "G4:G6")] == ["E010", "E001", "E002"]
+    assert fake.get("ข้อมูลคน", "U6:V6") == [["01/12/2569", "ลาออก"]]
+    assert fake.get("ข้อมูลคน", "F7")[0] == ["มานี มีนา"]
 
 
-def test_delete_conflict_when_sheet_changed(fake):
+def test_remove_conflict_when_sheet_changed(fake):
     service.delete_master_row("admin", "people", 5, "E002", INFO)
     fake.update_values([("'ข้อมูลคน'!G5", [["E999"]])])        # มีคนแก้ในชีตโดยตรง
     r = sync.flush(sh=fake)
-    assert not r["ok"] and "ไม่ลบ" in r["error"]
-    assert fake.get("ข้อมูลคน", "G5")[0] == ["E999"]            # ไม่ลบผิดแถว
+    assert not r["ok"]
+    assert fake.get("ข้อมูลคน", "G5")[0] == ["E999"]
+    assert fake.get("ข้อมูลคน", "U5:V5") in ([], [[]])          # ไม่เขียนลงแถวผิดคน
 
 
 def test_delete_admin_only(client):
@@ -639,10 +674,10 @@ def test_delete_admin_only(client):
     assert not j["ok"] and "ผู้ดูแล" in j["error"]
     client.get("/logout")
     login(client)
-    j = call(client, "deleteMasterRow", "people", 5, "E002").get_json()      # หน้าเว็บเก่าที่ไม่ส่งเหตุผล
-    assert not j["ok"] and "เหตุผล" in j["error"]
+    j = call(client, "deleteMasterRow", "people", 5, "E002").get_json()      # หน้าเว็บเก่าที่ไม่ส่งวันที่/เหตุผล
+    assert not j["ok"] and "วันที่มีผล" in j["error"]
     j = call(client, "deleteMasterRow", "people", 5, "E002", INFO).get_json()
-    assert j["ok"] and len(j["result"]["master"]["rows"]) == 2
+    assert j["ok"] and len(j["result"]["master"]["rows"]) == 3
     # รถ: ลบได้เหมือนเดิม (ไม่ต้องมีเหตุผล) · คอลัมน์ "กลุ่มรถ" อ่านเป็น GROUP
     assert service.read_master("vehicles")["col"]["GROUP"] == 8
 
@@ -1363,3 +1398,88 @@ def test_job_parse_formats():
     assert jobs.plate_norm("กท700-3209") == jobs.plate_norm("700-3209") == "7003209"
     assert jobs.code_norm("63000352.0") == "63000352" and jobs.code_norm("0176151") == "176151"
     assert jobs._merge_note("A / B", ["B", "C"]) == "A / B / C"
+
+
+# ===================== ชีตไม่มีสูตร (Got 2026-12-18 ข้อ 5) =====================
+def _f(formula, disp):
+    return {"userEnteredValue": {"formulaValue": formula}, "_disp": disp}
+
+
+def _sp(disp):          # ช่องที่ได้ค่าจาก ARRAYFORMULA ด้านบน
+    return {"_disp": disp}
+
+
+AF = '={"x";ARRAYFORMULA(XLOOKUP(...))}'
+
+
+@pytest.fixture()
+def fake2():
+    """ชีตแบบของจริง: ข้อมูลคน A/C/U = ARRAYFORMULA ที่หัวตาราง, B = สูตรรายแถว · ข้อมูลรถ J = ARRAYFORMULA, F4 = สูตรเดี่ยว"""
+    ph = [_f(AF, "ประเภทรถ"), "เบอร์รถ", _f(AF, "พขร."), "ชื่อ", "รหัส", "วันออกงาน", "สถานะพนักงาน", _f(AF, "หัวหน้างาน")]
+    prow = [["ข้อมูลคน"], [""], ph,
+            [_sp("10 ล้อ"), _f("=XLOOKUP(D4)", "R01"), _sp("1"), "สมชาย ใจดี", "E001", "", "ปฎิบัตงาน", _sp("หน.เอ")],
+            [_sp("10 ล้อ"), _f("=XLOOKUP(D5)", "R01"), _sp("2"), "สมศักดิ์ รักงาน", "E002", "", "", _sp("หน.เอ")],
+            [_sp("#N/A"), _f("=XLOOKUP(D6)", "#N/A"), _sp("#N/A"), "มานี มีนา", "E003", "", "", _sp("#N/A")]]
+    vh = ["หัวหน้างาน", "เบอร์รถ", "หัว", "หาง", "ประเภท", "ช่อง", "กลุ่มรถ", _f(AF, "จำนวนคน")]
+    vrow = [["ข้อมูลรถ"], [""], vh,
+            ["หน.เอ", "R01", "70-1111", "70-2222", "10 ล้อ", _f("=VLOOKUP(B4,X,26,0)", "4"), "Fleer SR", _sp("2")],
+            ["หน.บี", 302, "70-3333", "-", "6 ล้อ", "", "Fleer SR", _sp("1")]]
+    arow = [[_f(AF, "จำนวนพขร."), "", "", "เบอร์รถ", "พขร.", "ชื่อ"],
+            [_sp("2"), "", "", "R01", 1, "สมชาย ใจดี"],
+            [_sp("2"), "", "", "R01", 2, "สมศักดิ์ รักงาน"],
+            [_sp("1"), "", "", 302, 1, "ใครสักคน"],
+            [_sp("1"), "", "", 302, 2, ""]]
+    with db.conn().cursor() as cur:
+        cur.execute("drop schema public cascade; create schema public;")
+    db._schema_ready = False
+    sh = FakeSheets([FakeSheet(966172745, "ข้อมูลคน", prow), FakeSheet(1959790490, "ข้อมูลรถ", vrow),
+                     FakeSheet(2036449808, "พขร.ประจำรถ", arow)])
+    sync.import_all(sh=sh)
+    return sh
+
+
+def test_derived_skips_formula_columns_until_converted(fake2):
+    r = sync.refresh_derived(fake2)
+    assert r["written"] == 0 and r["formulas"] == 0
+    assert sorted(r["skipped"]) == ["ข้อมูลคน!A", "ข้อมูลคน!B", "ข้อมูลคน!C", "ข้อมูลคน!H", "ข้อมูลรถ!H"]
+    assert fake2.get("ข้อมูลคน", "B4", "FORMULA") == [["=XLOOKUP(D4)"]]       # ยังเป็นสูตรเดิม
+
+
+def test_convert_formulas_to_values(fake2):
+    r = sync.refresh_and_import(fake2, convert=True)
+    assert r["formulas"] == 8 and r["skipped"] == []
+    # ไม่มีสูตรเหลือใน 2 ชีต
+    for t in ("ข้อมูลคน", "ข้อมูลรถ"):
+        assert not any(str(x).startswith("=") for row in fake2.get(t, "A1:H", "FORMULA") for x in row)
+    assert fake2.get("ข้อมูลคน", "A3:H3")[0] == ["ประเภทรถ", "เบอร์รถ", "พขร.", "ชื่อ", "รหัส", "วันออกงาน", "สถานะพนักงาน", "หัวหน้างาน"]
+    assert fake2.get("ข้อมูลคน", "A4:H6") == [
+        ["10 ล้อ", "R01", "1", "สมชาย ใจดี", "E001", "", "ปฎิบัตงาน", "หน.เอ"],
+        ["10 ล้อ", "R01", "2", "สมศักดิ์ รักงาน", "E002", "", "", "หน.เอ"],
+        ["", "", "", "มานี มีนา", "E003"]]                                     # ไม่มีรถประจำ: เดิม #N/A -> ว่าง
+    assert fake2.book["ข้อมูลคน"].cell(3, 2)["userEnteredValue"] == {"numberValue": 1.0}   # ตัวเลขเป็นตัวเลขเหมือนเดิม
+    assert fake2.get("ข้อมูลรถ", "F4:H5") == [["4", "Fleer SR", "2"], ["", "Fleer SR", "1"]]
+    assert fake2.get("ข้อมูลรถ", "H3")[0] == ["จำนวนคน"]
+    bk = fake2.get(sync.FORMULA_BACKUP_SHEET, "A1:E")
+    assert bk[0] == sync.FORMULA_BACKUP_HEADERS and len(bk) == 9
+    assert ["ข้อมูลคน", "B4", "=XLOOKUP(D4)", "R01"] in [x[1:5] for x in bk]
+    assert ["ข้อมูลรถ", "F4", "=VLOOKUP(B4,X,26,0)", "4"] in [x[1:5] for x in bk]
+    # เว็บ: คอลัมน์ที่คำนวณให้ แก้เองไม่ได้
+    p = service.read_master("people")
+    assert p["derivedCols"] == [0, 1, 2, 7] and p["formulaCols"] == []
+    with pytest.raises(service.AppError, match="อัตโนมัติ"):
+        service.update_master_row("admin", "people", 4, "E001", {"1": "R09"})
+    assert service.read_master("vehicles")["derivedCols"] == [7]
+    # ย้าย พขร. ในเว็บ -> ส่งชีตแล้วเติมค่าให้เอง
+    service.assign_driver("admin", 5, "302|2", "มานี มีนา")
+    service.assign_driver("admin", 3, "R01|2", "")
+    flush(fake2)
+    assert fake2.get("ข้อมูลคน", "A5:H6") == [
+        ["", "", "", "สมศักดิ์ รักงาน", "E002"], ["6 ล้อ", "302", "2", "มานี มีนา", "E003", "", "", "หน.บี"]]
+    p = {x["key"]: x["cells"] for x in service.read_master("people")["rows"]}
+    assert p["E003"][:3] == ["6 ล้อ", "302", "2"] and p["E002"][1] == ""
+    # แก้หน้า พขร.ประจำรถ ในชีตโดยตรง -> ปุ่ม "อัปเดตค่าในชีต" / cron
+    fake2.update_values([("'พขร.ประจำรถ'!F3", [["สมศักดิ์ รักงาน"]])])
+    r = sync.refresh_and_import(fake2)
+    assert r["written"] == 4
+    assert fake2.get("ข้อมูลคน", "A5:C5") == [["10 ล้อ", "R01", "2"]]
+    assert sync.refresh_and_import(fake2)["written"] == 0                        # ไม่มีอะไรเปลี่ยน = ไม่เขียน
