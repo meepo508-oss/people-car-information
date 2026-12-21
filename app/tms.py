@@ -662,12 +662,21 @@ def station_code(ref, name, depot):
     return "", ""
 
 
+def _nz(code):
+    """รหัสแบบตัดเลขศูนย์นำหน้า (0000001122 = 1122)"""
+    return _k(code).lstrip("0") or _k(code)
+
+
 def _z30_index(ref, z30):
     """ZOILE30 คอลัมน์ช่วย B รหัสปลายทาง: Ship to อยู่ใน List N / 4 ตัวท้ายอยู่ใน List N / Ship to -> รหัส Z"""
     idx, by_ref = [], {}
+    nzmap = {}
+    for k in ref["dest"]:
+        nzmap.setdefault(_nz(k), k.upper())
     for r in z30:
         st = r[ZI["shipto"]]
-        b = st if _k(st) in ref["dest"] else st[-4:] if _k(st[-4:]) in ref["dest"] else ref["zcode"].get(_k(st), "")
+        b = (st if _k(st) in ref["dest"] else st[-4:] if _k(st[-4:]) in ref["dest"]
+             else nzmap.get(_nz(st)) or ref["zcode"].get(_k(st), ""))     # 1122 = 0000001122 ใน List
         idx.append((b, r))
         if r[ZI["ref"]]:
             by_ref.setdefault(_k(r[ZI["ref"]]), []).append(r)
@@ -680,17 +689,43 @@ def _find_ref(idx, code, dest, plate, vno):
     if not code or not (plate or vno):
         return None, ""
     if plate:
-        want = (code[-4:] + plate).casefold() if dest == FLEET_SR_DEST else (code + plate).casefold()
+        cf, pf = code.casefold(), plate.casefold()
         for b, r in idx:
-            hay = (b + r[ZI["veh"]]).casefold()
-            if (hay == want) if dest == FLEET_SR_DEST else (want in hay):
+            veh = r[ZI["veh"]].casefold()
+            if dest == FLEET_SR_DEST:
+                hit = (b + veh).casefold() == (code[-4:] + plate).casefold()
+            else:       # "*รหัส&ทะเบียน*" = B ลงท้ายด้วยรหัส และ Vehicle ขึ้นต้นด้วยทะเบียน (0000001122 = 1122)
+                hit = (b.casefold().endswith(cf) or _nz(b) == _nz(code)) and veh.startswith(pf)
+            if hit:
                 return r, ""
     pn = plate_norm(plate)
     for b, r in idx:
-        same_code = _k(b) == _k(code) or (dest == FLEET_SR_DEST and _k(b) == _k(code[-4:]))
+        same_code = _nz(b) == _nz(code) or (dest == FLEET_SR_DEST and _k(b) == _k(code[-4:]))
         if same_code and ((pn and plate_norm(r[ZI["veh"]]) == pn) or (vno and vno_from_name(r[ZI["vdesc"]]) == vno)):
             return r, "จับคู่ด้วยทะเบียน/เบอร์รถแบบยืดหยุ่น"
     return None, ""
+
+
+def _guess_by_vehicle(ref, idx, vno, claimed):
+    """ชื่อปั๊มไม่อยู่ใน List: ดู ZOILE30 ของรถคันนี้ ถ้ามีรหัสปลายทางที่ยังไม่มีแถวไหนใช้ เหลือรหัสเดียว = ใช้รหัสนั้น
+    (เช่น "น้ำมันเข้าฟลีตศรีราชา" = 0000001122 ขนส่งศรีราชา)"""
+    if not vno:
+        return ""
+    pl = ref["plate"].get(_k(vno))
+    head = plate_norm(pl[0]) if pl and pl[0] else ""
+    left = {}
+    for b, r in idx:
+        if not b or _nz(b) in claimed:
+            continue
+        if (head and plate_norm(r[ZI["veh"]]) == head) or vno_from_name(r[ZI["vdesc"]]) == vno:
+            left.setdefault(_nz(b), b)
+    if len(left) != 1:
+        return ""
+    b = next(iter(left.values()))
+    for k in ref["dest"]:          # เขียนรหัสแบบใน List (เช่น 0000001122)
+        if _nz(k) == _nz(b):
+            return k.upper()
+    return b.upper()
 
 
 def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
@@ -698,6 +733,14 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
     overrides = overrides or {}
     default_load = _combine(d, hm)
     idx, by_ref = _z30_index(ref, z30)
+    found, claimed = {}, {}         # รหัสที่หาได้ของทุกจุดก่อน -> ใช้เดารหัสของชื่อที่ไม่อยู่ใน List
+    for p in pump:
+        for h, name in enumerate(p["dests"], 1):
+            okey = f"{p['depot']}|{p['seq']}|{h}"
+            ov = str_(overrides.get(okey)).upper()
+            found[okey] = (ov, "พิมพ์เอง") if ov else station_code(ref, name, p["depot"])
+            if found[okey][0]:
+                claimed.setdefault(_k(p["vno"]), set()).add(_nz(found[okey][0]))
     rows = []
     for p in pump:
         load = parse_when(p["tload"], d) or default_load
@@ -715,7 +758,12 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
             row = _row("station", rnd, f"S:{p['depot']}|{p['seq']}")
             row.update(seq=h, vno=p["vno"], n1=p["n1"], n2=p["n2"], load=_fmt(load), okey=okey, pname=name,
                        pump=f"{p['depot']} {p['seq']}", prow=p["row"])
-            code, how = (str_(overrides.get(okey)).upper(), "พิมพ์เอง") if str_(overrides.get(okey)) else station_code(ref, name, p["depot"])
+            code, how = found[okey]
+            if not code:
+                code = _guess_by_vehicle(ref, idx, p["vno"], claimed.get(_k(p["vno"]), set()))
+                if code:
+                    how = f"ไม่พบชื่อ \"{name}\" ใน List — เดารหัสจาก ZOILE30 ของรถคันนี้ (เช็คอีกที)"
+                    claimed.setdefault(_k(p["vno"]), set()).add(_nz(code))
             row["code"] = code
             if not code:
                 _iss(row, "code", f"ไม่พบชื่อปั๊ม \"{name}\" ในแท็บ List (คอลัมน์ O) — พิมพ์รหัสเอง")
@@ -743,7 +791,7 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
             q = [0.0] * 6                           # SUMIFS(Delivery Qty, Reference, Ship to มีรหัสนี้, ผลิตภัณฑ์)
             for r in by_ref.get(_k(row["ref"]), []) if row["ref"] else []:
                 pi = _pidx(r[ZI["mat"]])
-                if pi is not None and _k(code) in _k(r[ZI["shipto"]]):
+                if pi is not None and _nz(code) in _k(r[ZI["shipto"]]):
                     q[pi] += r[ZI["qty"]] or 0
             row["q"] = [round(x, 3) for x in q]
             row["total"] = round(sum(q), 3)

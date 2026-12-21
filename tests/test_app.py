@@ -1647,3 +1647,32 @@ def test_tms_helpers():
     assert tms.parse_when(46377.75, "x") == datetime(2026, 12, 21, 18, 0) and tms.parse_when("", "x") is None
     assert tms._hm("8:00") == "08:00" and tms._hm("25:00") == "" and tms.car_key(" No. 639 ") == "NO639"
     assert tms._plus(datetime(2026, 12, 22, 8), 0.7916666666666666) == datetime(2026, 12, 23, 3, 0)
+
+
+def test_tms_station_guess_by_vehicle():
+    """ชื่อปั๊มที่ไม่อยู่ใน List (เช่น "น้ำมันเข้าฟลีตศรีราชา") -> เดารหัสจาก ZOILE30 ของรถคันนั้นที่ยังไม่มีแถวไหนใช้
+    + รหัสที่มีเลขศูนย์นำหน้า (0000001122) จับคู่ ZOILE30 ได้ทั้งแบบ 1122 และ 0000001122"""
+    from app import tms
+    from tests import tms_fixture as F
+    lst = F.list_rows() + [F.lrow(N="0000001122", O="ขนส่งศรีราชา", P="Fleet SR"),
+                           F.lrow(N="0000001101", O="คลังแม่กลอง", P="Fleet SR")]
+    ref = tms.parse_ref(lst, [], [], [], [])
+    kind, z30 = tms.parse_zoile_rows([F.Z30_HEAD] + F.z30_rows())
+    assert kind == "z30"
+    extra = [""] * len(F.Z30_HEAD)
+    extra[1], extra[4], extra[5], extra[13], extra[17] = "S401", "กท70-0007", "PTGLG-W0640(LP)/FVM/กท70-0007", "Z08200", "22.12.2026"
+    extra[30], extra[32], extra[33], extra[39], extra[41], extra[42] = "R401", "D10", "1122", "10", "PT MAX DIESEL", 41000
+    _, z30x = tms.parse_zoile_rows([F.Z30_HEAD] + F.z30_rows() + [extra])
+    pump = tms.parse_pump([["คลัง"], ["Fleet SR", 1, "22/12/2026 10:00", "22/12/2026 14:00", "น้ำมันเข้าฟลีตศรีราชา", 640, "ทดสอบ หก"],
+                           ["LP", 1, "22/12/2026 17:00", "24/12/2026 3:10", "ลำพูน2+สันทราย4", 640, "ทดสอบ หก"]])
+    rows = tms.build_station(ref, pump, z30x, F.D, "1", "08:00")
+    r = rows[0]
+    assert (r["code"], r["dest"], r["depot"], r["ref"], r["total"]) == ("0000001122", "ขนส่งศรีราชา", "Fleet SR", "R401", 41000)
+    assert r["iss"]["code"][0] == "warn" and "เดารหัส" in r["iss"]["code"][1]
+    assert [x["code"] for x in rows[1:]] == ["SE87", "SE88"] and all(x["ref"] == "R400" for x in rows[1:])
+    # ไม่มีรหัสเหลือ (รถคันนี้ใช้ครบแล้ว) = ไม่เดา ให้พิมพ์เอง
+    rows = tms.build_station(ref, pump, z30, F.D, "1", "08:00")
+    assert rows[0]["code"] == "" and rows[0]["iss"]["code"][0] == "bad"
+    # พิมพ์ 1122 เองก็จับคู่ได้เหมือนกัน
+    rows = tms.build_station(ref, pump, z30x, F.D, "1", "08:00", {"Fleet SR|1|1": "1122"})
+    assert (rows[0]["ref"], rows[0]["total"]) == ("R401", 41000)
