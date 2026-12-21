@@ -10,6 +10,10 @@ SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "15Jm8Z8MJXNbYW6hSZxIS9UXE6lwy
 # ชีต STD. (รายชื่อสถานี + พิกัด) สำหรับแท็บ เช็คการพ่วง — บัญชีบริการต้องมีสิทธิ์อ่าน
 STATION_SHEET_ID = os.environ.get("STATION_SHEET_ID", "17eElzJqwew3E71-xkXg_s8z57HvL1KtuFPkoeCfueNY")
 STATION_GID = int(os.environ.get("STATION_GID", "0"))
+# แท็บ TMS (Got 2026-12-21): ชีต "Planning Upload Template" (List / STD.Time / ตารางงานปั๊ม / ZOILE) และชีต B100 (Data_All)
+# บัญชีบริการต้องมีสิทธิ์อ่านทั้ง 2 ชีต
+PLAN_SHEET_ID = os.environ.get("PLAN_SHEET_ID", "1FA6xb5sOYi743U_aYpv-9PUxTnetbSqhIznTDSHBd7g")
+B100_SHEET_ID = os.environ.get("B100_SHEET_ID", "1qg81SOVDeBbiZLWpyafwCCKSi8Dn-ucQOrv4e8xyqMg")
 HEADER_ROW = 3        # แถวหัวตาราง
 DATA_START_ROW = 4    # แถวแรกของข้อมูล
 
@@ -137,6 +141,12 @@ def user_list():
 def dash_only_users():
     """ผู้ใช้ที่เห็นแค่หน้าแดชบอร์ดรถ"""
     return set(_parse_users(DASH_USERS)) - set(_parse_users(APP_USERS))
+
+
+def tms_users():
+    """ยูสที่เห็นแท็บ TMS (ตั้งใน TMS_USERS "ชื่อ,ชื่อ2" ได้ / ไม่ตั้ง = Got) เทียบแบบไม่สนตัวเล็ก/ใหญ่"""
+    names = [x for x in (_env_group("TMS_USERS") or "Got").split(",") if x.strip()]
+    return {" ".join(x.split()).casefold() for x in names}
 
 
 def admins():

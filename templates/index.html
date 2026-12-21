@@ -32,6 +32,7 @@
       <button data-tab="assign"><span class="ic" aria-hidden="true">🔄</span>พขร.ประจำรถ</button>
       <button data-tab="jobs"><span class="ic" aria-hidden="true">📤</span>อัพงานการทำงาน รถ/คน</button>
       <button data-tab="route"><span class="ic" aria-hidden="true">🛣️</span>เช็คการพ่วง</button>
+      {% if tms %}<button data-tab="tms" title="วางแผนงานขนส่ง (แทนชีต Planning Upload Template) · เห็นเฉพาะยูสที่ได้รับสิทธิ์"><span class="ic" aria-hidden="true">🧭</span>TMS</button>{% endif %}
     </nav>
   </header>
 
@@ -228,6 +229,44 @@
         <div id="rtOut"></div>
       </div>
     </section>
+    {% if tms %}
+    <!-- ============ TMS: วางแผนงานขนส่ง (แทนชีต Planning Upload Template · เห็นเฉพาะยูสที่ได้รับสิทธิ์) ============ -->
+    <section id="tab-tms" class="hidden">
+      <div class="tms-steps">
+        <div class="card tms-step">
+          <div class="tms-h"><span class="tms-n">1</span><h3>วันที่โหลด + รอบงาน</h3></div>
+          <div class="tms-row">
+            <input type="date" id="tmsDate" aria-label="วันที่โหลด">
+            <button type="button" class="btn sm" data-tmsday="0">วันนี้</button>
+            <button type="button" class="btn sm" data-tmsday="1">พรุ่งนี้</button>
+          </div>
+          <div class="tms-row"><span class="muted">รอบงาน</span>
+            <div class="rt-seg" id="tmsRound"><button type="button" data-r="1" class="on">รอบ 1</button><button type="button" data-r="2">รอบ 2</button></div></div>
+          <details class="tms-times"><summary>เวลาโหลด (เหมือนช่อง B3 ในแท็บ Upload)</summary>
+            <label>โอนคลัง <input type="time" id="tmsT-transfer" value="08:00"></label>
+            <label>B100 <input type="time" id="tmsT-b100" value="08:00"></label>
+            <label>ปั๊ม <input type="time" id="tmsT-station" value="08:00"> <small class="muted">ใช้เมื่อตารางงานปั๊มไม่มี "เวลาถึงไทยออยล์"</small></label>
+          </details>
+        </div>
+        <div class="card tms-step jobpick" id="tmsDrop">
+          <div class="tms-h"><span class="tms-n">2</span><h3>ข้อมูลที่ใช้</h3>
+            <button type="button" class="btn sm" id="tmsRef" title="ดึงแท็บ List / STD.Time ทั้ง 3 แท็บจากชีต Planning ใหม่ (ระบบดึงให้เองถ้าเก่าเกิน 12 ชม.)">↻ ดึงข้อมูลอ้างอิงใหม่</button></div>
+          <div id="tmsData" class="tms-data muted">กำลังโหลด…</div>
+          <div class="tms-row">
+            <label class="btn primary jfile">📂 อัพไฟล์ ZOILE12 / ZOILE30<input type="file" id="tmsFiles" multiple accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+            <button type="button" class="btn" id="tmsPull" title="ใช้ข้อมูลในแท็บ ZOILE12 / ZOILE30 ของชีต Planning (กรณีนำเข้าในชีตไว้แล้ว)">⬇ ดึง ZOILE จากชีต Planning</button>
+          </div>
+          <div class="muted tms-hint">เลือกได้หลายไฟล์พร้อมกัน / ลากไฟล์มาวางตรงนี้ · ระบบดูหัวตารางเองว่าเป็น ZOILE12 หรือ ZOILE30 · <b>อัพใหม่ = แทนของเดิม</b> (ไม่ต่อท้าย ยอดไม่เบิ้ล)</div>
+        </div>
+        <div class="card tms-step tms-go">
+          <div class="tms-h"><span class="tms-n">3</span><h3>สร้างแผนงาน</h3></div>
+          <div class="muted tms-hint">โอนคลัง (ZOILE12+30) · ปั๊ม (ตารางงานปั๊ม) · B100 (Data_All) · แผน TMS — ตารางงานปั๊ม และงาน B100 อ่านจากชีตล่าสุดทุกครั้งที่กด</div>
+          <button type="button" class="btn primary tms-big" id="tmsBuild">⚙️ สร้างแผนงาน</button>
+        </div>
+      </div>
+      <div id="tmsOut"></div>
+    </section>
+    {% endif %}
   </main>
 
   <div class="savebar hidden" id="saveBar">

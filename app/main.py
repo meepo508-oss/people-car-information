@@ -5,11 +5,12 @@ import secrets
 import traceback
 from datetime import timedelta
 from functools import wraps
+from urllib.parse import quote
 
 from flask import (Flask, Response, abort, jsonify, redirect, render_template, request, session,
                    url_for)
 
-from . import config, jobs, routecheck, service, sync
+from . import config, jobs, routecheck, service, sync, tms
 from .service import AppError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -90,7 +91,8 @@ def logout():
 @app.route("/")
 @login_required
 def index():
-    return render_template("index.html", user=current_user(), admin=is_admin(), dash_only=is_dash_only())
+    return render_template("index.html", user=current_user(), admin=is_admin(), dash_only=is_dash_only(),
+                           tms=tms.allowed(current_user()) and not is_dash_only())
 
 
 # ===================== API (เดิมคือ google.script.run) =====================
@@ -127,6 +129,12 @@ API = {
         jobs.move_upload_date, _u(), src, dst, pre, kinds or ["v"], dry is not False),
     "getStations": lambda: routecheck.get_stations(_u()),
     "reloadStations": lambda: routecheck.reload_stations(_u()),
+    # แท็บ TMS (เฉพาะยูสใน TMS_USERS ตรวจสิทธิ์ใน tms.*)
+    "tmsState": lambda: tms.state(_u()),
+    "tmsReloadRef": lambda: tms.reload_ref(_u()),
+    "tmsUploadZoile": lambda files: tms.upload_zoile(_u(), files),
+    "tmsPullZoile": lambda: tms.pull_zoile(_u()),
+    "tmsBuild": lambda d, rnd, times=None, ov=None: tms.build(_u(), d, rnd, times or {}, ov or {}),
 }
 
 
@@ -246,6 +254,43 @@ def table_xlsx():
         return Response(str(e), status=400, mimetype="text/plain")
     return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": 'attachment; filename="table.xlsx"'})
+
+
+def _xlsx_response(data, name):
+    return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": tms.disposition(name), "X-File-Name": quote(name)})
+
+
+@app.post("/api/tms.xlsx")
+@login_required
+def tms_xlsx():
+    """แท็บ TMS: ไฟล์ Template 27 คอลัมน์ (yyyy-MM-dd_งานขนส่ง..._รอบN.xlsx) จากแถวที่เลือกบนหน้าเว็บ"""
+    if is_dash_only() or not tms.allowed(current_user()):
+        abort(403)
+    j = request.get_json(silent=True)
+    if not isinstance(j, dict):
+        return Response("ต้องส่งเป็น JSON", status=400, mimetype="text/plain")
+    try:
+        data, name = tms.template_xlsx(j.get("kind"), j.get("date"), j.get("round"), j.get("rows"))
+    except AppError as e:
+        return Response(str(e), status=400, mimetype="text/plain")
+    return _xlsx_response(data, name)
+
+
+@app.post("/api/tms-depot.xlsx")
+@login_required
+def tms_depot_xlsx():
+    """แท็บ TMS: ไฟล์ Depot_dd-MM-yyyy_HH-mm.xlsx (10 คอลัมน์ ข้อความ) สำหรับนำเข้า TMS"""
+    if is_dash_only() or not tms.allowed(current_user()):
+        abort(403)
+    j = request.get_json(silent=True)
+    if not isinstance(j, dict):
+        return Response("ต้องส่งเป็น JSON", status=400, mimetype="text/plain")
+    try:
+        data, name = tms.depot_xlsx(j.get("rows"))
+    except AppError as e:
+        return Response(str(e), status=400, mimetype="text/plain")
+    return _xlsx_response(data, name)
 
 
 # ===================== หน้าผู้ดูแล =====================

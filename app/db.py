@@ -111,6 +111,11 @@ create table if not exists job_items (
   by text not null default '', at text not null default '',
   primary key (date, jtype, jround, kind, key)
 );
+-- แท็บ TMS: ข้อมูลอ้างอิงจากชีต Planning ('ref') + ZOILE12 / ZOILE30 ที่อัพล่าสุด ('z12' / 'z30' แทนของเดิมทุกครั้ง)
+create table if not exists tms_store (
+  k text primary key, at text not null default '', by text not null default '',
+  info jsonb not null default '{}', data jsonb not null
+);
 create table if not exists sync_queue (
   id bigserial primary key,
   op text not null,

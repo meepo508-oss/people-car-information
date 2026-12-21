@@ -1,0 +1,1043 @@
+"""แท็บ TMS (Got 2026-12-21): วางแผนงานขนส่งในเว็บ แทนชีต "Planning Upload Template" + Apps Script
+
+ทำตามลอจิกเดิมของชีต (อ่านจากสูตร/สคริปต์จริง 2026-12-21 สรุปไว้ใน project-files/planning-upload-template/logic.md)
+1. ข้อมูลอ้างอิง = แท็บ List / STD.Time:โอนคลัง / STD.Time:สถานี / STD.Time:B100 ของชีต Planning
+   ดึงมาเก็บในตาราง tms_store (เก่าเกิน 12 ชม. ดึงใหม่ให้เอง หรือกด ↻)
+2. ZOILE12 / ZOILE30 (ไฟล์จาก SAP): อัพในเว็บ = แทนของเดิมทุกครั้ง (ชีตเดิมวางต่อท้าย ลืมล้างแล้วยอดเบิ้ล)
+   หรือดึงจากแท็บ ZOILE12 / ZOILE30 ในชีต Planning
+3. สร้างแผน
+   - โอนคลัง = ZOILE12 + ZOILE30 (แท็บซ่อน "โอนคลัง" + loadTransferData)
+   - ปั๊ม (สถานี) = ตารางงานปั๊ม: แยกปลายทางที่คั่นด้วย + เป็นจุดส่ง แล้วหารหัสสถานีจาก List ให้เอง
+     (ในชีตเดิมทีมต้องพิมพ์ ลำดับเที่ยว / ลำดับปลายทาง / รหัสปลายทาง เอง) + loadStationData
+   - B100 = ชีต Data_All ตามวันที่โหลด (แท็บซ่อน "B100" + loadB100Data)
+4. ไฟล์ Excel 27 คอลัมน์ ชื่อเดิม yyyy-MM-dd_งานขนส่ง..._รอบN.xlsx (ส่งต่อเข้าแท็บอัพงานได้เลย)
+   + แผน TMS (waypoint) + ไฟล์ Depot_dd-MM-yyyy_HH-mm.xlsx (TMS.gs)
+เห็นได้เฉพาะยูสใน TMS_USERS (ค่าเริ่มต้น Got)
+"""
+import io
+import re
+from datetime import date, datetime, timedelta
+from urllib.parse import quote
+
+from psycopg.types.json import Jsonb
+
+from . import config, db
+from .jobs import _date as any_date
+from .jobs import _decode, _hnorm, plate_norm
+from .service import TZ, AppError, now_, str_, validate_date
+from .sheets import Sheets, SheetsError
+
+KINDS = ("transfer", "station", "b100")
+TYPE = {"transfer": "โอนคลัง", "station": "สถานี", "b100": "B100"}
+FILE_LABEL = {"transfer": "งานขนส่งโอนคลัง", "station": "งานขนส่งสถานี", "b100": "งานขนส่งB100"}
+# ชื่อผลิตภัณฑ์ใน ZOILE30 (Material Desc) -> 6 คอลัมน์ DIESEL ... ULG ในไฟล์
+PRODUCTS = ["PT MAX DIESEL", "PT MAX DIESEL B20", "PT MAX GASOHOL E20", "PT MAX GASOHOL 91", "PT MAX GASOHOL 95", "PT MAX ULG"]
+HEADERS = ["ประเภทงาน", "รอบงาน", "Reference No.", "วันที่เวลาโหลด (Planned)", "ต้นทาง", "วันที่เวลาจัดส่ง (Planned)",
+           "ลำดับปลายทาง", "รหัสปลายทาง", "ปลายทาง", "คลังรับผิดชอบ", "เบอร์รถ", "ทะเบียนหัว", "ทะเบียนหาง",
+           "ชื่อพขร. 1", "ชื่อพขร. 2", "รหัสพขร. 1", "รหัสพขร. 2", "เบอร์โทรพขร. 1", "เบอร์โทรพขร. 2", "จำนวนพขร.",
+           "DIESEL", "DIESEL B20", "GASOHOL E20", "GASOHOL 91", "GASOHOL 95", "ULG", "รวมยอดขน"]
+DEPOT_HEADERS = ["TripName", "LicenseNo", "DriverName", "Sequence", "WaypointCode", "WaypointName",
+                 "PlanArrivalDate", "PlanArrivalTime", "PlanDepartureDate", "PlanDepartureTime"]
+NEXT_DROP_MIN = 2 * 60 + 45      # ปลายทางถัดไป = เวลาส่งจุดก่อน + 2:45 (สูตร G5+TIME(2,45,0))
+REF_MAX_AGE_MIN = 12 * 60
+FLEET_SR_DEST = "PTG-ขนส่งศรีราชา"  # สูตร D ของงานสถานี: ปลายทางนี้ใช้ 4 ตัวท้ายของรหัส แบบตรงตัว
+DEFAULT_TIME = "08:00"
+MAX_UPLOAD = 3 * 1024 * 1024     # ไฟล์รวมต่อครั้ง (ส่งแบบ base64 ต้องไม่เกินที่ Vercel รับ ~4.5 MB)
+MAX_ROWS_OUT = 3000
+EPOCH = datetime(1899, 12, 30)
+# TMS.gs: ระยะห่างระหว่างจุด / จุดจบงาน / เวลาอยู่ที่ปลายทาง (งานสถานี)
+GAP_MIN, FINAL_GAP_MIN, FINAL_DUR_MIN, DEST_DUR_MIN, RULE_DUR_MIN = 2, 2, 5, 60, 60
+FINAL_NAME = "จุดจบงาน"
+TITLE_RE = re.compile(r"^\s*(นางสาว|นาง|นาย|น\.\s*ส\.|ว่าที่\s*ร\.\s*ต\.|mrs\.?|mr\.?|ms\.?|miss)\s*", re.I)
+
+
+# ===================== สิทธิ์ =====================
+def allowed(user):
+    u = " ".join(str_(user).split()).casefold()
+    return bool(u) and u in config.tms_users()
+
+
+def _guard(user):
+    if not allowed(user):
+        raise AppError("แท็บ TMS เปิดได้เฉพาะยูสที่ได้รับสิทธิ์")
+
+
+# ===================== ตัวช่วย =====================
+def _t(v):
+    """ค่าในเซลล์ -> ข้อความ (11000367.0 -> "11000367", ช่องว่างซ้อน -> 1 ช่อง)"""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, float):
+        return str(int(v)) if v.is_integer() else str(v)
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, datetime):
+        return v.strftime("%Y-%m-%d %H:%M")
+    return re.sub(r"\s+", " ", str(v).replace("\xa0", " ")).strip()
+
+
+def _k(v):
+    """คีย์ค้นหาแบบ XLOOKUP ของชีต (ตรงตัว ไม่สนตัวเล็ก/ใหญ่)"""
+    return _t(v).casefold()
+
+
+def strip_title(s):
+    s = _t(s)
+    r = TITLE_RE.sub("", s, count=1).strip()
+    return r or s
+
+
+def _nk(v):
+    """คีย์ชื่อคนแบบยืดหยุ่น: ตัดคำนำหน้า + ช่องว่างทั้งหมด"""
+    return re.sub(r"\s+", "", strip_title(v)).casefold()
+
+
+def _num(v):
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = _t(v).replace(",", "")
+    try:
+        return float(s) if s else None
+    except ValueError:
+        return None
+
+
+def _at(r, i):
+    return r[i] if i < len(r) else None
+
+
+def _col(letters):
+    n = 0
+    for ch in letters:
+        n = n * 26 + ord(ch) - 64
+    return n - 1
+
+
+def _sortkey(v):
+    """เรียงแบบ SORT ของชีต: ตัวเลขก่อน แล้วค่อยข้อความ"""
+    n = _num(v)
+    return (0, n, "") if n is not None and re.fullmatch(r"[\d.,\s]+", _t(v)) else (1, 0, _k(v))
+
+
+def _fmt(dt):
+    return dt.strftime("%Y-%m-%d %H:%M") if dt else ""
+
+
+def _pdt(s):
+    """"YYYY-MM-DD HH:MM" -> datetime หรือ None"""
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})", str_(s))
+    if not m:
+        return None
+    try:
+        return datetime(int(m[1]), int(m[2]), int(m[3]), int(m[4]), int(m[5]))
+    except ValueError:
+        return None
+
+
+def _hm(s):
+    """เวลา "8:00" / "08:00" / "0800" -> "08:00" ("" = อ่านไม่ได้)"""
+    m = re.match(r"^\s*(\d{1,2})\s*[:.]?\s*(\d{2})\s*$", str_(s))
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        return ""
+    return f"{int(m[1]):02d}:{m[2]}"
+
+
+def _combine(d, hm):
+    h, m = (hm or DEFAULT_TIME).split(":")
+    y, mo, dd = map(int, d.split("-"))
+    return datetime(y, mo, dd, int(h), int(m))
+
+
+def _plus(dt, days):
+    """เวลา + จำนวนวัน (เศษของวันจากชีต) ปัดเป็นนาที (0.7916666 วัน = 19:00 ไม่ใช่ 18:59)"""
+    return dt + timedelta(minutes=round(days * 1440))
+
+
+def _serial(dt):
+    return (dt - EPOCH).days if isinstance(dt, datetime) else (dt - EPOCH.date()).days
+
+
+def parse_when(v, d, after=None):
+    """เวลาในตารางงานปั๊ม -> datetime
+    รับ "21/12/2026 17:00" / "21/12/2569 3:10" / เลขวันที่ของชีต / "17:00" (ใช้วันที่ d ถ้าก่อน after = วันถัดไป)"""
+    if v is None or v == "":
+        return None
+    if isinstance(v, datetime):
+        return v.replace(second=0, microsecond=0)
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if 30000 <= v < 80000:
+            return _plus(EPOCH, float(v))
+        return None
+    s = _t(v)
+    m = re.match(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(?:\s+|\s*,\s*)(\d{1,2})[:.](\d{2})", s)
+    if m:
+        y = int(m[3])
+        y = y + 2000 if y < 100 else y - 543 if y > 2400 else y
+        try:
+            return datetime(y, int(m[2]), int(m[1]), int(m[4]), int(m[5]))
+        except ValueError:
+            return None
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})", s)
+    if m:
+        try:
+            return datetime(int(m[1]), int(m[2]), int(m[3]), int(m[4]), int(m[5]))
+        except ValueError:
+            return None
+    hm = _hm(s[:5]) if re.match(r"^\d{1,2}[:.]\d{2}(?::\d{2})?$", s) else ""
+    if hm:
+        dt = _combine(d, hm)
+        if after and dt < after:
+            dt += timedelta(days=1)
+        return dt
+    return None
+
+
+def split_names(driver):
+    """Driver name ใน ZOILE30 "นายก ข/นายค ง" -> ("ก ข", "ค ง")  ตัดคำนำหน้าให้ (ชีตเดิมตัด 3 ตัวอักษรตายตัว)"""
+    parts = [strip_title(x) for x in _t(driver).split("/")]
+    parts = [x for x in parts if x]
+    return (parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
+
+
+def vno_from_name(s):
+    """เบอร์รถจากชื่อรถใน SAP: "PTGLG-T0640(FLEET)กท700-3210/..." -> "640" (3 ตัวก่อนวงเล็บ เหมือน MID(P,FIND("(")-3,3))"""
+    s = _t(s)
+    i = s.find("(")
+    if i < 3:
+        return ""
+    x = s[i - 3:i]
+    return str(int(x)) if x.isdigit() else ""
+
+
+def car_key(v):
+    """normCarKey_ ใน TMS.gs"""
+    return re.sub(r"[\s.]", "", _t(v)).upper()
+
+
+def _pidx(mat):
+    k = _k(mat)
+    for i, p in enumerate(PRODUCTS):
+        if k == p.casefold():
+            return i
+    return None
+
+
+def _iss(row, field, msg, level="bad"):
+    old = row["iss"].get(field)
+    if old and old[0] == "bad" and level != "bad":
+        return
+    row["iss"][field] = [level, (old[1] + " · " if old else "") + msg]
+
+
+# ===================== ข้อมูลอ้างอิง (ชีต Planning) =====================
+def parse_ref(list_rows, std_tr, std_st_codes, std_st_vals, std_b):
+    """แท็บต่างๆ ของชีต Planning -> ตารางค้นหา (ตำแหน่งคอลัมน์ตายตัวตามสูตรในชีต)
+    list_rows = List!A1:AQ (แสดงผล) · std_* = ค่าดิบ (เวลาเป็นเศษของวัน)"""
+    c = {x: _col(x) for x in ("C", "D", "E", "F", "G", "H", "I", "J", "K", "N", "O", "P", "X", "Y", "Z", "AA",
+                             "AC", "AD", "AE", "AG", "AH", "AK", "AL", "AN", "AO", "AP", "AQ")}
+    g = lambda r, x: _t(_at(r, c[x]))  # noqa: E731
+    ref = {"vendor": {}, "area": {}, "origin": {}, "zcode": {}, "dest": {}, "byname": {}, "byname2": {}, "depotOf": {},
+           "people": {}, "peopleN": {}, "plate": {}, "short": {}, "lic": {}, "rules": {}, "g30": "",
+           "stdT": {}, "stdS": {}, "stdB": {}}
+    for i, r in enumerate(list_rows[1:], start=2):
+        if g(r, "C"):
+            ref["vendor"].setdefault(_k(g(r, "C")), g(r, "D"))          # เลข Vendor -> ตั๋ว
+        if g(r, "F"):
+            ref["area"].setdefault(_k(g(r, "F")), g(r, "E"))            # รหัสต้นทาง (3 ตัวแรกของ Route) -> พื้นที่
+            ref["origin"].setdefault(_k(g(r, "F")), g(r, "G"))          # -> ต้นทาง
+        if g(r, "H"):
+            ref["zcode"].setdefault(_k(g(r, "H")), g(r, "I"))           # Ship to -> รหัส Z
+        if g(r, "J"):
+            ref["depotOf"].setdefault(_k(g(r, "J")), g(r, "K"))         # คลังปลายทาง -> คลังรับผิดชอบ (B100)
+        if g(r, "N"):
+            ref["dest"].setdefault(_k(g(r, "N")), [g(r, "O"), g(r, "P")])
+            if g(r, "O"):
+                ref["byname"].setdefault(_k(g(r, "O")), []).append([g(r, "N"), g(r, "P")])
+                ref["byname2"].setdefault(re.sub(r"\s+", "", _k(g(r, "O"))), []).append([g(r, "N"), g(r, "P")])
+        if g(r, "X"):
+            ref["people"].setdefault(_k(g(r, "X")), [g(r, "Y"), g(r, "Z")])
+            ref["peopleN"].setdefault(_nk(g(r, "X")), [g(r, "Y"), g(r, "Z")])
+        if g(r, "AC"):
+            ref["plate"].setdefault(_k(g(r, "AC")), [g(r, "AD"), g(r, "AE")])
+        if g(r, "AG"):
+            ref["short"].setdefault(_k(g(r, "AG")), g(r, "AH"))
+        if g(r, "AK") and g(r, "AL"):
+            ref["lic"][car_key(g(r, "AK"))] = g(r, "AL")                  # TMS.gs ใช้ Map.set = แถวล่างทับแถวบน
+        seq = _num(g(r, "AN"))
+        if g(r, "AO") and seq is not None and g(r, "AP"):
+            dur = _num(g(r, "AQ"))
+            ref["rules"][f"{_k(g(r, 'AO'))}|{int(seq)}"] = [g(r, "AP"), int(dur) if dur and dur > 0 else RULE_DUR_MIN]
+        if i == 30:
+            ref["g30"] = g(r, "G")                                       # ต้นทาง B100 = List!G30 (PPPGreen)
+    ref["g30"] = ref["g30"] or "PPPGreen"
+    for r in std_tr[1:]:                                                 # A คีย์ (คน+ต้นทาง+คลัง) / Q ชม. / R เวลา (วัน)
+        if _t(_at(r, 0)):
+            v, q = _num(_at(r, 17)), _num(_at(r, 16))
+            days = v if v is not None else (q / 24 if q is not None else None)
+            if days is not None:
+                ref["stdT"].setdefault(_k(_at(r, 0)), days)
+    heads = [_k(x) for x in (std_st_vals[0] if std_st_vals else [])]
+    for i, code in enumerate(std_st_codes[1:], start=1):                # B PlantCode / AT:AV TOP NK LLK
+        k = _k(_at(code, 0))
+        if not k or k in ref["stdS"]:
+            continue
+        vals = std_st_vals[i] if i < len(std_st_vals) else []
+        m = {h: _num(_at(vals, j)) for j, h in enumerate(heads) if h and _num(_at(vals, j)) is not None}
+        if m:
+            ref["stdS"][k] = m
+    for r in std_b[1:]:                                                  # B ปลายทาง / H ชม. / W เวลา (วัน)
+        if _t(_at(r, 1)):
+            w, h = _num(_at(r, 22)), _num(_at(r, 7))
+            days = w if w is not None else (h / 24 if h is not None else None)
+            if days is not None:
+                ref["stdB"].setdefault(_k(_at(r, 1)), days)
+    ref["counts"] = {"dest": len(ref["dest"]), "people": len(ref["people"]), "plates": len(ref["plate"]),
+                     "rules": len(ref["rules"]), "stdT": len(ref["stdT"]), "stdS": len(ref["stdS"]), "stdB": len(ref["stdB"])}
+    return ref
+
+
+def _sheet_err(e, what):
+    msg = str(e)
+    if "(403)" in msg or "(404)" in msg:
+        return AppError(f"อ่าน{what}ไม่ได้: บัญชีบริการยังไม่มีสิทธิ์ดูชีตนี้ — เปิดชีต > แชร์ > ใส่อีเมล "
+                        f"{config.service_account_email() or 'ของบัญชีบริการ'} แล้วเลือก \"ผู้มีสิทธิ์อ่าน\" (Viewer)")
+    return AppError(f"อ่าน{what}ไม่ได้: {msg}")
+
+
+def _plan_sheet(sh=None):
+    try:
+        return sh or Sheets(config.PLAN_SHEET_ID)
+    except SheetsError as e:
+        raise _sheet_err(e, "ชีต Planning")
+
+
+def reload_ref(user, sh=None):
+    """ดึง List / STD.Time ทั้ง 3 แท็บจากชีต Planning มาเก็บใหม่"""
+    _guard(user)
+    sh = _plan_sheet(sh)
+    a1 = Sheets.a1
+    try:
+        lst, = sh.batch_get([a1("List", "A1:AQ")], "FORMATTED_VALUE")
+        tr, stc, stv, b1 = sh.batch_get([a1("STD.Time:โอนคลัง", "A1:R"), a1("STD.Time:สถานี", "B1:B"),
+                                         a1("STD.Time:สถานี", "AT1:AV"), a1("STD.Time:B100", "A1:W")], "UNFORMATTED_VALUE")
+    except SheetsError as e:
+        raise _sheet_err(e, "ชีต Planning (List / STD.Time)")
+    ref = parse_ref(lst, tr, stc, stv, b1)
+    if not ref["dest"]:
+        raise AppError("แท็บ List ในชีต Planning ไม่มีรหัสปลายทาง (คอลัมน์ N) — ตรวจว่าชีตยังเป็นรูปแบบเดิม")
+    _save("ref", ref, ref["counts"], user)
+    return state(user)
+
+
+def _save(k, data, info, user):
+    db.execute("insert into tms_store (k, at, by, info, data) values (%s,%s,%s,%s,%s) "
+               "on conflict (k) do update set at=excluded.at, by=excluded.by, info=excluded.info, data=excluded.data",
+               (k, now_(), user, Jsonb(info), Jsonb(data)))
+
+
+def _load(k):
+    r = db.one("select at, data from tms_store where k=%s", (k,))
+    return (r["data"], str_(r["at"])) if r else (None, "")
+
+
+def _age_min(at):
+    try:
+        t = datetime.strptime(str_(at)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ)
+    except ValueError:
+        return 10 ** 6
+    return max(0, int((datetime.now(TZ) - t).total_seconds() // 60))
+
+
+def _ref_for_build(user, sh, notes):
+    ref, at = _load("ref")
+    if ref is None or _age_min(at) > REF_MAX_AGE_MIN:
+        try:
+            reload_ref(user, sh)
+            ref, at = _load("ref")
+        except AppError as e:
+            if ref is None:
+                raise
+            notes.append(f"ดึงข้อมูลอ้างอิงใหม่ไม่ได้ ใช้ของเดิม ({at[:16]}): {e}")
+    return ref
+
+
+# ===================== ZOILE12 / ZOILE30 =====================
+Z12_COLS = {"ship": "SHIPMENTNO", "vendor": "VENDOR", "vname": "VEHICLENAME"}
+Z30_COLS = {"ship": "SHIPMENTNO", "veh": "VEHICLE", "vdesc": "VEHICLEDESCRIPTION", "driver": "DRIVERNAME",
+            "route": "ROUTE", "ref": "REFERENCE", "shipto": "SHIPTO", "mat": "MATERIALDESC", "qty": "DELIVERYQTY",
+            "deliv": "DELIVERY", "item": "DELIVERYITEM", "pdate": "PLANNEDLOADSTARTDATE"}
+Z30_ORDER = list(Z30_COLS)          # แถวที่เก็บ: [ship, veh, vdesc, driver, route, ref, shipto, mat, qty, deliv, item, pdate]
+ZI = {k: i for i, k in enumerate(Z30_ORDER)}
+
+
+def parse_zoile_rows(rows):
+    """แถวจากไฟล์ / แท็บ ZOILE -> ("z12" | "z30" | None, แถวย่อ)  หาแถวหัวตารางจากชื่อหัว (15 แถวแรก)"""
+    for i, r in enumerate(rows[:15]):
+        h = [_hnorm(x) for x in r]
+        pos = {}
+        for j, x in enumerate(h):
+            if x and x not in pos:
+                pos[x] = j
+        if all(x in pos for x in ("SHIPMENTNO", "REFERENCE", "MATERIALDESC", "DELIVERYQTY")):
+            kind, cols, order = "z30", Z30_COLS, Z30_ORDER
+        elif all(x in pos for x in ("SHIPMENTNO", "VEHICLENAME", "VENDOR")):
+            kind, cols, order = "z12", Z12_COLS, list(Z12_COLS)
+        else:
+            continue
+        out = []
+        for r2 in rows[i + 1:]:
+            r2 = list(r2)
+            vals = []
+            for k in order:
+                j = pos.get(cols[k])
+                v = _at(r2, j) if j is not None else None
+                vals.append(_num(v) or 0 if k == "qty" else any_date(v) if k == "pdate" else _t(v))
+            if not vals[0] or _hnorm(vals[0]) == "SHIPMENTNO":
+                continue    # แถวว่าง / หัวตารางซ้ำ
+            out.append(vals)
+        return kind, out
+    return None, None
+
+
+def parse_zoile_xlsx(raw):
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception:  # noqa: BLE001
+        raise AppError("ไม่ใช่ไฟล์ Excel (.xlsx) หรือไฟล์เสีย")
+    try:
+        for ws in wb.worksheets:
+            kind, rows = parse_zoile_rows([list(r) for r in ws.iter_rows(values_only=True)])
+            if kind:
+                return kind, rows
+        return None, None
+    finally:
+        wb.close()
+
+
+def _dedupe(rows):
+    seen, out = set(), []
+    for r in rows:
+        t = tuple(r)
+        if t not in seen:
+            seen.add(t)
+            out.append(r)
+    return out
+
+
+def _zinfo(kind, rows, names, src):
+    info = {"n": len(rows), "files": names[:10], "src": src}
+    if kind == "z30":
+        ds = sorted({r[ZI["pdate"]] for r in rows if r[ZI["pdate"]]})
+        info["dates"] = [ds[0], ds[-1]] if ds else []
+        info["refs"] = len({r[ZI["ref"]] for r in rows if r[ZI["ref"]]})
+    else:
+        info["ships"] = len({r[0] for r in rows})
+    return info
+
+
+def _store_zoile(user, found, names, src):
+    for kind in ("z12", "z30"):
+        if kind in found:
+            rows = _dedupe(found[kind])
+            _save(kind, rows, _zinfo(kind, rows, names.get(kind, []), src), user)
+
+
+def upload_zoile(user, files):
+    """อัพไฟล์ ZOILE12 / ZOILE30 (หลายไฟล์ได้) -> แทนข้อมูลเดิมของชนิดนั้นทั้งหมด (ไม่วางต่อท้ายแบบชีตเดิม)"""
+    _guard(user)
+    if not isinstance(files, list) or not files:
+        raise AppError("ยังไม่ได้เลือกไฟล์")
+    found, names, total = {}, {}, 0
+    for f in files[:10]:
+        name, raw = _decode(f)
+        total += len(raw)
+        if total > MAX_UPLOAD:
+            raise AppError("ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์ หรือใช้ปุ่ม \"ดึงจากชีต Planning\"")
+        kind, rows = parse_zoile_xlsx(raw)
+        if not kind:
+            raise AppError(f'ไฟล์ "{name}" ไม่ใช่ ZOILE12 / ZOILE30 (ไม่พบหัวตาราง Shipment No. + Reference / Vehicle Name)')
+        found.setdefault(kind, []).extend(rows)
+        names.setdefault(kind, []).append(name)
+    _store_zoile(user, found, names, "ไฟล์")
+    return state(user)
+
+
+def pull_zoile(user, sh=None):
+    """ดึงแท็บ ZOILE12 / ZOILE30 จากชีต Planning (กรณีทีมยังนำเข้าในชีตเหมือนเดิม)"""
+    _guard(user)
+    sh = _plan_sheet(sh)
+    try:
+        z12, z30 = sh.batch_get([Sheets.a1("ZOILE12", "A1:AJ"), Sheets.a1("ZOILE30", "A1:AW")], "FORMATTED_VALUE")
+    except SheetsError as e:
+        raise _sheet_err(e, "แท็บ ZOILE12 / ZOILE30")
+    found, names = {}, {}
+    for kind, rows, title in (("z12", z12, "ZOILE12"), ("z30", z30, "ZOILE30")):
+        k, out = parse_zoile_rows(rows)
+        found[kind] = out if k == kind else []
+        names[kind] = ["แท็บ " + title]
+    _store_zoile(user, found, names, "ชีต Planning")
+    return state(user)
+
+
+def state(user):
+    _guard(user)
+    rows = {r["k"]: r for r in db.query("select k, at, by, info from tms_store")}
+
+    def meta(k):
+        r = rows.get(k)
+        return {"at": str_(r["at"])[:16], "by": r["by"], "ageMin": _age_min(r["at"]), **(r["info"] or {})} if r else None
+    return {"ref": meta("ref"), "z12": meta("z12"), "z30": meta("z30"),
+            "today": datetime.now(TZ).strftime("%Y-%m-%d"),
+            "sheetUrl": f"https://docs.google.com/spreadsheets/d/{config.PLAN_SHEET_ID}/edit",
+            "sa": config.service_account_email()}
+
+
+# ===================== สร้างแผน =====================
+def _row(kind, rnd, trip):
+    return {"kind": kind, "type": TYPE[kind], "round": rnd, "trip": trip, "tripNo": 0, "ref": "", "load": "",
+            "origin": "", "deliver": "", "seq": 1, "code": "", "dest": "", "depot": "", "vno": "", "head": "", "tail": "",
+            "n1": "", "n2": "", "c1": "", "c2": "", "p1": "", "p2": "", "nd": "",
+            "q": [None] * 6 if kind == "b100" else [0] * 6, "total": 0, "iss": {}}
+
+
+def _person(ref, name):
+    return ref["people"].get(_k(name)) or ref["peopleN"].get(_nk(name))
+
+
+def _fill_vp(ref, row):
+    """ทะเบียน (List AC:AE ตามเบอร์รถ) + รหัส / เบอร์โทร พขร. (List X:Z ตามชื่อ) + จำนวน พขร."""
+    if row["vno"]:
+        pl = ref["plate"].get(_k(row["vno"]))
+        if pl:
+            row["head"], row["tail"] = pl
+        else:
+            _iss(row, "head", f"ไม่พบเบอร์รถ {row['vno']} ในข้อมูลอัพงาน (List AC)", "warn")
+    for i in (1, 2):
+        nm = row[f"n{i}"]
+        if not nm:
+            continue
+        p = _person(ref, nm)
+        if p:
+            row[f"c{i}"], row[f"p{i}"] = p
+            if not p[0]:
+                _iss(row, f"n{i}", "ชื่อนี้ไม่มีรหัสพนักงานในข้อมูลคน", "warn")
+        else:
+            _iss(row, f"n{i}", "ไม่พบชื่อในข้อมูลคน (ชีตเดิมจะขึ้น Check ที่รหัส)", "warn")
+    row["nd"] = (1 if row["n1"] else 0) + (1 if row["n2"] else 0) if row["vno"] else ""
+    if row["vno"] and not row["nd"]:
+        _iss(row, "n1", "ไม่มีชื่อ พขร.", "warn")
+
+
+def _number_trips(rows):
+    """ลำดับเที่ยว (+1 เมื่อ Reference เปลี่ยน) เหมือนคอลัมน์ C / AC ของชีต"""
+    n, prev = 0, None
+    for r in rows:
+        key = r["ref"] or r["trip"]
+        if key != prev:
+            n += 1
+            prev = key
+        r["tripNo"] = n
+
+
+def build_transfer(ref, z12, z30, d, rnd, hm):
+    """งานโอนคลัง: แท็บซ่อน "โอนคลัง" (ZOILE12 + ZOILE30) + loadTransferData"""
+    load = _combine(d, hm)
+    first, drv, sums = {}, {}, {}
+    for r in z30:
+        s = r[ZI["ship"]]
+        first.setdefault(s, r)
+        if r[ZI["ref"]]:
+            drv.setdefault(_k(r[ZI["ref"]]), r[ZI["driver"]])
+        p = _pidx(r[ZI["mat"]])
+        if p is not None:
+            sums.setdefault(s, [0.0] * 6)[p] += r[ZI["qty"]] or 0
+    trip3, seen = [], set()
+    for r in z12:                                   # SORT(UNIQUE(Shipment, Vendor, Vehicle Name), Vendor, Shipment)
+        t = (r[0], r[1], r[2])
+        if t[0] and t not in seen:
+            seen.add(t)
+            trip3.append(t)
+    trip3.sort(key=lambda t: (_sortkey(t[1]), _sortkey(t[0])))
+    uniq, grp = [], {}
+    for s, v, vn in trip3:
+        z = first.get(s)
+        if not z or not z[ZI["ref"]]:
+            continue                                # FILTER(... Reference <> "")
+        shipto = z[ZI["shipto"]]
+        zc = "Z" + shipto[-2:]
+        key = (v, vn, z[ZI["ref"]], z[ZI["route"]], zc)
+        if key not in uniq:
+            uniq.append(key)
+        g = grp.setdefault((_k(z[ZI["ref"]]), _k(zc)), [0.0] * 6)
+        for i, x in enumerate(sums.get(s, [0.0] * 6)):
+            g[i] += x
+    rows, cnt = [], {}
+    for v, vn, rf, route, zc in uniq:
+        row = _row("transfer", rnd, "T:" + rf)
+        row.update(ref=rf, load=_fmt(load), code=zc)
+        dst = ref["dest"].get(_k(zc))
+        if dst:
+            row["dest"], row["depot"] = dst
+        else:
+            _iss(row, "dest", f"ไม่พบรหัส {zc} ในแท็บ List (คอลัมน์ N)")
+        ticket = ref["vendor"].get(_k(v), "")
+        area = ref["area"].get(_k(route[:3]), "")
+        row["origin"] = "-".join(x for x in (ticket, area) if x)
+        if not ticket:
+            _iss(row, "origin", f"ไม่พบเลข Vendor {v or '(ว่าง)'} ในแท็บ List (คอลัมน์ C)", "warn")
+        if not area:
+            _iss(row, "origin", f"ไม่พบรหัสต้นทาง {route[:3] or '(ว่าง)'} ในแท็บ List (คอลัมน์ F)", "warn")
+        row["vno"] = vno_from_name(vn)
+        if not row["vno"]:
+            _iss(row, "vno", f"อ่านเบอร์รถจาก Vehicle Name ไม่ได้: {vn or '(ว่าง)'}")
+        row["n1"], row["n2"] = split_names(drv.get(_k(rf), ""))
+        _fill_vp(ref, row)
+        q = grp.get((_k(rf), _k(zc)), [0.0] * 6)
+        row["q"] = [round(x, 3) for x in q]
+        row["total"] = round(sum(q), 3)
+        if not row["total"]:
+            _iss(row, "total", "ยอดขนเป็น 0 (ชื่อผลิตภัณฑ์ใน ZOILE30 ไม่ตรง 6 ชนิด?)", "warn")
+        cnt[rf] = cnt.get(rf, 0) + 1
+        row["seq"] = cnt[rf]                        # COUNTIF($D$6:D6, D6)
+        rows.append(row)
+    prev = None
+    for row in rows:                                # G: จุดแรก = โหลด + STD / จุดถัดไป = แถวบน + 2:45
+        if row["seq"] == 1:
+            short = ref["short"].get(_k(row["dest"]))
+            key = f"{row['nd']}{row['origin']}{short or ''}"
+            days = ref["stdT"].get(_k(key)) if short else None
+            dlv = _plus(load, days) if days is not None else None
+            if dlv is None:
+                why = f"ไม่พบชื่อคลัง {row['dest']} ในแท็บ List (คอลัมน์ AG)" if not short else \
+                    f"ไม่พบเวลามาตรฐาน \"{key}\" ในแท็บ STD.Time:โอนคลัง"
+                _iss(row, "deliver", why)
+        else:
+            dlv = prev + timedelta(minutes=NEXT_DROP_MIN) if prev else None
+            if dlv is None:
+                _iss(row, "deliver", "จุดก่อนหน้าไม่มีเวลาส่ง")
+        row["deliver"] = _fmt(dlv)
+        prev = dlv
+    _number_trips(rows)
+    return rows
+
+
+def parse_pump(rows):
+    """ตารางงานปั๊ม (A คลัง, B ลำดับ, C เวลาถึงไทยออยล์, D เวลาถึงปั๊ม, E ปลายทาง A+B, F เบอร์รถ, G/H ชื่อ)
+    ข้ามแถวหัวข้อของแต่ละคลัง (ลำดับไม่ใช่ตัวเลข)"""
+    out = []
+    for n, r in enumerate(rows[1:], start=2):
+        depot, seq = _t(_at(r, 0)), _t(_at(r, 1))
+        if not depot or not re.fullmatch(r"\d+(\.0+)?", seq):
+            continue
+        dests = [x.strip() for x in _t(_at(r, 4)).split("+")]
+        out.append({"row": n, "depot": depot, "seq": str(int(float(seq))), "tload": _at(r, 2), "tpump": _at(r, 3),
+                    "dests": [x for x in dests if x], "raw": _t(_at(r, 4)), "vno": _t(_at(r, 5)),
+                    "n1": _t(_at(r, 6)), "n2": _t(_at(r, 7))})
+    return out
+
+
+def station_code(ref, name, depot):
+    """ชื่อปั๊มในตารางงานปั๊ม -> (รหัส, วิธีที่หาเจอ) จาก List O -> N (มีหลายรหัส = เลือกที่คลังรับผิดชอบตรงกับคลังในตาราง)"""
+    def pick(c):
+        for code, dp in c:
+            if _k(dp) == _k(depot):
+                return code
+        return c[0][0]
+    c = ref["byname"].get(_k(name))
+    if c:
+        return pick(c), ""
+    c = ref["byname2"].get(re.sub(r"\s+", "", _k(name)))
+    if c:
+        return pick(c), "เทียบชื่อแบบไม่สนช่องว่าง"
+    base = re.sub(r"\(.*?\)|\?", "", name).strip()
+    if base and base != name:
+        c = ref["byname"].get(_k(base)) or ref["byname2"].get(re.sub(r"\s+", "", _k(base)))
+        if c:
+            return pick(c), f"ตัดวงเล็บออก ({base})"
+    return "", ""
+
+
+def _z30_index(ref, z30):
+    """ZOILE30 คอลัมน์ช่วย B รหัสปลายทาง: Ship to อยู่ใน List N / 4 ตัวท้ายอยู่ใน List N / Ship to -> รหัส Z"""
+    idx, by_ref = [], {}
+    for r in z30:
+        st = r[ZI["shipto"]]
+        b = st if _k(st) in ref["dest"] else st[-4:] if _k(st[-4:]) in ref["dest"] else ref["zcode"].get(_k(st), "")
+        idx.append((b, r))
+        if r[ZI["ref"]]:
+            by_ref.setdefault(_k(r[ZI["ref"]]), []).append(r)
+    return idx, by_ref
+
+
+def _find_ref(idx, code, dest, plate, vno):
+    """Reference ของจุดส่ง: สูตร D = MATCH("*"&รหัส&ทะเบียนหัว&"*", ZOILE30 B&G) / ไม่เจอ = เทียบทะเบียนแบบตัดตัวย่อจังหวัด
+    หรือเบอร์รถใน Vehicle Description"""
+    if not code or not (plate or vno):
+        return None, ""
+    if plate:
+        want = (code[-4:] + plate).casefold() if dest == FLEET_SR_DEST else (code + plate).casefold()
+        for b, r in idx:
+            hay = (b + r[ZI["veh"]]).casefold()
+            if (hay == want) if dest == FLEET_SR_DEST else (want in hay):
+                return r, ""
+    pn = plate_norm(plate)
+    for b, r in idx:
+        same_code = _k(b) == _k(code) or (dest == FLEET_SR_DEST and _k(b) == _k(code[-4:]))
+        if same_code and ((pn and plate_norm(r[ZI["veh"]]) == pn) or (vno and vno_from_name(r[ZI["vdesc"]]) == vno)):
+            return r, "จับคู่ด้วยทะเบียน/เบอร์รถแบบยืดหยุ่น"
+    return None, ""
+
+
+def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
+    """งานปั๊ม (สถานี): 1 แถวในตารางงานปั๊ม = 1 เที่ยว, ปลายทางคั่น + = จุดส่งตามลำดับ (loadStationData)"""
+    overrides = overrides or {}
+    default_load = _combine(d, hm)
+    idx, by_ref = _z30_index(ref, z30)
+    rows = []
+    for p in pump:
+        load = parse_when(p["tload"], d) or default_load
+        first_dlv = parse_when(p["tpump"], d, after=load)
+        if not p["dests"]:
+            row = _row("station", rnd, f"S:{p['depot']}|{p['seq']}")
+            row.update(load=_fmt(load), vno=p["vno"], n1=p["n1"], n2=p["n2"], pump=f"{p['depot']} {p['seq']}", prow=p["row"])
+            _iss(row, "dest", "ไม่มีปลายทางในตารางงานปั๊ม")
+            _fill_vp(ref, row)
+            rows.append(row)
+            continue
+        prev = None
+        for h, name in enumerate(p["dests"], 1):
+            okey = f"{p['depot']}|{p['seq']}|{h}"
+            row = _row("station", rnd, f"S:{p['depot']}|{p['seq']}")
+            row.update(seq=h, vno=p["vno"], n1=p["n1"], n2=p["n2"], load=_fmt(load), okey=okey, pname=name,
+                       pump=f"{p['depot']} {p['seq']}", prow=p["row"])
+            code, how = (str_(overrides.get(okey)).upper(), "พิมพ์เอง") if str_(overrides.get(okey)) else station_code(ref, name, p["depot"])
+            row["code"] = code
+            if not code:
+                _iss(row, "code", f"ไม่พบชื่อปั๊ม \"{name}\" ในแท็บ List (คอลัมน์ O) — พิมพ์รหัสเอง")
+            elif how and how != "พิมพ์เอง":
+                _iss(row, "code", how, "warn")
+            dst = ref["dest"].get(_k(code)) if code else None
+            if dst:
+                row["dest"], row["depot"] = dst
+            elif code:
+                _iss(row, "code", f"ไม่พบรหัส {code} ในแท็บ List (คอลัมน์ N)")
+            _fill_vp(ref, row)
+            if not row["vno"]:
+                _iss(row, "vno", "ไม่มีเบอร์รถในตารางงานปั๊ม")
+            z, how = _find_ref(idx, code, row["dest"], row["head"], row["vno"])
+            if z:
+                row["ref"] = z[ZI["ref"]]
+                if how:
+                    _iss(row, "ref", how, "warn")
+                route = (by_ref.get(_k(row["ref"])) or [z])[0][ZI["route"]]
+                row["origin"] = ref["origin"].get(_k(route[:3]), "")
+                if not row["origin"]:
+                    _iss(row, "origin", f"ไม่พบรหัสต้นทาง {route[:3] or '(ว่าง)'} ในแท็บ List (คอลัมน์ F)")
+            elif code and (row["head"] or row["vno"]):
+                _iss(row, "ref", "ไม่พบใน ZOILE30 (รหัสปลายทาง + ทะเบียนหัว)")
+            q = [0.0] * 6                           # SUMIFS(Delivery Qty, Reference, Ship to มีรหัสนี้, ผลิตภัณฑ์)
+            for r in by_ref.get(_k(row["ref"]), []) if row["ref"] else []:
+                pi = _pidx(r[ZI["mat"]])
+                if pi is not None and _k(code) in _k(r[ZI["shipto"]]):
+                    q[pi] += r[ZI["qty"]] or 0
+            row["q"] = [round(x, 3) for x in q]
+            row["total"] = round(sum(q), 3)
+            if row["ref"] and not row["total"]:
+                _iss(row, "total", "ยอดขนเป็น 0", "warn")
+            if h == 1:
+                dlv, src = first_dlv, "ตารางงานปั๊ม"
+                if dlv is None:
+                    days = (ref["stdS"].get(_k(code)) or {}).get(_k(row["origin"]))
+                    dlv = _plus(load, days) if days is not None and row["origin"] else None
+                    src = "STD.Time:สถานี"
+                    if dlv is None:
+                        _iss(row, "deliver", "ไม่มีเวลาถึงปั๊มในตาราง และไม่พบเวลามาตรฐานในแท็บ STD.Time:สถานี "
+                             f"(รหัส {code or '-'} ต้นทาง {row['origin'] or '-'})")
+                row["dsrc"] = src
+            else:
+                dlv = prev + timedelta(minutes=NEXT_DROP_MIN) if prev else None
+                row["dsrc"] = "+2:45"
+            row["deliver"] = _fmt(dlv)
+            prev = dlv
+            rows.append(row)
+    _number_trips(rows)
+    return rows
+
+
+def b100_rows_for(rows, d):
+    """แถว Data_All (A:W ค่าดิบ) ของวันที่โหลด d ที่มี REF เรียงแบบแท็บซ่อน B100 (วันส่ง, เวลาส่ง, ปลายทาง, เบอร์รถ)"""
+    want = _serial(date.fromisoformat(d))
+    out = []
+    for r in rows:
+        n = _num(_at(r, 0))
+        if n is None or int(n) != want or not _t(_at(r, 4)):
+            continue
+        out.append(list(r))
+    big = float("inf")
+    out.sort(key=lambda r: (_num(_at(r, 2)) if _num(_at(r, 2)) is not None else big,
+                            _num(_at(r, 3)) if _num(_at(r, 3)) is not None else big, _k(_at(r, 6)), _sortkey(_at(r, 7))))
+    return out
+
+
+def build_b100(ref, data, d, rnd, hm):
+    """งาน B100 (loadB100Data): 1 REF = 1 เที่ยว 1 จุดส่ง, ต้นทาง = List!G30, เวลาส่ง = โหลด + STD.Time:B100"""
+    load = _combine(d, hm)
+    rows = []
+    for n, r in enumerate(data, 1):
+        row = _row("b100", rnd, f"B:{n}")
+        row.update(ref=_t(_at(r, 4)), load=_fmt(load), origin=ref["g30"], dest=_t(_at(r, 6)), vno=_t(_at(r, 7)),
+                   n1=_t(_at(r, 8)), n2=_t(_at(r, 9)))
+        c = ref["byname"].get(_k(row["dest"]))
+        row["code"] = c[0][0] if c else ""
+        if not row["code"]:
+            _iss(row, "code", "ไม่พบชื่อปลายทางในแท็บ List (คอลัมน์ O) — ในชีตเดิมแถวนี้จะไม่ถูกส่งออก")
+        row["depot"] = ref["depotOf"].get(_k(row["dest"]), "")
+        _fill_vp(ref, row)
+        qty = _num(_at(r, 22)) or 0
+        row["total"] = qty
+        days = ref["stdB"].get(_k(row["dest"]))
+        if days is None:
+            _iss(row, "deliver", f"ไม่พบปลายทาง {row['dest']} ในแท็บ STD.Time:B100")
+        row["deliver"] = _fmt(_plus(load, days)) if days is not None else ""
+        rows.append(row)
+    _number_trips(rows)
+    return rows
+
+
+def build_tms(ref, rows):
+    """แผน TMS (TMS.gs): 1 Reference = 1 Trip ตามลำดับแถว / ลานจอด + โรงจ่ายต้นทาง (กฎ Seq1/2 ใน List)
+    / ปลายทาง (สถานี = ทุกจุด +60 นาที, B100 = กฎ Seq3/4 ของปลายทาง) / จุดจบงาน
+    ต่างจากเดิม: ต้นทาง/ปลายทางที่ไม่มีกฎ = ข้ามเที่ยวนั้นแล้วแจ้ง (เดิมหยุดทั้งรายงาน), เวลาอยู่ในจุด = List AQ (เดิมใช้ 60 เสมอ)"""
+    trips, order = {}, []
+    for i, r in enumerate(rows):
+        if not r.get("ref"):
+            continue
+        if r["ref"] not in trips:
+            trips[r["ref"]] = []
+            order.append(r["ref"])
+        trips[r["ref"]].append((i, r))
+    out, skipped = [], []
+    rule = lambda name, seq: ref["rules"].get(f"{_k(name)}|{seq}")  # noqa: E731
+
+    def push(tref, r0, lic, seq, name, arr, dep):
+        out.append({"trip": tref, "tkey": r0["trip"], "kind": r0["kind"], "lic": lic, "seq": seq, "name": name,
+                    "arr": _fmt(arr), "dep": _fmt(dep), "dip": "", "stay": int((dep - arr).total_seconds() // 60)})
+    for tref in order:
+        items = sorted(trips[tref], key=lambda x: (x[1]["seq"], x[0]))
+        r0 = items[0][1]
+        load = _pdt(r0["load"])
+        if not r0["origin"] or not load:
+            skipped.append([tref, r0["trip"], "ไม่มีต้นทาง / วันที่เวลาโหลด"])
+            continue
+        r1, r2 = rule(r0["origin"], 1), rule(r0["origin"], 2)
+        if not r1 or not r2:
+            skipped.append([tref, r0["trip"], f"ไม่พบกฎ Seq 1/2 ของต้นทาง \"{r0['origin']}\" ในแท็บ List (AN:AQ)"])
+            continue
+        lic = ref["lic"].get(car_key(r0["vno"]), "")
+        dests = [r for _, r in items if r["dest"]]
+        if r0["kind"] == "b100":
+            miss = [r["dest"] for r in dests if not (rule(r["dest"], 3) and rule(r["dest"], 4))]
+            if miss:
+                skipped.append([tref, r0["trip"], f"ไม่พบกฎ Seq 3/4 ของปลายทาง \"{miss[0]}\" ในแท็บ List (AN:AQ)"])
+                continue
+        if not dests:
+            skipped.append([tref, r0["trip"], "ไม่มีปลายทาง"])
+            continue
+        notime = [r["dest"] for r in dests if not _pdt(r["deliver"])]
+        if notime:      # ส่งครึ่งเที่ยวเข้า TMS ไม่ได้ -> ข้ามทั้งเที่ยวแล้วแจ้ง
+            skipped.append([tref, r0["trip"], f"ปลายทาง \"{notime[0]}\" ยังไม่มีเวลาส่ง"])
+            continue
+        start = len(out)
+        seq = 1
+        dep1 = load + timedelta(minutes=r1[1])
+        push(tref, r0, lic, seq, r1[0], load, dep1)
+        arr2 = dep1 + timedelta(minutes=GAP_MIN)
+        dep2 = arr2 + timedelta(minutes=r2[1])
+        push(tref, r0, lic, seq + 1, r2[0], arr2, dep2)
+        seq += 2
+        last = None
+        for r in dests:
+            arr = _pdt(r["deliver"])
+            if r0["kind"] == "b100":
+                r3, r4 = rule(r["dest"], 3), rule(r["dest"], 4)
+                dep3 = arr + timedelta(minutes=r3[1])
+                push(tref, r0, lic, seq, r3[0], arr, dep3)
+                arr4 = dep3 + timedelta(minutes=GAP_MIN)
+                dep4 = arr4 + timedelta(minutes=r4[1])
+                push(tref, r0, lic, seq + 1, r4[0], arr4, dep4)
+                seq += 2
+                last = max(last, dep4) if last else dep4
+            else:
+                dep = arr + timedelta(minutes=DEST_DUR_MIN)
+                push(tref, r0, lic, seq, r["dest"], arr, dep)
+                seq += 1
+                last = max(last, dep) if last else dep
+        if last:
+            fa = last + timedelta(minutes=FINAL_GAP_MIN)
+            push(tref, r0, lic, seq, FINAL_NAME, fa, fa + timedelta(minutes=FINAL_DUR_MIN))
+        for a, b in zip(out[start:], out[start + 1:]):     # DIP_Min = นาทีจากเวลาออกจุดก่อนหน้า (เที่ยวเดียวกัน)
+            b["dip"] = int((_pdt(b["arr"]) - _pdt(a["dep"])).total_seconds() // 60)
+    return out, skipped
+
+
+def _summary(rows):
+    trips = {r["ref"] or r["trip"] for r in rows}
+    bad = sum(1 for r in rows if any(v[0] == "bad" for v in r["iss"].values()))
+    warn = sum(1 for r in rows if r["iss"] and not any(v[0] == "bad" for v in r["iss"].values()))
+    return {"rows": len(rows), "trips": len(trips), "vehicles": len({r["vno"] for r in rows if r["vno"]}),
+            "total": round(sum(r["total"] or 0 for r in rows), 3), "bad": bad, "warn": warn}
+
+
+def _read_b100(d, notes, plan):
+    """งาน B100: อ่านชีต Data_All โดยตรง / อ่านไม่ได้ = ใช้แท็บซ่อน B100 ในชีต Planning (ซึ่งกรองตามวันที่ใน Upload : B100)"""
+    try:
+        sh = Sheets(config.B100_SHEET_ID)
+        rows = sh.get("Data_All", "A3:W", "UNFORMATTED_VALUE")
+        return b100_rows_for(rows, d), "ชีต Data_All"
+    except SheetsError as e:
+        first = str(e)
+    try:
+        rows = plan.get("B100", "C2:Y", "UNFORMATTED_VALUE")
+    except SheetsError as e:
+        notes.append(f"อ่านงาน B100 ไม่ได้: {_sheet_err(SheetsError(first), 'ชีต Data_All')} / {e}")
+        return [], ""
+    out = b100_rows_for(rows, d)
+    notes.append("อ่านชีต Data_All ไม่ได้ (ยังไม่ได้แชร์ให้บัญชีบริการ) ใช้แท็บ B100 ในชีต Planning แทน"
+                 + ("" if out else " — แต่แท็บนั้นตั้งวันที่ไว้คนละวัน (ช่อง B2 ของ Upload : B100) จึงไม่มีงาน B100"))
+    return out, "แท็บ B100 (ชีต Planning)"
+
+
+def build(user, d, rnd, times=None, overrides=None, sh=None, b100=None):
+    """สร้างแผนทั้ง 3 ประเภท + TMS สำหรับวันที่โหลด d รอบ rnd"""
+    _guard(user)
+    validate_date(d)
+    rnd = re.sub(r"\D", "", str_(rnd)) or "1"
+    times = times if isinstance(times, dict) else {}
+    tm = {k: _hm(times.get(k)) or DEFAULT_TIME for k in KINDS}
+    overrides = overrides if isinstance(overrides, dict) else {}
+    notes = []
+    sh = _plan_sheet(sh)
+    ref = _ref_for_build(user, sh, notes)
+    z12, z12at = _load("z12")
+    z30, z30at = _load("z30")
+    z12, z30 = z12 or [], z30 or []
+    try:
+        pump = parse_pump(sh.get("ตารางงานปั๊ม", "A1:H", "FORMATTED_VALUE"))
+    except SheetsError as e:
+        pump = []
+        notes.append(str(_sheet_err(e, "ตารางงานปั๊ม")))
+    if b100 is None:
+        b100, b100src = _read_b100(d, notes, sh)
+    else:
+        b100, b100src = b100_rows_for(b100, d), "ทดสอบ"
+    if not z30:
+        notes.append("ยังไม่มีข้อมูล ZOILE30 — งานโอนคลังสร้างไม่ได้ และงานปั๊มจะไม่มี Reference / ยอดขน")
+    else:
+        pds = {r[ZI["pdate"]] for r in z30 if r[ZI["pdate"]]}
+        if pds and d not in pds:
+            notes.append(f"ZOILE30 ไม่มีงานวันที่โหลด {d} (ในไฟล์มี {min(pds)} ถึง {max(pds)}) — เช็คว่าอัพไฟล์ถูกวันไหม")
+    tr = build_transfer(ref, z12, z30, d, rnd, tm["transfer"])
+    st = build_station(ref, pump, z30, d, rnd, tm["station"], overrides)
+    b1 = build_b100(ref, b100, d, rnd, tm["b100"])
+    tms, skipped = build_tms(ref, st + b1)
+    return {"date": d, "round": rnd, "times": tm, "notes": notes,
+            "transfer": {"rows": tr, "sum": _summary(tr)},
+            "station": {"rows": st, "sum": _summary(st), "pump": len(pump)},
+            "b100": {"rows": b1, "sum": _summary(b1), "src": b100src},
+            "tms": {"rows": tms, "skipped": skipped},
+            "src": {"z12": len(z12), "z30": len(z30), "z12at": z12at[:16], "z30at": z30at[:16]}}
+
+
+# ===================== ไฟล์ Excel =====================
+def _clean_rows(rows):
+    if not isinstance(rows, list):
+        raise AppError("ไม่มีข้อมูลสำหรับสร้างไฟล์")
+    if len(rows) > MAX_ROWS_OUT:
+        raise AppError(f"ข้อมูลมากเกินไป (เกิน {MAX_ROWS_OUT} แถว)")
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def _int_or(v, keep_text=True):
+    s = str_(v)
+    if re.fullmatch(r"\d+(\.0+)?", s):
+        return int(float(s))
+    return s if keep_text and s else None
+
+
+def file_name(kind, d, rnd):
+    return f"{d}_{FILE_LABEL[kind]}_รอบ{rnd}.xlsx"
+
+
+def template_xlsx(kind, d, rnd, rows):
+    """ไฟล์ Template 27 คอลัมน์ แบบที่ Download.gs ส่งออก (ชื่อแท็บ "Template  โอนคลัง" ...)"""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+    if kind not in KINDS:
+        raise AppError("ประเภทงานไม่ถูกต้อง")
+    validate_date(d)
+    rnd = re.sub(r"\D", "", str_(rnd)) or "1"
+    rows = _clean_rows(rows)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = f"Template  {TYPE[kind]}"
+    ws.append(HEADERS)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    widths = [11, 9, 15, 20, 13, 20, 9, 11, 20, 13, 9, 13, 13, 22, 22, 12, 12, 14, 14, 9, 11, 11, 11, 11, 11, 11, 12]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[ws.cell(1, i).column_letter].width = w
+    fmts = ["@", "@", "@", 'dd"/"mm"/"yyyy" "hh":"mm', "General", 'dd"/"mm"/"yyyy" "hh":"mm', "0", "@", "@", "@",
+            "General", "@", "@", "@", "@", "@", "@", "@", "@", "0"] + ["#,##0"] * 7
+    for r in rows:
+        q = (r.get("q") or [None] * 6)[:6]
+        q += [None] * (6 - len(q))
+        vals = [TYPE[kind], rnd, str_(r.get("ref")), _pdt(r.get("load")), str_(r.get("origin")), _pdt(r.get("deliver")),
+                _int_or(r.get("seq")), str_(r.get("code")), str_(r.get("dest")), str_(r.get("depot")),
+                _int_or(r.get("vno")), str_(r.get("head")), str_(r.get("tail")), str_(r.get("n1")), str_(r.get("n2")),
+                str_(r.get("c1")), str_(r.get("c2")), str_(r.get("p1")), str_(r.get("p2")), _int_or(r.get("nd"), False),
+                *[_num(x) for x in q], _num(r.get("total"))]
+        ws.append([v if v != "" else None for v in vals])
+        for j, c in enumerate(ws[ws.max_row]):
+            c.number_format = fmts[j]
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue(), file_name(kind, d, rnd)
+
+
+def depot_xlsx(rows):
+    """ไฟล์ Depot_dd-MM-yyyy_HH-mm.xlsx (exportDepotToExcel): 10 คอลัมน์แรก เป็นข้อความทั้งหมด
+    วันที่ dd/MM/yyyy เวลา HH:mm:ss ตามที่ TMS.gs ตั้งใจ"""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    rows = _clean_rows(rows)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Template  TMS สถานี"
+    ws.append(DEPOT_HEADERS)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for i, w in enumerate([15, 18, 12, 9, 13, 34, 14, 14, 16, 16], 1):
+        ws.column_dimensions[ws.cell(1, i).column_letter].width = w
+
+    def dt(s, part):
+        x = _pdt(s)
+        return "" if not x else x.strftime("%d/%m/%Y") if part == "d" else x.strftime("%H:%M:%S")
+    for r in rows:
+        ws.append([str_(r.get("trip")), str_(r.get("lic")), "", str_(r.get("seq")), "", str_(r.get("name")),
+                   dt(r.get("arr"), "d"), dt(r.get("arr"), "t"), dt(r.get("dep"), "d"), dt(r.get("dep"), "t")])
+    for row in ws.iter_rows():
+        for c in row:
+            c.number_format = "@"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue(), "Depot_" + datetime.now(TZ).strftime("%d-%m-%Y_%H-%M") + ".xlsx"
+
+
+def disposition(name):
+    return f"attachment; filename=\"tms.xlsx\"; filename*=UTF-8''{quote(name)}"
