@@ -2646,7 +2646,8 @@ function openVgFilter(col, btn) {
 
 /* ---------- Driver ratio ---------- */
 const NO_TYPE = '(ไม่ระบุประเภท)';
-const RATIO_KIND = { all: 'ทั้งหมด', pair: 'ขับคู่', single: 'ขับเดียว', none: 'ไม่มีคนประจำ' };
+const RATIO_KIND = { all: 'ทั้งหมด', pair: 'ขับคู่', single: 'ขับเดียว', none: 'ไม่มีคนประจำ', excl: 'ไม่ได้นับ (ไม่ใช่ ' + V_OK + ')' };
+const R_NOREC = 'ไม่มีบันทึก';
 S.ratioEdit = {};      // ประเภท -> ค่าที่กำลังพิมพ์ (ยังไม่บันทึก)
 S.ratioDetail = null;  // { type, kind } รายการรถที่กดดู
 
@@ -2662,13 +2663,40 @@ function ratioDirty() {
   });
 }
 
-/** สรุปตามประเภทรถ (กรองหัวหน้างานตามแดชบอร์ด) */
+/** วันที่ที่ใช้ดูสถานะรถ (เหมือนคอลัมน์ "ณ ..." ของสรุปรถ): เลือกเองได้ในช่วงที่โหลด ไม่เลือก = วันล่าสุดที่มีบันทึกรถ Fleet SR
+ *  คืน { from, to, asOf, lastDay, picked, st: เบอร์รถ -> [สถานะหัว, สถานะหาง] ของวัน asOf } หรือ null = ยังไม่ได้โหลดแดชบอร์ด */
+function vAsOfInfo() {
+  if (!S.dash || !S.dash.data) return null;
+  const { from, to, data } = S.dash;
+  const sup = $('dSup').value;   // เหมือน renderDashVehicles: วันล่าสุด = ของรถที่แสดงอยู่ (กรองหัวหน้างาน)
+  const fleet = new Set(S.fleet.filter((v) => !sup || v.sup === sup).map((v) => v.key));
+  let lastDay = '';
+  data.vehicles.forEach((r) => { if (fleet.has(r[1]) && r[0] > lastDay) lastDay = r[0]; });
+  const picked = !!S.vAsOf && S.vAsOf >= from && S.vAsOf <= to;
+  const asOf = picked ? S.vAsOf : lastDay, st = {};
+  if (asOf) data.vehicles.forEach((r) => { if (r[0] === asOf) st[r[1]] = [r[2] || '', r[4] || '']; });
+  return { from, to, asOf, lastDay, picked, st };
+}
+
+/** สรุปตามประเภทรถ (กรองหัวหน้างานตามแดชบอร์ด)
+ *  Got 2026-12-21: "Driver ratio คิดที่ สถานะ ปฏิบัติงาน" = นับเฉพาะรถที่สถานะทั้งคัน (wholeSt) เป็น ปฏิบัติงาน ณ วันที่ asOf
+ *  พขร. = คนประจำของรถที่นับ (รถที่ไม่ได้นับ เก็บไว้ใน excl พร้อมคนประจำ) */
 function ratioData() {
   const sup = $('dSup').value;
-  const vs = S.fleet.filter((v) => !sup || v.sup === sup);   // เฉพาะรถกลุ่ม Fleet SR
+  const fleetVs = S.fleet.filter((v) => !sup || v.sup === sup);   // เฉพาะรถกลุ่ม Fleet SR
+  const ai = vAsOfInfo() || { st: {} };
+  const wst = (v) => { const x = ai.st[v.key]; return x ? wholeSt(x[0], x[1]) : ''; };
   const drv = {};
   S.people.forEach((p) => { if (p.vno && !isGone(p)) (drv[p.vno] = drv[p.vno] || []).push(p.name); });   // ไม่นับคนที่ออกแล้ว
-  const seen = vs.map((v) => v.vtype || NO_TYPE);
+  const vs = [], excl = [], exclBy = {};
+  fleetVs.forEach((v) => {
+    const w = wst(v);
+    if (w === V_OK) { vs.push(v); return; }
+    const x = ai.st[v.key] || ['', ''], names = drv[v.vno] || [], why = w || R_NOREC;
+    excl.push({ v, names, kind: 'excl', why, hs: x[0], ts: x[1], type: v.vtype || NO_TYPE });
+    exclBy[why] = (exclBy[why] || 0) + 1;
+  });
+  const seen = fleetVs.map((v) => v.vtype || NO_TYPE);   // แสดงทุกประเภท (ประเภทที่วันนั้นไม่มีรถปฏิบัติงาน = 0 คัน) ให้ยังแก้เป้าได้
   const types = [...new Set([...S.boot.ratio.order.filter((t) => seen.includes(t)), ...seen])];
   const rows = types.map((type) => {
     const r = { type, cars: 0, pair: 0, single: 0, none: 0, drivers: 0, list: [] };
@@ -2694,7 +2722,9 @@ function ratioData() {
   tot.ratio = tot.cars ? tot.drivers / tot.cars : 0;
   tot.tgtRatio = tot.tgtCars ? tot.tgtDrivers / tot.tgtCars : null;
   tot.diff = tot.tgtDrivers == null ? null : tot.diffDrivers - tot.tgtDrivers;
-  return { rows, tot };
+  tot.fleet = fleetVs.length; tot.excl = excl.length;
+  tot.exclDrivers = excl.reduce((a, x) => a + x.names.length, 0);
+  return { rows, tot, excl, exclBy, asOf: ai.asOf || '', ai };
 }
 
 /* กลุ่มประเภทรถ (Got 2026-12-04) - ประเภทใหม่ที่ไม่อยู่ในรายการ: มีคำว่า ปั๊ม = รถวิ่งปั๊ม, ขึ้นต้น ด่วน/โอน = รถวิ่งโอนคลัง */
@@ -2727,7 +2757,7 @@ function ratioGroupHtml(rows, tot) {
     <td class="num">${r.drivers}</td><td class="num"><b>${f2(r.ratio === undefined ? (r.cars ? r.drivers / r.cars : null) : r.ratio)}</b></td>
     <td class="num">${f2(tgtRatio)}</td><td class="num">${tgtDrivers == null ? '-' : tgtDrivers}</td><td class="num">${diffBadge(r.diff)}</td></tr>`;
   const all = agg(rows);
-  return `<div class="card" id="rGrp"><h3>สรุป Driver ratio ตามกลุ่มรถ</h3><div class="sub">รถวิ่งโอนคลัง = ${RATIO_GROUPS[0].types.join(' / ')} · รถวิ่งปั๊ม = ${RATIO_GROUPS[1].types.join(' / ')} · นับเฉพาะรถกลุ่ม Fleet SR</div>
+  return `<div class="card" id="rGrp"><h3>สรุป Driver ratio ตามกลุ่มรถ</h3><div class="sub">รถวิ่งโอนคลัง = ${RATIO_GROUPS[0].types.join(' / ')} · รถวิ่งปั๊ม = ${RATIO_GROUPS[1].types.join(' / ')} · นับเฉพาะรถกลุ่ม Fleet SR ที่สถานะ ${V_OK}</div>
     <div class="tscroll"><table class="t rgrp"><thead><tr><th>กลุ่ม / ประเภทรถ</th><th class="num">รถ (คัน)</th><th class="num">ขับคู่</th><th class="num">ขับเดียว</th><th class="num">ไม่มีคนประจำ</th><th class="num">พขร. (คน)</th><th class="num">Driver ratio</th><th class="num">ratio เป้า</th><th class="num">พขร. เป้า</th><th class="num">ขาด-เกิน</th></tr></thead><tbody>
     ${groups.map((g) => { const a = agg(g.rows); return tr('g', esc(g.label), a, a.tgtRatio, a.hasT ? a.tgtDrivers : null) +
       g.rows.map((r) => tr('s', esc(r.type), r, r.target, r.tgtDrivers)).join(''); }).join('')}
@@ -2745,11 +2775,19 @@ function diffBadge(d) {
 const cntLink = (type, kind, n) => n ? `<a class="lnk" data-rt="${esc(type)}" data-rk="${kind}">${n}</a>` : '<span class="muted">0</span>';
 
 function renderRatio() {
-  const { rows, tot } = ratioData();
+  if (!S.dash) { $('dash-r').innerHTML = '<div class="empty">กด "แสดง" เพื่อโหลดข้อมูล</div>'; return; }
+  const { rows, tot, exclBy, asOf, ai } = ratioData();
   const sup = $('dSup').value;
+  const order = [...VST.filter((x) => x !== V_OK), R_NOREC];
+  const exclTxt = order.filter((x) => exclBy[x]).map((x) => `${esc(x)} ${exclBy[x]}`).join(' · ');
   $('dash-r').innerHTML = `
+    <div class="card rasof"><div class="rasof-in">
+      <label>นับเฉพาะรถที่สถานะ <b>${V_OK}</b> ณ <input type="date" id="rAsOf" value="${asOf || ai.to}" min="${ai.from}" max="${ai.to}" title="เลือกวันที่ที่จะดูสถานะรถ (ในช่วงที่โหลด)"></label>
+      ${ai.picked && ai.lastDay && asOf !== ai.lastDay ? '<button type="button" class="linkbtn" id="rAsOfReset">วันล่าสุด</button>' : ''}
+      <span class="muted">${asOf ? `รถ Fleet SR ${tot.fleet} คัน · ${V_OK} ${tot.cars} คัน · ไม่ได้นับ ${cntLink('*', 'excl', tot.excl)} คัน${exclTxt ? ` (${exclTxt})` : ''}` : 'ไม่มีบันทึกสถานะรถในช่วงที่เลือก'}</span>
+    </div><div class="sub">ทั้งคัน: หัวหรือหางไม่พร้อม = ไม่นับ · ช่วยคลัง / คลังยืม ไม่นับ · พขร. = คนประจำของรถที่นับเท่านั้น (รถที่ไม่ได้นับมี พขร. ${tot.exclDrivers} คน)</div></div>
     <div class="tiles">
-      ${tile('รถทั้งหมด', tot.cars, null, 'คัน' + (sup ? ' · ' + esc(sup) : ''))}
+      ${tile('รถ' + V_OK, tot.cars, null, 'คัน' + (asOf ? ' · ' + thDate(asOf) : '') + (sup ? ' · ' + esc(sup) : ''))}
       ${tile('ขับคู่', tot.pair, null, 'คัน (พขร. ≥ 2)')}
       ${tile('ขับเดียว', tot.single, null, 'คัน (พขร. 1)')}
       ${tile('ไม่มีคนประจำ', tot.none, null, 'คัน')}
@@ -2759,8 +2797,8 @@ function renderRatio() {
 
     ${ratioGroupHtml(rows, tot)}
 
-    <div class="card"><h3>สรุปรถตามจำนวนคนขับ</h3><div class="sub">กดที่ตัวเลขเพื่อดูรายชื่อรถ</div>
-      <div class="tscroll"><table class="t"><thead><tr><th>ประเภทรถ</th><th class="num">ขับคู่</th><th class="num">ขับเดียว</th><th class="num">ไม่มีคนประจำ</th><th class="num">รถทั้งหมด</th><th class="num">Driver ratio</th></tr></thead><tbody>
+    <div class="card"><h3>สรุปรถตามจำนวนคนขับ</h3><div class="sub">นับเฉพาะรถ${V_OK} · กดที่ตัวเลขเพื่อดูรายชื่อรถ</div>
+      <div class="tscroll"><table class="t"><thead><tr><th>ประเภทรถ</th><th class="num">ขับคู่</th><th class="num">ขับเดียว</th><th class="num">ไม่มีคนประจำ</th><th class="num">รถ${V_OK}</th><th class="num">Driver ratio</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td><b>${esc(r.type)}</b></td><td class="num">${cntLink(r.type, 'pair', r.pair)}</td><td class="num">${cntLink(r.type, 'single', r.single)}</td><td class="num">${cntLink(r.type, 'none', r.none)}</td><td class="num">${cntLink(r.type, 'all', r.cars)}</td><td class="num"><b>${f2(r.cars ? r.drivers / r.cars : null)}</b></td></tr>`).join('')}
       </tbody><tfoot><tr><td>รวมทั้งหมด</td><td class="num">${cntLink('*', 'pair', tot.pair)}</td><td class="num">${cntLink('*', 'single', tot.single)}</td><td class="num">${cntLink('*', 'none', tot.none)}</td><td class="num">${cntLink('*', 'all', tot.cars)}</td><td class="num">${f2(tot.ratio)}</td></tr></tfoot></table></div></div>
 
@@ -2784,7 +2822,7 @@ function renderRatio() {
     </div>
     <div id="rDetail"></div>`;
   updateRatioButtons();
-  renderRatioDetail(rows);
+  renderRatioDetail(ratioData());
 }
 
 /** อัปเดตเฉพาะช่องคำนวณ (ไม่ render ใหม่ทั้งตาราง เพื่อไม่ให้ช่องกรอกหลุดโฟกัส) */
@@ -2808,17 +2846,21 @@ function updateRatioButtons() {
   $('rMsg').textContent = d ? 'มีค่าเป้าที่ยังไม่บันทึก' : '';
 }
 
-function renderRatioDetail(rows) {
+function renderRatioDetail(data) {
   const box = $('rDetail'); if (!box) return;
   const d = S.ratioDetail;
   if (!d) { box.innerHTML = ''; return; }
-  rows = rows || ratioData().rows;
-  const items = rows.filter((r) => d.type === '*' || r.type === d.type)
-    .flatMap((r) => r.list.map((x) => ({ ...x, type: r.type })))
-    .filter((x) => d.kind === 'all' || x.kind === d.kind);
+  const { rows, excl } = data || ratioData();
+  const items = d.kind === 'excl'
+    ? excl.filter((x) => d.type === '*' || x.type === d.type)
+    : rows.filter((r) => d.type === '*' || r.type === d.type)
+      .flatMap((r) => r.list.map((x) => ({ ...x, type: r.type })))
+      .filter((x) => d.kind === 'all' || x.kind === d.kind);
+  const ex = d.kind === 'excl';
+  const stTxt = (x) => x.why === R_NOREC ? `<span class="muted">${R_NOREC}</span>` : `หัว ${esc(x.hs || '-')}${hasTail(x.v) || x.ts ? ` / หาง ${esc(x.ts || '-')}` : ''}`;
   box.innerHTML = `<div class="card"><div style="display:flex;align-items:center;gap:8px"><h3 style="flex:1">รถ${d.type === '*' ? 'ทุกประเภท' : ' ' + esc(d.type)} · ${RATIO_KIND[d.kind]} (${items.length} คัน)</h3><button class="btn sm" id="rDetailClose">✕ ปิด</button></div>
-    <div class="tscroll" style="max-height:60vh;margin-top:8px"><table class="t"><thead><tr><th>เบอร์รถ</th><th>หัว / หาง</th><th>ประเภท</th><th>หัวหน้างาน</th><th class="num">พขร.</th><th>รายชื่อ พขร.</th></tr></thead><tbody>
-    ${items.map((x) => `<tr><td><b>${esc(x.v.vno)}</b></td><td>${esc(x.v.head)} / ${esc(x.v.tail)}</td><td>${esc(x.type)}</td><td>${esc(x.v.sup)}</td><td class="num">${x.names.length}</td><td>${esc(x.names.join(', ') || '-')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มี</td></tr>'}
+    <div class="tscroll" style="max-height:60vh;margin-top:8px"><table class="t"><thead><tr><th>เบอร์รถ</th><th>หัว / หาง</th><th>ประเภท</th><th>หัวหน้างาน</th>${ex ? '<th>สถานะ</th>' : ''}<th class="num">พขร.</th><th>รายชื่อ พขร.</th></tr></thead><tbody>
+    ${items.map((x) => `<tr><td><b>${esc(x.v.vno)}</b></td><td>${esc(x.v.head)} / ${esc(x.v.tail)}</td><td>${esc(x.type)}</td><td>${esc(x.v.sup)}</td>${ex ? `<td>${stTxt(x)}</td>` : ''}<td class="num">${x.names.length}</td><td>${esc(x.names.join(', ') || '-')}</td></tr>`).join('') || `<tr><td colspan="${ex ? 7 : 6}" class="muted">ไม่มี</td></tr>`}
     </tbody></table></div></div>`;
 }
 
@@ -4441,6 +4483,13 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Driver ratio
+  $('dash-r').addEventListener('change', (e) => {
+    if (e.target.id !== 'rAsOf') return;
+    const d = e.target.value, a = vAsOfInfo();
+    if (!a) return;
+    if (d && (d < a.from || d > a.to)) { toast('เลือกวันที่ในช่วง ' + thDate(a.from) + ' – ' + thDate(a.to), true); e.target.value = a.asOf || a.to; return; }
+    S.vAsOf = d; renderRatio();   // ใช้วันเดียวกับคอลัมน์ "ณ ..." ของสรุปรถ
+  });
   $('dash-r').addEventListener('input', (e) => {
     if (!e.target.matches('.rin')) return;
     S.ratioEdit[e.target.dataset.type] = e.target.value;
@@ -4455,6 +4504,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (e.target.closest('#rDetailClose')) { S.ratioDetail = null; renderRatioDetail(); return; }
+    if (e.target.closest('#rAsOfReset')) { S.vAsOf = ''; renderRatio(); return; }
     if (e.target.closest('#rSave')) { saveRatio(); return; }
     if (e.target.closest('#rReset')) { S.ratioEdit = {}; renderRatio(); }
   });
