@@ -4453,59 +4453,119 @@ function bindRoute() {
   $('rtReload').addEventListener('click', () => { if (RT.busy) return; rtClear(); rtLoad(true, false, 'ล้างข้อมูลที่กรอกแล้ว · '); });
 }
 
-/* ============================== TMS: วางแผนงานขนส่ง (แทนชีต Planning Upload Template, Got 2026-12-21) ============================== */
-const TMS = { st: null, res: null, sub: 'transfer', ov: {}, off: {}, only: false, busy: false, tk: { station: true, b100: true }, opened: false };
+/* ============================== TMS: วางแผนงานขนส่ง (แทนชีต Planning Upload Template, Got 2026-12-21) ==============================
+   หน้าแรก = 3 หมวด (งานโอน / งานปั๊ม / งาน B100) กดเข้าไปทำทีละหมวด
+   งานปั๊ม: อัพไฟล์ตารางจัดส่งงานปั๊มแล้วสร้างให้เลย ไม่ต้องตั้งวันที่/เวลา (ยึดตามไฟล์) */
+const TMS = { st: null, kind: null, res: {}, view: { station: 'rows', b100: 'rows' }, ov: {}, off: {}, only: false, busy: false, opened: false, form: {} };
 const TMS_KIND = { transfer: 'โอนคลัง', station: 'ปั๊ม (สถานี)', b100: 'B100' };
+const TMS_CAT = { transfer: '🚚 งานโอน', station: '⛽ งานปั๊ม', b100: '🌿 งาน B100' };
 const TMS_FILE = { transfer: 'งานขนส่งโอนคลัง', station: 'งานขนส่งสถานี', b100: 'งานขนส่งB100' };
-const TMS_PROD = ['DIESEL', 'DIESEL B20', 'GASOHOL E20', 'GASOHOL 91', 'GASOHOL 95', 'ULG'];
 const tmsDt = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : '');
 const tmsN = (n) => (n == null || n === '' ? '' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 3 }));
-const tmsRound = () => (document.querySelector('#tmsRound button.on') || {}).dataset?.r || '1';
-const tmsName = (k) => `${$('tmsDate').value}_${TMS_FILE[k]}_รอบ${TMS.res ? TMS.res.round : tmsRound()}.xlsx`;
+const tmsToday = () => (S.boot && S.boot.today) || new Date().toISOString().slice(0, 10);
+const tmsAgo = (m) => (m == null ? '' : m < 60 ? `${m} นาทีที่แล้ว` : m < 1440 ? `${Math.floor(m / 60)} ชม.ที่แล้ว` : `${Math.floor(m / 1440)} วันที่แล้ว`);
+const tmsLine = (ok, title, body) => `<div class="tms-li"><span class="tms-ic ${ok}">${ok === 'ok' ? '✓' : ok === 'warn' ? '!' : '✕'}</span><div><b>${title}</b> <span class="muted">${body}</span></div></div>`;
+const tmsFrom = (z) => `จาก${z.src === 'ไฟล์' ? 'ไฟล์ ' + esc((z.files || []).join(', ')) : ' ' + esc(z.src || '')} · ${esc(atTxt(z.at))} (${tmsAgo(z.ageMin)}) โดย ${esc(z.by)}`;
 
-function tmsOpen() {
-  if (!$('tmsDate').value) $('tmsDate').value = addDays((S.boot && S.boot.today) || new Date().toISOString().slice(0, 10), 1);
-  if (!TMS.opened) {
-    TMS.opened = true;
-    try {
-      const sv = JSON.parse(localStorage.getItem('tmsTimes') || '{}');
-      ['transfer', 'station', 'b100'].forEach((k) => { if (sv[k]) $('tmsT-' + k).value = sv[k]; });
-    } catch (e) { /* ignore */ }
-    tmsState();
+function tmsForm(k) {
+  if (!TMS.form[k]) {
+    let t = '08:00';
+    try { t = (JSON.parse(localStorage.getItem('tmsTimes') || '{}'))[k] || t; } catch (e) { /* ignore */ }
+    TMS.form[k] = { d: addDays(tmsToday(), 1), r: '1', t };
   }
+  return TMS.form[k];
+}
+function tmsOpen() {
+  if (!TMS.opened) { TMS.opened = true; tmsState(); }
+  tmsShow(TMS.kind);
 }
 async function tmsState(p) {
-  try { TMS.st = await (p || call('tmsState')); tmsRenderData(); } catch (e) { $('tmsData').innerHTML = `<span class="tms-bad">${esc(errMsg(e))}</span>`; }
+  try { TMS.st = await (p || call('tmsState')); } catch (e) { $('tmsRefLine').innerHTML = `<span class="tms-bad">${esc(errMsg(e))}</span>`; return; }
+  tmsRenderHome();
+  if (TMS.kind) tmsRenderSetup();
 }
-function tmsRenderData() {
-  const s = TMS.st || {};
-  const ago = (m) => (m == null ? '' : m < 60 ? `${m} นาทีที่แล้ว` : m < 1440 ? `${Math.floor(m / 60)} ชม.ที่แล้ว` : `${Math.floor(m / 1440)} วันที่แล้ว`);
-  const line = (ok, title, body) => `<div class="tms-li"><span class="tms-ic ${ok}">${ok === 'ok' ? '✓' : ok === 'warn' ? '!' : '✕'}</span><div><b>${title}</b> <span class="muted">${body}</span></div></div>`;
-  const r = s.ref, z12 = s.z12, z30 = s.z30;
-  const fromTxt = (z) => `จาก${z.src === 'ไฟล์' ? 'ไฟล์ ' + esc((z.files || []).join(', ')) : ' ' + esc(z.src || '')} · ${esc(atTxt(z.at))} (${ago(z.ageMin)}) โดย ${esc(z.by)}`;
-  const dts = (z30 && z30.dates && z30.dates.length) ? (z30.dates[0] === z30.dates[1] ? thDate(z30.dates[0]) : `${thDate(z30.dates[0])} – ${thDate(z30.dates[1])}`) : '';
-  const d = $('tmsDate').value;
-  const z30warn = z30 && z30.dates && z30.dates.length && d && (d < z30.dates[0] || d > z30.dates[1]);
-  $('tmsData').innerHTML = [
-    r ? line(r.ageMin > 720 ? 'warn' : 'ok', 'ข้อมูลอ้างอิง (List / STD.Time)', `ดึงเมื่อ ${esc(atTxt(r.at))} (${ago(r.ageMin)}) · ปลายทาง ${tmsN(r.dest)} · พขร. ${tmsN(r.people)} · กฎ TMS ${tmsN(r.rules)}`)
-      : line('warn', 'ข้อมูลอ้างอิง (List / STD.Time)', 'ยังไม่ได้ดึง — ระบบดึงให้ตอนกดสร้างแผน'),
-    z12 ? line(z12.n ? 'ok' : 'warn', 'ZOILE12', `${tmsN(z12.n)} แถว · ${tmsN(z12.ships)} Shipment · ${fromTxt(z12)}`) : line('bad', 'ZOILE12', 'ยังไม่มี (ใช้กับงานโอนคลัง)'),
-    z30 ? line(!z30.n || z30warn ? 'warn' : 'ok', 'ZOILE30', `${tmsN(z30.n)} แถว · ${tmsN(z30.refs)} Reference${dts ? ' · วันที่โหลดในไฟล์ ' + dts : ''}${z30warn ? ' <b class="tms-bad">ไม่ตรงกับวันที่เลือก</b>' : ''} · ${fromTxt(z30)}`)
-      : line('bad', 'ZOILE30', 'ยังไม่มี (ใช้กับงานโอนคลัง + Reference / ยอดขนของงานปั๊ม)'),
-    line('ok', 'ตารางงานปั๊ม + งาน B100 (Data_All)', 'อ่านจากชีตล่าสุดตอนกดสร้างแผน'),
-  ].join('') + (s.sheetUrl ? `<div class="tms-li"><span></span><a class="lnk" href="${esc(s.sheetUrl)}" target="_blank" rel="noopener">เปิดชีต Planning ↗</a></div>` : '');
+function tmsShow(kind) {
+  TMS.kind = kind || null;
+  $('tmsHome').classList.toggle('hidden', !!TMS.kind);
+  $('tmsSec').classList.toggle('hidden', !TMS.kind);
+  if (!TMS.kind) { tmsRenderHome(); return; }
+  TMS.only = false;
+  $('tmsSecTitle').textContent = TMS_CAT[kind];
+  tmsRenderSetup();
+  tmsRender();
+  window.scrollTo(0, 0);
+}
+function tmsRenderHome() {
+  const s = TMS.st; if (!s) return;
+  const z12 = s.z12, z30 = s.z30, p = s.pump;
+  const dts = (z) => (z && z.dates && z.dates.length ? (z.dates[0] === z.dates[1] ? thDate(z.dates[0]) : `${thDate(z.dates[0])} – ${thDate(z.dates[1])}`) : '');
+  const last = (k) => { const R = TMS.res[k]; return R ? `<b>สร้างล่าสุด:</b> ${thDate(R.date)} รอบ ${esc(R.round)} · ${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ''}` : ''; };
+  $('tmsCs-transfer').innerHTML = [z30 || z12 ? `ZOILE12 ${z12 ? tmsN(z12.n) + ' แถว' : '<span class="tms-bad">ยังไม่มี</span>'} · ZOILE30 ${z30 ? tmsN(z30.refs) + ' Ref' + (dts(z30) ? ' (โหลด ' + dts(z30) + ')' : '') : '<span class="tms-bad">ยังไม่มี</span>'}` : 'ยังไม่มีไฟล์ ZOILE', last('transfer')].filter(Boolean).join('<br>');
+  $('tmsCs-station').innerHTML = [p ? `ไฟล์ล่าสุด: ${thDate(p.date)} รอบ ${esc(p.round)} · ${tmsN(p.trips)} เที่ยว ${tmsN(p.vehicles)} คัน` : 'ยังไม่ได้อัพตารางปั๊ม', last('station')].filter(Boolean).join('<br>');
+  $('tmsCs-b100').innerHTML = last('b100') || 'อ่านจากชีตล่าสุดทุกครั้งที่กดสร้าง';
+  const r = s.ref;
+  $('tmsRefLine').innerHTML = r ? `ข้อมูลอ้างอิง (List / STD.Time) ดึงเมื่อ ${esc(atTxt(r.at))} (${tmsAgo(r.ageMin)}) · ปลายทาง ${tmsN(r.dest)} · พขร. ${tmsN(r.people)} · กฎ TMS ${tmsN(r.rules)}`
+    : 'ข้อมูลอ้างอิง (List / STD.Time) ยังไม่ได้ดึง — ระบบดึงให้ตอนกดสร้าง';
+  if (s.sheetUrl) $('tmsSheet').href = s.sheetUrl;
+}
+const tmsUploader = (label, hint) => `<div class="tms-row"><label class="btn primary jfile tms-up">📂 ${label}<input type="file" id="tmsFiles" multiple accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+  <button type="button" class="btn" id="tmsPull" title="ใช้ข้อมูลในแท็บ ZOILE12 / ZOILE30 ของชีต Planning (กรณีนำเข้าในชีตไว้แล้ว)">⬇ ดึง ZOILE จากชีต Planning</button></div>
+  <div class="muted tms-hint">${hint}</div>`;
+const tmsDateRow = (f, k) => `<div class="tms-row tms-form">
+    <label>วันที่โหลด <input type="date" id="tmsDate" value="${esc(f.d)}"></label>
+    <button type="button" class="btn sm" data-tmsday="0">วันนี้</button><button type="button" class="btn sm" data-tmsday="1">พรุ่งนี้</button>
+    <span class="muted">รอบงาน</span><div class="rt-seg" id="tmsRound">${['1', '2'].map((r) => `<button type="button" data-r="${r}"${f.r === r ? ' class="on"' : ''}>รอบ ${r}</button>`).join('')}</div>
+    <label>เวลาโหลด <input type="time" id="tmsTime" value="${esc(f.t)}"></label>
+    <button type="button" class="btn primary tms-go" id="tmsBuild">⚙️ สร้าง${k === 'b100' ? 'งาน B100' : 'งานโอน'}</button></div>`;
+function tmsRenderSetup() {
+  const k = TMS.kind, s = TMS.st || {};
+  const z12 = s.z12, z30 = s.z30, p = s.pump;
+  const dts = (z) => (z && z.dates && z.dates.length ? (z.dates[0] === z.dates[1] ? thDate(z.dates[0]) : `${thDate(z.dates[0])} – ${thDate(z.dates[1])}`) : '');
+  const z30line = (want) => {
+    const off = z30 && want && z30.dates && z30.dates.length && (want < z30.dates[0] || want > z30.dates[1]);
+    return z30 ? tmsLine(!z30.n || off ? 'warn' : 'ok', 'ZOILE30', `${tmsN(z30.n)} แถว · ${tmsN(z30.refs)} Reference${dts(z30) ? ' · วันที่โหลดในไฟล์ ' + dts(z30) : ''}${off ? ` <b class="tms-bad">ไม่ตรงกับวันที่ ${thDate(want)}</b>` : ''} · ${tmsFrom(z30)}`)
+      : tmsLine('bad', 'ZOILE30', 'ยังไม่มี');
+  };
+  let html = '';
+  if (k === 'transfer') {
+    const f = tmsForm(k);
+    html = tmsDateRow(f, k) + `<div class="tms-data">${z12 ? tmsLine(z12.n ? 'ok' : 'warn', 'ZOILE12', `${tmsN(z12.n)} แถว · ${tmsN(z12.ships)} Shipment · ${tmsFrom(z12)}`) : tmsLine('bad', 'ZOILE12', 'ยังไม่มี')}${z30line(f.d)}</div>`
+      + tmsUploader('อัพไฟล์ ZOILE12 / ZOILE30', 'เลือกได้ 2 ไฟล์พร้อมกัน / ลากไฟล์มาวางตรงนี้ · ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน · <b>อัพใหม่ = แทนของเดิม</b> (ยอดไม่เบิ้ล)');
+  } else if (k === 'station') {
+    html = `<div class="tms-data">${p ? tmsLine(p.nodest && p.nodest.length ? 'warn' : 'ok', 'ตารางจัดส่งงานปั๊ม',
+      `<b>${thDate(p.date)} (${TH_DOW[dow(p.date)]}) · รอบ ${esc(p.round)}</b>${p.roundFound ? '' : ' (ไม่พบรอบในไฟล์)'} · ${tmsN(p.trips)} เที่ยว · ${tmsN(p.vehicles)} คัน · ${tmsN(p.drops)} จุดส่ง${p.nodest && p.nodest.length ? ` · ยังไม่มีปลายทาง ${p.nodest.length} คัน` : ''} · ไฟล์ ${esc(p.name)} · ${esc(atTxt(p.at))} (${tmsAgo(p.ageMin)}) โดย ${esc(p.by)}`)
+      : tmsLine('bad', 'ตารางจัดส่งงานปั๊ม', 'ยังไม่ได้อัพ')}${z30line(p && p.date)}</div>`
+      + tmsUploader('อัพไฟล์ตารางจัดส่งงานปั๊ม', 'วันที่ รอบงาน เวลาถึงจุดโหลด และเวลาถึงปั๊ม <b>ใช้ตามไฟล์</b> · Reference No. / ยอดขน มาจาก ZOILE30 (เลือกไฟล์ตารางปั๊มกับ ZOILE30 พร้อมกันได้) · ลากไฟล์มาวางตรงนี้ได้')
+      + (p ? '<div class="tms-row"><button type="button" class="btn" id="tmsBuild">↻ สร้างใหม่จากไฟล์ล่าสุด</button></div>' : '');
+  } else if (k === 'b100') {
+    html = tmsDateRow(tmsForm(k), k) + '<div class="muted tms-hint">อ่านงาน B100 จากชีต Data_All ตามวันที่โหลด (ล่าสุดทุกครั้งที่กด) · เวลาส่ง = เวลาโหลด + เวลามาตรฐานในแท็บ STD.Time:B100</div>';
+  }
+  $('tmsSetup').innerHTML = html;
+}
+function tmsReadForm() {
+  const f = tmsForm(TMS.kind);
+  if ($('tmsDate')) f.d = $('tmsDate').value;
+  const on = document.querySelector('#tmsRound button.on'); if (on) f.r = on.dataset.r;
+  if ($('tmsTime')) f.t = $('tmsTime').value || '08:00';
+  try { const sv = JSON.parse(localStorage.getItem('tmsTimes') || '{}'); sv[TMS.kind] = f.t; localStorage.setItem('tmsTimes', JSON.stringify(sv)); } catch (e) { /* ignore */ }
+  return f;
 }
 async function tmsUpload(list) {
   const fs = [...(list || [])].filter((f) => /\.xls[xm]$/i.test(f.name));
   if (!fs.length) { if (list && list.length) toast('รองรับเฉพาะไฟล์ Excel (.xlsx)', true); return; }
   if (fs.reduce((a, f) => a + f.size, 0) > 3 * 1024 * 1024) return toast('ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์ หรือใช้ปุ่ม "ดึง ZOILE จากชีต Planning"', true);
-  loading(true, 'กำลังอ่านไฟล์ ZOILE…');
+  if (TMS.busy) return;
+  TMS.busy = true; loading(true, 'กำลังอ่านไฟล์…');
+  let ok = false;
   try {
     const files = await Promise.all(fs.slice(0, 10).map(async (f) => ({ name: f.name, data: await readAsB64(f) })));
-    await tmsState(call('tmsUploadZoile', files));
+    const before = TMS.st && TMS.st.pump && TMS.st.pump.at;
+    await tmsState(call('tmsUpload', files));
     toast('อัพไฟล์แล้ว: ' + fs.map((f) => f.name).join(', '));
+    ok = TMS.kind === 'station' && TMS.st.pump && (TMS.st.pump.at !== before || TMS.res.station);
   } catch (e) { toast(errMsg(e), true); }
-  finally { loading(false); }
+  finally { TMS.busy = false; loading(false); }
+  if (ok) { TMS.ov = {}; TMS.off = {}; tmsBuild(false); }    // งานปั๊ม: อัพแล้วสร้างให้เลย
 }
 async function tmsAct(fn, msg, done) {
   if (TMS.busy) return;
@@ -4514,21 +4574,24 @@ async function tmsAct(fn, msg, done) {
   finally { TMS.busy = false; loading(false); }
 }
 async function tmsBuild(keep) {
-  const d = $('tmsDate').value;
-  if (!d) return toast('กรุณาเลือกวันที่โหลด', true);
-  if (TMS.busy) return;
-  const times = {};
-  ['transfer', 'station', 'b100'].forEach((k) => { times[k] = $('tmsT-' + k).value || '08:00'; });
-  try { localStorage.setItem('tmsTimes', JSON.stringify(times)); } catch (e) { /* ignore */ }
+  const k = TMS.kind; if (!k || TMS.busy) return;
+  let args = [k];
+  if (k !== 'station') {
+    const f = tmsReadForm();
+    if (!f.d) return toast('กรุณาเลือกวันที่โหลด', true);
+    args = [k, f.d, f.r, f.t];
+  } else args = [k, '', '', '', TMS.ov];
   const y = window.scrollY;
-  TMS.busy = true; loading(true, 'กำลังสร้างแผนงาน (อ่านตารางงานปั๊ม + B100 จากชีต)…');
+  TMS.busy = true; loading(true, { transfer: 'กำลังสร้างงานโอน…', station: 'กำลังสร้างงานปั๊มจากตาราง…', b100: 'กำลังอ่านงาน B100 จากชีต…' }[k]);
   try {
-    const res = await call('tmsBuild', d, tmsRound(), times, TMS.ov);
-    if (!keep || !TMS.res || TMS.res.date !== res.date || TMS.res.round !== res.round) TMS.off = {};
-    TMS.res = res;
-    if (!keep) { const first = ['transfer', 'station', 'b100'].find((k) => res[k].rows.length); TMS.sub = first || 'transfer'; }
-    tmsRender();
-    if (keep) window.scrollTo(0, y); else $('tmsOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const res = await call('tmsBuild', ...args);
+    const old = TMS.res[k];
+    if (!keep || !old || old.date !== res.date || old.round !== res.round) Object.keys(TMS.off).filter((t) => t[0] === { transfer: 'T', station: 'S', b100: 'B' }[k]).forEach((t) => delete TMS.off[t]);
+    TMS.res[k] = res;
+    if (TMS.kind === k) {
+      tmsRender();
+      if (keep) window.scrollTo(0, y); else $('tmsOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     tmsState();
   } catch (e) { toast(errMsg(e), true); }
   finally { TMS.busy = false; loading(false); }
@@ -4539,36 +4602,28 @@ function tmsCell(r, f, html, cls) {
   return `<td class="${cls || ''}${i ? ' t' + (i[0] === 'bad' ? 'b' : 'w') : ''}"${i ? ` title="${esc(i[1])}"` : ''}>${html}</td>`;
 }
 function tmsRender() {
-  const R = TMS.res; if (!R) { $('tmsOut').innerHTML = ''; return; }
-  const kinds = ['transfer', 'station', 'b100'];
-  const inc = (k) => R[k].rows.filter((r) => !TMS.off[r.trip]);
-  const tile = (k) => {
-    const s = R[k].sum, n = inc(k);
-    const trips = new Set(n.map((r) => r.ref || r.trip)).size;
-    return `<button type="button" class="tms-tile${TMS.sub === k ? ' on' : ''}" data-tsub="${k}"><span class="lbl">${TMS_KIND[k]}</span>
-      <span class="val">${trips}<small> เที่ยว</small></span>
-      <span class="hint">${tmsN(new Set(n.map((r) => r.vno).filter(Boolean)).size)} คัน · ${tmsN(n.length)} จุดส่ง${k !== 'b100' || s.total ? ' · ' + tmsN(n.reduce((a, r) => a + (r.total || 0), 0)) + ' ลิตร' : ''}</span>
-      ${s.bad ? `<span class="badge bad"><span class="ic">✕</span>${s.bad} แถวต้องแก้</span>` : ''}${s.warn ? `<span class="badge warn"><span class="ic">!</span>${s.warn} แถวควรเช็ค</span>` : ''}
-      ${!s.bad && !s.warn && s.rows ? '<span class="badge ok"><span class="ic">✓</span>ครบ</span>' : ''}</button>`;
-  };
-  const tmsRows = R.tms.rows.filter((w) => TMS.tk[w.kind] && !TMS.off[w.tkey]);
-  const tmsTile = `<button type="button" class="tms-tile${TMS.sub === 'tms' ? ' on' : ''}" data-tsub="tms"><span class="lbl">แผน TMS</span>
-    <span class="val">${new Set(tmsRows.map((w) => w.trip)).size}<small> Trip</small></span><span class="hint">${tmsN(tmsRows.length)} จุด (waypoint)</span>
-    ${R.tms.skipped.length ? `<span class="badge warn"><span class="ic">!</span>ข้าม ${R.tms.skipped.length} Trip</span>` : ''}</button>`;
+  const k = TMS.kind, R = k && TMS.res[k];
+  if (!R) { $('tmsOut').innerHTML = ''; return; }
+  const inc = R.rows.filter((r) => !TMS.off[r.trip]);
+  const s = R.sum;
+  const chip = (v, l, cls) => `<div class="tms-chip${cls ? ' ' + cls : ''}"><b>${v}</b><span>${l}</span></div>`;
+  const chips = [chip(tmsN(new Set(inc.map((r) => r.trip)).size), 'เที่ยว'), chip(tmsN(new Set(inc.map((r) => r.vno).filter(Boolean)).size), 'คัน'),
+    chip(tmsN(inc.length), 'จุดส่ง'), chip(tmsN(inc.reduce((a, r) => a + (r.total || 0), 0)), 'ลิตร'),
+    s.bad ? chip(s.bad, 'แถวต้องแก้', 'bad') : '', s.warn ? chip(s.warn, 'แถวควรเช็ค', 'warn') : '', !s.bad && !s.warn && s.rows ? chip('✓', 'ครบทุกแถว', 'ok') : ''].join('');
   const notes = R.notes.length ? `<div class="tms-notes">${R.notes.map((n) => `<div>⚠️ ${esc(n)}</div>`).join('')}</div>` : '';
-  const any = kinds.some((k) => inc(k).length);
+  const hasTms = !!R.tms, v = hasTms ? TMS.view[k] : 'rows';
+  const nw = hasTms ? R.tms.rows.filter((w) => !TMS.off[w.tkey]) : [];
+  const seg = hasTms ? `<div class="rt-seg tms-view"><button type="button" data-tview="rows"${v === 'rows' ? ' class="on"' : ''}>📋 ตารางงาน (${tmsN(R.rows.length)} แถว)</button><button type="button" data-tview="tms"${v === 'tms' ? ' class="on"' : ''}>🗺️ แผน TMS (${tmsN(new Set(nw.map((w) => w.trip)).size)} Trip)</button></div>` : '';
   $('tmsOut').innerHTML = `<div class="card">
-    <div class="tms-rh"><h3>แผนงาน ${thDate(R.date)} (${TH_DOW[dow(R.date)]}) · รอบ ${esc(R.round)}</h3>
-      <button type="button" class="btn" id="tmsSendAll"${any ? '' : ' disabled'} title="สร้างไฟล์ Excel ทุกประเภทที่มีงาน แล้วเปิดแท็บอัพงาน (ยังไม่บันทึก จนกว่าจะกดบันทึกในแท็บนั้น)">📤 ส่งทุกประเภทไปแท็บอัพงาน</button></div>
-    ${notes}
-    <div class="tms-tiles">${kinds.map(tile).join('')}${tmsTile}</div>
-    <div id="tmsBody">${TMS.sub === 'tms' ? tmsTmsHtml(tmsRows) : tmsKindHtml(TMS.sub)}</div></div>`;
+    <div class="tms-rh"><h3>${TMS_CAT[k]} ${thDate(R.date)} (${TH_DOW[dow(R.date)]}) · รอบ ${esc(R.round)}${R.time ? ` · โหลด ${esc(R.time)} น.` : ''}</h3>${seg}</div>
+    ${notes}<div class="tms-chips">${chips}</div>
+    <div id="tmsBody">${v === 'tms' ? tmsTmsHtml(nw) : tmsKindHtml(k)}</div></div>`;
 }
 function tmsKindHtml(k) {
-  const R = TMS.res, rows = R[k].rows;
+  const R = TMS.res[k], rows = R.rows;
   if (!rows.length) {
-    const why = { transfer: R.src.z30 && R.src.z12 ? 'ไม่พบงานโอนคลังใน ZOILE12 + ZOILE30 (Shipment ใน ZOILE12 ต้องมี Reference ใน ZOILE30)' : 'ต้องมี ZOILE12 และ ZOILE30 ก่อน (ขั้นที่ 2)',
-      station: R.station.pump ? 'ไม่มีแถวงานในตารางงานปั๊ม' : 'ตารางงานปั๊มว่าง (หรืออ่านไม่ได้)', b100: `ไม่มีงาน B100 ที่วันที่โหลด ${thDate(R.date)}` }[k];
+    const why = { transfer: R.src.z30 && R.src.z12 ? 'ไม่พบงานโอนคลังใน ZOILE12 + ZOILE30 (Shipment ใน ZOILE12 ต้องมี Reference ใน ZOILE30)' : 'ต้องอัพ ZOILE12 และ ZOILE30 ก่อน',
+      station: 'ไม่มีแถวงานที่มีปลายทางในตารางปั๊ม', b100: `ไม่มีงาน B100 ที่วันที่โหลด ${thDate(R.date)}` }[k];
     return `<div class="muted tms-empty">${esc(why)}</div>`;
   }
   const st = k === 'station';
@@ -4586,7 +4641,7 @@ function tmsKindHtml(k) {
       ${tmsCell(r, 'ref', esc(r.ref) || (st ? '<span class="muted">-</span>' : ''))}
       ${st ? `<td class="muted">${first ? esc(r.pump || '') : ''}${r.pname ? `<div class="tms-pn">${esc(r.pname)}</div>` : ''}</td>` : ''}
       ${tmsCell(r, 'origin', esc(r.origin))}
-      <td>${tmsDt(r.load)}</td>
+      ${tmsCell(r, 'load', tmsDt(r.load))}
       ${tmsCell(r, 'deliver', tmsDt(r.deliver) + (r.dsrc && r.dsrc !== '+2:45' ? `<div class="tms-pn">${esc(r.dsrc)}</div>` : ''))}
       <td class="num">${r.seq}</td>
       ${tmsCell(r, 'code', code)}
@@ -4601,19 +4656,19 @@ function tmsKindHtml(k) {
   }).join('');
   const nBad = rows.filter((r) => tmsLevel(r) === 'bad').length, nWarn = rows.filter((r) => tmsLevel(r) === 'warn').length;
   return `<div class="tms-bar">
-      <button type="button" class="btn primary" data-txls="${k}"${nInc ? '' : ' disabled'}>⬇ ดาวน์โหลด Excel</button>
-      <button type="button" class="btn" data-tsend="${k}"${nInc ? '' : ' disabled'}>📤 ส่งไปแท็บอัพงาน</button>
+      <button type="button" class="btn primary" data-tsend="${k}"${nInc ? '' : ' disabled'} title="สร้างไฟล์แล้วเปิดแท็บอัพงาน เติมสถานะรถ/คนให้ (กดบันทึกในแท็บนั้นอีกครั้ง)">📤 อัพงานเข้าแท็บอัพงาน</button>
+      <button type="button" class="btn" data-txls="${k}"${nInc ? '' : ' disabled'}>⬇ ดาวน์โหลด Excel</button>
       <span class="muted tms-fn">${esc(tmsName(k))} · ${nInc} จาก ${rows.length} แถว</span>
       <span class="grow"></span>
       ${nBad + nWarn ? `<label class="tms-only"><input type="checkbox" id="tmsOnly"${TMS.only ? ' checked' : ''}> เฉพาะแถวที่ต้องเช็ค (${nBad + nWarn})</label>` : ''}
     </div>
-    ${st ? '<div class="muted tms-hint">รหัสปั๊มหาจากชื่อในตารางงานปั๊ม (แท็บ List คอลัมน์ O) · <b>แก้รหัสในช่องได้</b> แล้วระบบคำนวณ Reference / ยอดขน / เวลาใหม่ให้ · เวลาส่งจุดแรก = "เวลาถึงปั๊ม" ในตาราง จุดถัดไป +2:45</div>' : ''}
+    ${st ? '<div class="muted tms-hint">รหัสปั๊มหาจากชื่อในตารางปั๊ม (แท็บ List คอลัมน์ O) · <b>แก้รหัสในช่องได้</b> แล้วระบบหา Reference / ยอดขน / เวลาใหม่ให้ · เวลาส่งจุดแรก = "เวลาถึงปั๊ม" ในตาราง จุดถัดไป +2:45</div>' : ''}
     <div class="tscroll tms-tw"><table class="t tms-t"><thead><tr>
       <th class="ck"><input type="checkbox" id="tmsAll"${nInc === rows.length ? ' checked' : ''} title="เลือก/ไม่เลือกทั้งหมด"></th><th class="num">เที่ยว</th><th>Reference No.</th>${st ? '<th>ตารางปั๊ม</th>' : ''}<th>ต้นทาง</th><th>โหลด</th><th>ส่ง</th><th class="num">ลำดับ</th><th>รหัส</th><th>ปลายทาง</th><th>คลัง</th><th class="num">เบอร์รถ</th><th>ทะเบียนหัว / หาง</th><th>พขร. 1</th><th>พขร. 2</th><th class="num">ยอดรวม</th><th>ต้องเช็ค</th>
     </tr></thead><tbody>${body || '<tr><td colspan="17" class="muted">ไม่มีแถวที่ต้องเช็ค 🎉</td></tr>'}</tbody></table></div>`;
 }
 function tmsTmsHtml(rows) {
-  const R = TMS.res;
+  const R = TMS.res[TMS.kind];
   let last = null, g = 0;
   const body = rows.map((w) => {
     const first = w.trip !== last; if (first) g++; last = w.trip;
@@ -4621,26 +4676,25 @@ function tmsTmsHtml(rows) {
       <td class="${w.lic ? '' : 'tw'}"${w.lic ? '' : ' title="ไม่พบเบอร์รถในแท็บ List (AK:AL LicenseNo)"'}>${first ? esc(w.lic) : ''}</td>
       <td class="num">${w.seq}</td><td>${esc(w.name)}</td><td>${tmsDt(w.arr)}</td><td>${tmsDt(w.dep)}</td><td class="num">${w.dip === '' ? '' : tmsN(w.dip)}</td><td class="num">${tmsN(w.stay)}</td></tr>`;
   }).join('');
-  const sk = R.tms.skipped.filter((s) => TMS.tk[s[1][0] === 'B' ? 'b100' : 'station']);
+  const sk = R.tms.skipped.filter((s) => !TMS.off[s[1]]);
   return `<div class="tms-bar">
       <button type="button" class="btn primary" id="tmsDepot"${rows.length ? '' : ' disabled'}>⬇ Depot Excel (นำเข้า TMS)</button>
-      <label class="tms-only"><input type="checkbox" data-tk="station"${TMS.tk.station ? ' checked' : ''}> ปั๊ม (สถานี)</label>
-      <label class="tms-only"><input type="checkbox" data-tk="b100"${TMS.tk.b100 ? ' checked' : ''}> B100</label>
-      <span class="muted tms-fn">ไฟล์ Depot_วัน-เดือน-ปี_เวลา.xlsx · 10 คอลัมน์ เป็นข้อความ</span></div>
+      <span class="muted tms-fn">ไฟล์ Depot_วัน-เดือน-ปี_เวลา.xlsx · 10 คอลัมน์ เป็นข้อความ · ${tmsN(rows.length)} จุด</span></div>
     <div class="muted tms-hint">1 Reference = 1 Trip · ลานจอด + โรงจ่ายต้นทาง (กฎใน List AN:AQ) → ปลายทาง (ปั๊ม = อยู่ 60 นาที / B100 = ลานจอด + จุดดัน) → จุดจบงาน · DIP = นาทีจากจุดก่อนหน้า · STAY = นาทีที่อยู่ในจุด</div>
     ${sk.length ? `<div class="tms-notes">${sk.map((s) => `<div>⚠️ ข้าม Trip ${esc(s[0])}: ${esc(s[2])}</div>`).join('')}</div>` : ''}
     <div class="tscroll tms-tw"><table class="t tms-t"><thead><tr><th>TripName</th><th>LicenseNo</th><th class="num">Seq</th><th>WaypointName</th><th>ถึง</th><th>ออก</th><th class="num">DIP</th><th class="num">STAY</th></tr></thead>
-    <tbody>${body || '<tr><td colspan="8" class="muted">ไม่มี Trip (งานปั๊ม / B100 ต้องมี Reference No.)</td></tr>'}</tbody></table></div>`;
+    <tbody>${body || '<tr><td colspan="8" class="muted">ไม่มี Trip (ต้องมี Reference No.)</td></tr>'}</tbody></table></div>`;
 }
+const tmsName = (k) => { const R = TMS.res[k]; return `${R.date}_${TMS_FILE[k]}_รอบ${R.round}.xlsx`; };
 const TMS_KEEP = ['ref', 'load', 'origin', 'deliver', 'seq', 'code', 'dest', 'depot', 'vno', 'head', 'tail', 'n1', 'n2', 'c1', 'c2', 'p1', 'p2', 'nd', 'q', 'total'];
 async function tmsXlsx(k) {
-  const R = TMS.res;
-  const rows = R[k].rows.filter((r) => !TMS.off[r.trip]).map((r) => Object.fromEntries(TMS_KEEP.map((f) => [f, r[f]])));
+  const R = TMS.res[k];
+  const rows = R.rows.filter((r) => !TMS.off[r.trip]).map((r) => Object.fromEntries(TMS_KEEP.map((f) => [f, r[f]])));
   const r = await fetch('/api/tms.xlsx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
     body: JSON.stringify({ kind: k, date: R.date, round: R.round, rows }) });
   if (r.status === 401) { location.href = '/login?next=/'; throw new Error('กรุณาเข้าสู่ระบบใหม่'); }
   if (!r.ok) throw new Error((await r.text()) || ('สร้างไฟล์ไม่สำเร็จ (' + r.status + ')'));
-  return { blob: await r.blob(), name: `${R.date}_${TMS_FILE[k]}_รอบ${R.round}.xlsx` };
+  return { blob: await r.blob(), name: tmsName(k) };
 }
 function tmsSave(blob, name) {
   const url = URL.createObjectURL(blob);
@@ -4650,29 +4704,24 @@ function tmsSave(blob, name) {
 function blobB64(b) {
   return new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',').pop()); r.onerror = () => bad(new Error('อ่านไฟล์ไม่ได้')); r.readAsDataURL(b); });
 }
-async function tmsSend(kinds) {
+async function tmsSend(k) {
   if (TMS.busy) return;
   TMS.busy = true; loading(true, 'กำลังสร้างไฟล์…');
   try {
-    const files = [];
-    for (const k of kinds) {
-      if (!TMS.res[k].rows.some((r) => !TMS.off[r.trip])) continue;
-      const f = await tmsXlsx(k);
-      files.push({ name: f.name, data: await blobB64(f.blob) });
-    }
-    if (!files.length) throw new Error('ไม่มีงานที่เลือกไว้');
-    JOB.files = files;
-    $('jobNames').textContent = files.map((f) => f.name).join(', ');
+    if (!TMS.res[k].rows.some((r) => !TMS.off[r.trip])) throw new Error('ไม่มีงานที่เลือกไว้');
+    const f = await tmsXlsx(k);
+    JOB.files = [{ name: f.name, data: await blobB64(f.blob) }];
+    $('jobNames').textContent = f.name;
     JOB.alertNext = true;
     showTab('jobs');
-    toast('ส่งไฟล์ไปแท็บอัพงานแล้ว — ตรวจรายการแล้วกดบันทึกในแท็บนี้');
+    toast('ส่งงานไปแท็บอัพงานแล้ว — ตรวจรายการแล้วกดบันทึก');
     await jobPreview();
   } catch (e) { toast(errMsg(e), true); }
   finally { TMS.busy = false; loading(false); }
 }
 async function tmsDepot() {
-  const R = TMS.res;
-  const rows = R.tms.rows.filter((w) => TMS.tk[w.kind] && !TMS.off[w.tkey]);
+  const R = TMS.res[TMS.kind];
+  const rows = R.tms.rows.filter((w) => !TMS.off[w.tkey]);
   const btn = $('tmsDepot'); btn.disabled = true;
   try {
     const r = await fetch('/api/tms-depot.xlsx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ rows }) });
@@ -4687,26 +4736,30 @@ async function tmsDepot() {
 let tmsCodeT = null;
 function bindTms() {
   if (!$('tab-tms')) return;
-  document.querySelectorAll('[data-tmsday]').forEach((b) => b.addEventListener('click', () => {
-    $('tmsDate').value = addDays((S.boot && S.boot.today) || new Date().toISOString().slice(0, 10), +b.dataset.tmsday); TMS.ov = {}; tmsRenderData();
-  }));
-  $('tmsDate').addEventListener('change', () => { TMS.ov = {}; tmsRenderData(); });
-  $('tmsRound').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-r]'); if (!b) return;
-    document.querySelectorAll('#tmsRound button').forEach((x) => x.classList.toggle('on', x === b));
-  });
-  $('tmsFiles').addEventListener('change', (e) => { tmsUpload(e.target.files); e.target.value = ''; });
-  const drop = $('tmsDrop');
-  ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
-  ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
-  drop.addEventListener('drop', (e) => tmsUpload(e.dataTransfer && e.dataTransfer.files));
-  $('tmsPull').addEventListener('click', () => tmsAct('tmsPullZoile', 'กำลังดึง ZOILE12 / ZOILE30 จากชีต Planning…', 'ดึง ZOILE จากชีตแล้ว'));
+  $('tmsHome').addEventListener('click', (e) => { const c = e.target.closest('[data-tcat]'); if (c) tmsShow(c.dataset.tcat); });
+  $('tmsBack').addEventListener('click', () => tmsShow(null));
   $('tmsRef').addEventListener('click', () => tmsAct('tmsReloadRef', 'กำลังดึง List / STD.Time จากชีต Planning…', 'ดึงข้อมูลอ้างอิงใหม่แล้ว'));
-  $('tmsBuild').addEventListener('click', () => tmsBuild(false));
+  const setup = $('tmsSetup');
+  setup.addEventListener('click', (e) => {
+    const dy = e.target.closest('[data-tmsday]');
+    if (dy) { $('tmsDate').value = addDays(tmsToday(), +dy.dataset.tmsday); tmsReadForm(); tmsRenderSetup(); return; }
+    const rb = e.target.closest('#tmsRound button[data-r]');
+    if (rb) { document.querySelectorAll('#tmsRound button').forEach((x) => x.classList.toggle('on', x === rb)); tmsReadForm(); return; }
+    if (e.target.closest('#tmsBuild')) return tmsBuild(false);
+    if (e.target.closest('#tmsPull')) return tmsAct('tmsPullZoile', 'กำลังดึง ZOILE12 / ZOILE30 จากชีต Planning…', 'ดึง ZOILE จากชีตแล้ว');
+  });
+  setup.addEventListener('change', (e) => {
+    if (e.target.id === 'tmsFiles') { tmsUpload(e.target.files); e.target.value = ''; return; }
+    if (e.target.id === 'tmsDate') { tmsReadForm(); tmsRenderSetup(); return; }
+    if (e.target.id === 'tmsTime') tmsReadForm();
+  });
+  ['dragenter', 'dragover'].forEach((t) => setup.addEventListener(t, (e) => { if (TMS.kind === 'b100') return; e.preventDefault(); setup.classList.add('drag'); }));
+  ['dragleave', 'drop'].forEach((t) => setup.addEventListener(t, (e) => { e.preventDefault(); setup.classList.remove('drag'); }));
+  setup.addEventListener('drop', (e) => { if (TMS.kind !== 'b100') tmsUpload(e.dataTransfer && e.dataTransfer.files); });
   const out = $('tmsOut');
   out.addEventListener('click', async (e) => {
-    const t = e.target.closest('[data-tsub]');
-    if (t) { TMS.sub = t.dataset.tsub; TMS.only = false; tmsRender(); return; }
+    const tv = e.target.closest('[data-tview]');
+    if (tv) { TMS.view[TMS.kind] = tv.dataset.tview; TMS.only = false; tmsRender(); return; }
     const x = e.target.closest('[data-txls]');
     if (x) {
       x.disabled = true;
@@ -4715,20 +4768,17 @@ function bindTms() {
       return;
     }
     const s = e.target.closest('[data-tsend]');
-    if (s) return tmsSend([s.dataset.tsend]);
-    if (e.target.closest('#tmsSendAll')) return tmsSend(['transfer', 'station', 'b100']);
+    if (s) return tmsSend(s.dataset.tsend);
     if (e.target.closest('#tmsDepot')) return tmsDepot();
   });
   out.addEventListener('change', (e) => {
     const c = e.target.closest('[data-trip]');
     if (c) { if (c.checked) delete TMS.off[c.dataset.trip]; else TMS.off[c.dataset.trip] = true; const y = window.scrollY; tmsRender(); window.scrollTo(0, y); return; }
     if (e.target.id === 'tmsAll') {
-      TMS.res[TMS.sub].rows.forEach((r) => { if (e.target.checked) delete TMS.off[r.trip]; else TMS.off[r.trip] = true; });
+      TMS.res[TMS.kind].rows.forEach((r) => { if (e.target.checked) delete TMS.off[r.trip]; else TMS.off[r.trip] = true; });
       const y = window.scrollY; tmsRender(); window.scrollTo(0, y); return;
     }
     if (e.target.id === 'tmsOnly') { TMS.only = e.target.checked; tmsRender(); return; }
-    const tk = e.target.closest('[data-tk]');
-    if (tk) { TMS.tk[tk.dataset.tk] = tk.checked; tmsRender(); return; }
     const cd = e.target.closest('.tms-code');
     if (cd) {
       const v = cd.value.trim().toUpperCase();

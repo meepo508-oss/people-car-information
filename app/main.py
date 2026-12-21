@@ -132,9 +132,9 @@ API = {
     # แท็บ TMS (เฉพาะยูสใน TMS_USERS ตรวจสิทธิ์ใน tms.*)
     "tmsState": lambda: tms.state(_u()),
     "tmsReloadRef": lambda: tms.reload_ref(_u()),
-    "tmsUploadZoile": lambda files: tms.upload_zoile(_u(), files),
+    "tmsUpload": lambda files: tms.upload_files(_u(), files),
     "tmsPullZoile": lambda: tms.pull_zoile(_u()),
-    "tmsBuild": lambda d, rnd, times=None, ov=None: tms.build(_u(), d, rnd, times or {}, ov or {}),
+    "tmsBuild": lambda kind, d="", rnd="", hm="", ov=None: tms.build(_u(), kind, d, rnd, hm, ov or {}),
 }
 
 

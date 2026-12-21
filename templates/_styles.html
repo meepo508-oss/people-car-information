@@ -910,37 +910,19 @@ table.rt-mx td.ut small{color:var(--ink);font-weight:600}
   table.rt-mx td{min-width:96px;padding:8px}.rt-ph .rt-g{margin-left:0}
 }
 /* ============ แท็บ TMS (วางแผนงานขนส่ง) ============ */
-.tms-steps{display:grid;grid-template-columns:minmax(260px,1fr) minmax(320px,1.6fr) minmax(240px,1fr);gap:14px;align-items:start}
-.tms-step{margin-bottom:0;display:flex;flex-direction:column;gap:10px}
-.tms-h{display:flex;align-items:center;gap:10px}
-.tms-h h3{margin:0;font-size:17px;flex:1}
-.tms-n{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-weight:700;flex:none}
 .tms-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .tms-row input[type=date]{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);border-radius:10px;padding:8px 11px;font-size:16px}
-.tms-times summary{cursor:pointer;color:var(--ink-2);font-size:14px}
-.tms-times label{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:15px}
-.tms-times input{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);border-radius:8px;padding:5px 8px;font-size:15px}
 .tms-data{display:flex;flex-direction:column;gap:7px;font-size:14px;line-height:1.45}
 .tms-li{display:grid;grid-template-columns:22px 1fr;gap:6px;align-items:start}
 .tms-ic{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;font-size:12px;font-weight:900;color:#fff;margin-top:1px}
 .tms-ic.ok{background:var(--ok)} .tms-ic.warn{background:var(--warn);color:#111} .tms-ic.bad{background:var(--bad)}
 .tms-hint{font-size:13px;line-height:1.5}
-.tms-go{justify-content:space-between}
-.tms-big{font-size:18px;padding:14px 18px;width:100%}
 .tms-bad{color:var(--bad);font-weight:600}
 .tms-warn{color:color-mix(in srgb,var(--warn) 70%,var(--ink))}
 #tmsOut{margin-top:14px}
 .tms-rh{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px}
 .tms-rh h3{font-size:19px;flex:1;margin:0}
 .tms-notes{background:var(--warn-bg);border:1px solid var(--warn);border-radius:10px;padding:8px 12px;margin:0 0 12px;font-size:14px;line-height:1.6}
-.tms-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-bottom:14px}
-.tms-tile{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;padding:10px 12px;cursor:pointer}
-.tms-tile:hover{border-color:var(--accent)}
-.tms-tile.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset;background:color-mix(in srgb,var(--accent) 7%,var(--surface))}
-.tms-tile .lbl{font-weight:700;font-size:15px}
-.tms-tile .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
-.tms-tile .val small{font-size:14px;font-weight:600;color:var(--ink-2)}
-.tms-tile .hint{font-size:13px;color:var(--ink-2)}
 .tms-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
 .tms-bar .grow{flex:1}
 .tms-fn{font-size:13px}
@@ -960,6 +942,31 @@ table.tms-t td.tms-msg{white-space:normal;min-width:220px;max-width:380px;font-s
 .tms-pn{font-size:11px;color:var(--ink-2)}
 .tms-code{width:86px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);border-radius:6px;padding:4px 6px;font-size:14px;text-transform:uppercase}
 .tms-code:focus{outline:2px solid var(--accent);outline-offset:1px}
-@media (max-width:1100px){.tms-steps{grid-template-columns:1fr 1fr}.tms-go{grid-column:1 / -1}}
-@media (max-width:700px){.tms-steps{grid-template-columns:1fr}.tms-tiles{grid-template-columns:1fr 1fr}.tms-tile .val{font-size:22px}}
+.tms-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;margin:2px 0 14px}
+.tms-head h2{margin:0;font-size:22px}
+.tms-cats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.tms-cat{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line-strong);border-radius:16px;padding:18px 18px 16px;cursor:pointer;min-height:170px;box-shadow:0 1px 2px rgba(0,0,0,.04);transition:border-color .15s,box-shadow .15s,transform .15s}
+.tms-cat:hover,.tms-cat:focus-visible{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset;transform:translateY(-1px)}
+.tms-cat .ic{font-size:34px;line-height:1}
+.tms-cat .nm{font-size:21px;font-weight:700}
+.tms-cat .ds{font-size:14px;color:var(--ink-2);line-height:1.45}
+.tms-cat .st{margin-top:auto;padding-top:8px;border-top:1px dashed var(--line-strong);width:100%;font-size:13px;line-height:1.55}
+.tms-refbox{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;font-size:13px}
+.tms-sechead{display:flex;align-items:center;gap:12px;margin:2px 0 12px}
+.tms-sechead h2{margin:0;font-size:22px}
+.tms-setup{display:flex;flex-direction:column;gap:12px}
+.tms-setup.drag{outline:3px dashed var(--accent);outline-offset:-6px}
+.tms-form label{display:inline-flex;align-items:center;gap:6px;font-size:15px}
+.tms-form input[type=date],.tms-form input[type=time]{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);border-radius:10px;padding:7px 10px;font-size:16px}
+.tms-go{margin-left:auto;font-size:16px;padding:10px 18px}
+.tms-up{font-size:16px;padding:10px 16px}
+.tms-view{margin-left:auto}
+.tms-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.tms-chip{display:flex;align-items:baseline;gap:6px;border:1px solid var(--line-strong);border-radius:10px;padding:6px 12px;background:var(--surface)}
+.tms-chip b{font-size:20px;font-variant-numeric:tabular-nums}
+.tms-chip span{font-size:13px;color:var(--ink-2)}
+.tms-chip.bad{border-color:var(--bad);background:var(--bad-bg)} .tms-chip.bad b{color:var(--bad)}
+.tms-chip.warn{border-color:var(--warn);background:var(--warn-bg)}
+.tms-chip.ok{border-color:var(--ok)} .tms-chip.ok b{color:var(--ok)}
+@media (max-width:800px){.tms-cats{grid-template-columns:1fr}.tms-cat{min-height:0}.tms-go{margin-left:0;width:100%}.tms-view{margin-left:0}}
 </style>

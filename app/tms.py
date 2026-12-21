@@ -16,7 +16,7 @@
 """
 import io
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dtime, timedelta
 from urllib.parse import quote
 
 from psycopg.types.json import Jsonb
@@ -168,6 +168,8 @@ def parse_when(v, d, after=None):
         return None
     if isinstance(v, datetime):
         return v.replace(second=0, microsecond=0)
+    if isinstance(v, dtime):            # เซลล์เวลาอย่างเดียวในไฟล์ Excel
+        v = v.strftime("%H:%M")
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         if 30000 <= v < 80000:
             return _plus(EPOCH, float(v))
@@ -447,24 +449,39 @@ def _store_zoile(user, found, names, src):
             _save(kind, rows, _zinfo(kind, rows, names.get(kind, []), src), user)
 
 
-def upload_zoile(user, files):
-    """อัพไฟล์ ZOILE12 / ZOILE30 (หลายไฟล์ได้) -> แทนข้อมูลเดิมของชนิดนั้นทั้งหมด (ไม่วางต่อท้ายแบบชีตเดิม)"""
+def upload_files(user, files):
+    """อัพไฟล์ ZOILE12 / ZOILE30 / ตารางจัดส่งงานปั๊ม (หลายไฟล์พร้อมกันได้ ระบบดูหัวตารางเองว่าเป็นไฟล์อะไร)
+    -> แทนข้อมูลเดิมของชนิดนั้นทั้งหมด (ไม่วางต่อท้ายแบบชีตเดิม)"""
     _guard(user)
     if not isinstance(files, list) or not files:
         raise AppError("ยังไม่ได้เลือกไฟล์")
-    found, names, total = {}, {}, 0
+    found, names, total, pump = {}, {}, 0, None
     for f in files[:10]:
         name, raw = _decode(f)
         total += len(raw)
         if total > MAX_UPLOAD:
             raise AppError("ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์ หรือใช้ปุ่ม \"ดึงจากชีต Planning\"")
         kind, rows = parse_zoile_xlsx(raw)
-        if not kind:
-            raise AppError(f'ไฟล์ "{name}" ไม่ใช่ ZOILE12 / ZOILE30 (ไม่พบหัวตาราง Shipment No. + Reference / Vehicle Name)')
-        found.setdefault(kind, []).extend(rows)
-        names.setdefault(kind, []).append(name)
+        if kind:
+            found.setdefault(kind, []).extend(rows)
+            names.setdefault(kind, []).append(name)
+            continue
+        info, trips = parse_pump_xlsx(raw, name)
+        if info is None:
+            raise AppError(f'ไฟล์ "{name}" ไม่ใช่ ZOILE12 / ZOILE30 / ตารางจัดส่งงานปั๊ม '
+                           "(ไม่พบหัวตาราง Shipment No. + Reference หรือ ลำดับ + เวลาถึงปั๊ม + ปลายทาง + เบอร์รถ)")
+        if pump:
+            raise AppError("อัพตารางงานปั๊มได้ทีละ 1 ไฟล์ (1 วัน 1 รอบ)")
+        if not trips:
+            raise AppError(f'ไฟล์ "{name}" ไม่มีแถวงานที่มีปลายทาง')
+        pump = (info, trips)
     _store_zoile(user, found, names, "ไฟล์")
+    if pump:
+        _save("pump", pump[1], pump[0], user)
     return state(user)
+
+
+upload_zoile = upload_files
 
 
 def pull_zoile(user, sh=None):
@@ -491,7 +508,7 @@ def state(user):
     def meta(k):
         r = rows.get(k)
         return {"at": str_(r["at"])[:16], "by": r["by"], "ageMin": _age_min(r["at"]), **(r["info"] or {})} if r else None
-    return {"ref": meta("ref"), "z12": meta("z12"), "z30": meta("z30"),
+    return {"ref": meta("ref"), "z12": meta("z12"), "z30": meta("z30"), "pump": meta("pump"),
             "today": datetime.now(TZ).strftime("%Y-%m-%d"),
             "sheetUrl": f"https://docs.google.com/spreadsheets/d/{config.PLAN_SHEET_ID}/edit",
             "sa": config.service_account_email()}
@@ -626,19 +643,99 @@ def build_transfer(ref, z12, z30, d, rnd, hm):
     return rows
 
 
-def parse_pump(rows):
-    """ตารางงานปั๊ม (A คลัง, B ลำดับ, C เวลาถึงไทยออยล์, D เวลาถึงปั๊ม, E ปลายทาง A+B, F เบอร์รถ, G/H ชื่อ)
-    ข้ามแถวหัวข้อของแต่ละคลัง (ลำดับไม่ใช่ตัวเลข)"""
-    out = []
-    for n, r in enumerate(rows[1:], start=2):
-        depot, seq = _t(_at(r, 0)), _t(_at(r, 1))
-        if not depot or not re.fullmatch(r"\d+(\.0+)?", seq):
+PUMP_COLS = {"depot": ("คลัง",), "seq": ("ลำดับ",), "tload": ("เวลาถึงจุดโหลด", "เวลาถึงไทยออยล์", "เวลาโหลด"),
+             "tpump": ("เวลาถึงปั๊ม",), "dest": ("ปลายทาง",), "vno": ("เบอร์รถ",), "n1": ("ชื่อคนโหลด", "ชื่อพขร1", "ชื่อสกุล1"),
+             "n2": ("ชื่อสกุล2", "ชื่อพขร2")}
+PUMP_FIXED = {"depot": 0, "seq": 1, "tload": 2, "tpump": 3, "dest": 4, "vno": 5, "n1": 6, "n2": 7}
+URGENT_RE = re.compile(r"\s*\(?ด่วน\)?\s*$")
+
+
+def _pump_header(rows):
+    """หาแถวหัวตารางงานปั๊ม (15 แถวแรก) -> (index, {field: col}) / ไม่เจอ = (None, None)"""
+    for i, r in enumerate(rows[:15]):
+        h = [_hnorm(x) for x in r]
+        col = {}
+        for f, names in PUMP_COLS.items():
+            for j, x in enumerate(h):
+                if x in names and j not in col.values():
+                    col[f] = j
+                    break
+        if all(f in col for f in ("seq", "dest", "vno", "tpump")):
+            return i, col
+    return None, None
+
+
+def parse_pump(rows, d=""):
+    """ตารางงานปั๊ม -> เที่ยว (1 แถว = 1 เที่ยว ปลายทางคั่น +)
+    หาคอลัมน์จากชื่อหัว (คลัง / ลำดับ / เวลาถึงจุดโหลด / เวลาถึงปั๊ม / ปลายทาง / เบอร์รถ / ชื่อคนโหลด / ชื่อ-สกุล 2)
+    ทั้งไฟล์ "ตารางจัดส่ง งานปั๊ม" และแท็บในชีต / ข้ามแถวหัวข้อของแต่ละคลัง (ลำดับไม่ใช่ตัวเลข)
+    คลังที่เป็นเซลล์รวม (ว่างในแถวงาน) ใช้คลังของแถวหัวข้อล่าสุด / แถวที่ยังไม่มีปลายทาง (เช่น รถ SR รอสั่ง) นับไว้แต่ไม่สร้างงาน"""
+    i, col = _pump_header(rows)
+    if i is None:
+        i, col = 0, PUMP_FIXED
+    g = lambda r, f: _at(r, col[f]) if f in col else None  # noqa: E731
+    out, nodest, cur = [], [], ""
+    for n, r in enumerate(rows[i + 1:], start=i + 2):
+        r = list(r)
+        depot, seq = _t(g(r, "depot")), _t(g(r, "seq"))
+        if not re.fullmatch(r"\d+(\.0+)?", seq):
+            if seq and not re.search(r"\d", seq) and len(seq) <= 20:
+                cur = depot or seq           # แถวหัวข้อคลัง เช่น "KK" / "ลูกค้า"
             continue
-        dests = [x.strip() for x in _t(_at(r, 4)).split("+")]
-        out.append({"row": n, "depot": depot, "seq": str(int(float(seq))), "tload": _at(r, 2), "tpump": _at(r, 3),
-                    "dests": [x for x in dests if x], "raw": _t(_at(r, 4)), "vno": _t(_at(r, 5)),
-                    "n1": _t(_at(r, 6)), "n2": _t(_at(r, 7))})
-    return out
+        depot = depot or cur
+        raw = re.sub(r"\s+", " ", _t(g(r, "dest"))).strip()
+        dests = [x.strip() for x in raw.split("+") if x.strip()]
+        vno = _t(g(r, "vno"))
+        if not depot:
+            continue
+        if not dests:
+            if vno:
+                nodest.append(vno)
+            continue
+        tl, tp = g(r, "tload"), g(r, "tpump")
+        if d:       # ไฟล์: แปลงเวลาเป็นข้อความเก็บได้ (เวลาอย่างเดียว = วันที่ของไฟล์ / ถึงปั๊มก่อนโหลด = วันถัดไป)
+            lt = parse_when(tl, d)
+            tl, tp = _fmt(lt), _fmt(parse_when(tp, d, after=lt))
+        out.append({"row": n, "depot": depot, "seq": str(int(float(seq))), "tload": tl, "tpump": tp,
+                    "dests": dests, "raw": raw, "vno": vno, "n1": _t(g(r, "n1")), "n2": _t(g(r, "n2"))})
+    return out, nodest
+
+
+def parse_pump_xlsx(raw, name):
+    """ไฟล์ตารางจัดส่งงานปั๊ม -> (ข้อมูลไฟล์, เที่ยว) / ไม่ใช่ตารางปั๊ม = (None, None)
+    วันที่ + รอบงาน จากชื่อไฟล์ก่อน แล้วหัวกระดาษ (เช่น "รายงานการรับน้ำมันที่ TOP_SR วันที่ 22/12/2026 รอบ1")"""
+    from openpyxl import load_workbook
+    from .jobs import _title_info
+    try:
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception:  # noqa: BLE001
+        raise AppError("ไม่ใช่ไฟล์ Excel (.xlsx) หรือไฟล์เสีย")
+    try:
+        for ws in wb.worksheets:
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            i, col = _pump_header(rows)
+            if i is None:
+                continue
+            top = [x for r in rows[:i] for x in r if x not in (None, "")]
+            _, rn, dt = _title_info([name])
+            _, rt, dtt = _title_info(top)
+            d, rnd = dt or dtt, rn or rt
+            if not d:       # ไม่มีวันที่ในชื่อ/หัวกระดาษ = วันที่ของเวลาถึงจุดโหลดแถวแรก
+                for r in rows[i + 1:]:
+                    t = parse_when(_at(r, col["tload"]) if "tload" in col else None, "2000-01-01")
+                    if t and t.year > 2000:
+                        d = t.strftime("%Y-%m-%d")
+                        break
+            if not d:
+                raise AppError(f'ไฟล์ "{name}" ไม่มีวันที่ (ในชื่อไฟล์ / หัวกระดาษ / เวลาถึงจุดโหลด)')
+            trips, nodest = parse_pump(rows, d)
+            title = " ".join(_t(x) for x in top)[:200]
+            return {"name": name, "sheet": ws.title, "date": d, "round": rnd or "1", "roundFound": bool(rnd),
+                    "title": title, "trips": len(trips), "drops": sum(len(t["dests"]) for t in trips),
+                    "vehicles": len({t["vno"] for t in trips if t["vno"]}), "nodest": nodest[:200]}, trips
+        return None, None
+    finally:
+        wb.close()
 
 
 def station_code(ref, name, depot):
@@ -648,6 +745,7 @@ def station_code(ref, name, depot):
             if _k(dp) == _k(depot):
                 return code
         return c[0][0]
+    name = URGENT_RE.sub("", name).strip() or name     # "บจก.โชคดีออยล์ ด่วน" -> ชื่อปลายทาง
     c = ref["byname"].get(_k(name))
     if c:
         return pick(c), ""
@@ -731,7 +829,7 @@ def _guess_by_vehicle(ref, idx, vno, claimed):
 def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
     """งานปั๊ม (สถานี): 1 แถวในตารางงานปั๊ม = 1 เที่ยว, ปลายทางคั่น + = จุดส่งตามลำดับ (loadStationData)"""
     overrides = overrides or {}
-    default_load = _combine(d, hm)
+    default_load = _combine(d, hm) if hm else None     # ไฟล์ตารางปั๊ม: ไม่มีเวลาโหลด = แจ้ง ไม่เดาเวลา
     idx, by_ref = _z30_index(ref, z30)
     found, claimed = {}, {}         # รหัสที่หาได้ของทุกจุดก่อน -> ใช้เดารหัสของชื่อที่ไม่อยู่ใน List
     for p in pump:
@@ -765,6 +863,8 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
                     how = f"ไม่พบชื่อ \"{name}\" ใน List — เดารหัสจาก ZOILE30 ของรถคันนี้ (เช็คอีกที)"
                     claimed.setdefault(_k(p["vno"]), set()).add(_nz(code))
             row["code"] = code
+            if not load:
+                _iss(row, "load", "ไม่มีเวลาถึงจุดโหลดในตารางงานปั๊ม")
             if not code:
                 _iss(row, "code", f"ไม่พบชื่อปั๊ม \"{name}\" ในแท็บ List (คอลัมน์ O) — พิมพ์รหัสเอง")
             elif how and how != "พิมพ์เอง":
@@ -801,7 +901,7 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
                 dlv, src = first_dlv, "ตารางงานปั๊ม"
                 if dlv is None:
                     days = (ref["stdS"].get(_k(code)) or {}).get(_k(row["origin"]))
-                    dlv = _plus(load, days) if days is not None and row["origin"] else None
+                    dlv = _plus(load, days) if days is not None and row["origin"] and load else None
                     src = "STD.Time:สถานี"
                     if dlv is None:
                         _iss(row, "deliver", "ไม่มีเวลาถึงปั๊มในตาราง และไม่พบเวลามาตรฐานในแท็บ STD.Time:สถานี "
@@ -934,7 +1034,7 @@ def build_tms(ref, rows):
 
 
 def _summary(rows):
-    trips = {r["ref"] or r["trip"] for r in rows}
+    trips = {r["trip"] for r in rows}      # 1 แถวตารางปั๊ม / 1 Reference = 1 เที่ยว
     bad = sum(1 for r in rows if any(v[0] == "bad" for v in r["iss"].values()))
     warn = sum(1 for r in rows if r["iss"] and not any(v[0] == "bad" for v in r["iss"].values()))
     return {"rows": len(rows), "trips": len(trips), "vehicles": len({r["vno"] for r in rows if r["vno"]}),
@@ -960,45 +1060,81 @@ def _read_b100(d, notes, plan):
     return out, "แท็บ B100 (ชีต Planning)"
 
 
-def build(user, d, rnd, times=None, overrides=None, sh=None, b100=None):
-    """สร้างแผนทั้ง 3 ประเภท + TMS สำหรับวันที่โหลด d รอบ rnd"""
-    _guard(user)
-    validate_date(d)
-    rnd = re.sub(r"\D", "", str_(rnd)) or "1"
-    times = times if isinstance(times, dict) else {}
-    tm = {k: _hm(times.get(k)) or DEFAULT_TIME for k in KINDS}
-    overrides = overrides if isinstance(overrides, dict) else {}
-    notes = []
-    sh = _plan_sheet(sh)
-    ref = _ref_for_build(user, sh, notes)
-    z12, z12at = _load("z12")
-    z30, z30at = _load("z30")
-    z12, z30 = z12 or [], z30 or []
-    try:
-        pump = parse_pump(sh.get("ตารางงานปั๊ม", "A1:H", "FORMATTED_VALUE"))
-    except SheetsError as e:
-        pump = []
-        notes.append(str(_sheet_err(e, "ตารางงานปั๊ม")))
-    if b100 is None:
-        b100, b100src = _read_b100(d, notes, sh)
-    else:
-        b100, b100src = b100_rows_for(b100, d), "ทดสอบ"
+def _z30_date_note(z30, d, notes):
     if not z30:
-        notes.append("ยังไม่มีข้อมูล ZOILE30 — งานโอนคลังสร้างไม่ได้ และงานปั๊มจะไม่มี Reference / ยอดขน")
+        return
+    pds = {r[ZI["pdate"]] for r in z30 if r[ZI["pdate"]]}
+    if pds and d not in pds:
+        notes.append(f"ZOILE30 ไม่มีงานวันที่โหลด {thai_date(d)} (ในไฟล์มี {thai_date(min(pds))} ถึง {thai_date(max(pds))})"
+                     " — เช็คว่าอัพ ZOILE30 ถูกวันไหม")
+
+
+def thai_date(d):
+    try:
+        x = date.fromisoformat(d)
+    except (TypeError, ValueError):
+        return str_(d)
+    return f"{x.day}/{x.month}/{x.year + 543}"
+
+
+def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
+    """สร้างแผนทีละประเภท
+    - transfer: ZOILE12 + ZOILE30 ตามวันที่ d รอบ rnd เวลาโหลด hm
+    - station: ตารางงานปั๊มที่อัพไว้ (วันที่ / รอบ / เวลา ตามไฟล์) + ZOILE30 (Reference / ยอดขน) + แผน TMS
+    - b100: Data_All ตามวันที่ d รอบ rnd เวลาโหลด hm + แผน TMS"""
+    _guard(user)
+    if kind not in KINDS:
+        raise AppError("ประเภทงานไม่ถูกต้อง")
+    overrides = overrides if isinstance(overrides, dict) else {}
+    notes, src = [], {}
+    sh = _plan_sheet(sh)
+    if kind == "station":
+        pump, pat = _load("pump")
+        if not pump:
+            raise AppError("ยังไม่ได้อัพไฟล์ตารางจัดส่งงานปั๊ม")
+        info = (db.one("select info from tms_store where k='pump'") or {}).get("info") or {}
+        d, rnd = info.get("date", ""), info.get("round", "1")
+        validate_date(d)
+        src["pump"] = {**info, "at": pat[:16]}
+        if not info.get("roundFound"):
+            notes.append("ไม่พบรอบงานในชื่อไฟล์ / หัวกระดาษ ใช้รอบ 1")
+        if info.get("nodest"):
+            notes.append(f"ไม่สร้างงาน {len(info['nodest'])} คันที่ยังไม่มีปลายทางในตาราง (เบอร์รถ {', '.join(info['nodest'][:15])}"
+                         f"{' …' if len(info['nodest']) > 15 else ''})")
     else:
-        pds = {r[ZI["pdate"]] for r in z30 if r[ZI["pdate"]]}
-        if pds and d not in pds:
-            notes.append(f"ZOILE30 ไม่มีงานวันที่โหลด {d} (ในไฟล์มี {min(pds)} ถึง {max(pds)}) — เช็คว่าอัพไฟล์ถูกวันไหม")
-    tr = build_transfer(ref, z12, z30, d, rnd, tm["transfer"])
-    st = build_station(ref, pump, z30, d, rnd, tm["station"], overrides)
-    b1 = build_b100(ref, b100, d, rnd, tm["b100"])
-    tms, skipped = build_tms(ref, st + b1)
-    return {"date": d, "round": rnd, "times": tm, "notes": notes,
-            "transfer": {"rows": tr, "sum": _summary(tr)},
-            "station": {"rows": st, "sum": _summary(st), "pump": len(pump)},
-            "b100": {"rows": b1, "sum": _summary(b1), "src": b100src},
-            "tms": {"rows": tms, "skipped": skipped},
-            "src": {"z12": len(z12), "z30": len(z30), "z12at": z12at[:16], "z30at": z30at[:16]}}
+        validate_date(d)
+        rnd = re.sub(r"\D", "", str_(rnd)) or "1"
+    hm = _hm(hm) or DEFAULT_TIME
+    ref = _ref_for_build(user, sh, notes)
+    out = {"kind": kind, "date": d, "round": rnd, "time": hm if kind != "station" else "", "notes": notes, "src": src}
+    if kind in ("transfer", "station"):
+        z30, z30at = _load("z30")
+        z30 = z30 or []
+        src["z30"], src["z30at"] = len(z30), z30at[:16]
+        if not z30:
+            notes.append("ยังไม่มี ZOILE30 — " + ("งานโอนคลังสร้างไม่ได้" if kind == "transfer"
+                                                    else "งานปั๊มจะไม่มี Reference No. / ยอดขน และแผน TMS"))
+        _z30_date_note(z30, d, notes)
+    if kind == "transfer":
+        z12, z12at = _load("z12")
+        z12 = z12 or []
+        src["z12"], src["z12at"] = len(z12), z12at[:16]
+        if not z12:
+            notes.append("ยังไม่มี ZOILE12")
+        rows = build_transfer(ref, z12, z30, d, rnd, hm)
+    elif kind == "station":
+        rows = build_station(ref, pump, z30, d, rnd, None, overrides)
+    else:
+        if b100 is None:
+            b100, src["b100"] = _read_b100(d, notes, sh)
+        else:
+            b100, src["b100"] = b100_rows_for(b100, d), "ทดสอบ"
+        rows = build_b100(ref, b100, d, rnd, hm)
+    out["rows"], out["sum"] = rows, _summary(rows)
+    if kind != "transfer":
+        w, skipped = build_tms(ref, rows)
+        out["tms"] = {"rows": w, "skipped": skipped}
+    return out
 
 
 # ===================== ไฟล์ Excel =====================

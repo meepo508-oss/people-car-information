@@ -1535,20 +1535,30 @@ def test_tms_build(client, monkeypatch):
     st = call(client, "tmsReloadRef").get_json()["result"]
     assert st["ref"]["dest"] == 11 and st["ref"]["rules"] == 8 and st["z30"] is None
     # อัพไฟล์ ZOILE: รู้เองว่าไฟล์ไหนคือ 12 / 30 · อัพซ้ำ = แทนของเดิม (ไม่เบิ้ล)
-    files = [{"name": "z12.xlsx", "data": base64.b64encode(F.xlsx(F.Z12_HEAD, F.z12_rows())).decode()},
-             {"name": "z30.xlsx", "data": base64.b64encode(F.xlsx(F.Z30_HEAD, F.z30_rows())).decode()}]
+    b64 = lambda raw: base64.b64encode(raw).decode()  # noqa: E731
+    files = [{"name": "z12.xlsx", "data": b64(F.xlsx(F.Z12_HEAD, F.z12_rows()))},
+             {"name": "z30.xlsx", "data": b64(F.xlsx(F.Z30_HEAD, F.z30_rows()))}]
     for _ in range(2):
-        st = call(client, "tmsUploadZoile", files).get_json()["result"]
+        st = call(client, "tmsUpload", files).get_json()["result"]
     assert st["z12"]["n"] == 5 and st["z12"]["ships"] == 5 and st["z30"]["n"] == 10 and st["z30"]["refs"] == 5
-    assert st["z30"]["dates"] == ["2026-12-22", "2026-12-22"] and st["z30"]["files"] == ["z30.xlsx"]
-    bad = call(client, "tmsUploadZoile", [{"name": "x.xlsx", "data": base64.b64encode(F.xlsx(["a"], [["b"]])).decode()}]).get_json()
+    assert st["z30"]["dates"] == ["2026-12-22", "2026-12-22"] and st["z30"]["files"] == ["z30.xlsx"] and st["pump"] is None
+    bad = call(client, "tmsUpload", [{"name": "x.xlsx", "data": b64(F.xlsx(["a"], [["b"]]))}]).get_json()
     assert not bad["ok"] and "ZOILE" in bad["error"]
+    nop = call(client, "tmsBuild", "station").get_json()
+    assert not nop["ok"] and "ตารางจัดส่งงานปั๊ม" in nop["error"]
+    # ไฟล์ตารางปั๊ม: วันที่ + รอบ จากหัวกระดาษ / รถที่ยังไม่มีปลายทางไม่สร้างงาน
+    st = call(client, "tmsUpload", [{"name": "ตารางปั๊ม.xlsx", "data": b64(F.pump_xlsx())}]).get_json()["result"]
+    p = st["pump"]
+    assert (p["date"], p["round"], p["trips"], p["drops"], p["vehicles"], p["nodest"], p["sheet"]) == (
+        F.D, "1", 3, 6, 3, ["205", "163"], "PTC")
+    two = call(client, "tmsUpload", [{"name": "a.xlsx", "data": b64(F.pump_xlsx())}, {"name": "b.xlsx", "data": b64(F.pump_xlsx())}]).get_json()
+    assert not two["ok"] and "ทีละ 1 ไฟล์" in two["error"]
 
-    r = call(client, "tmsBuild", F.D, "1", {"transfer": "08:00", "b100": "8:00"}).get_json()
+    r = call(client, "tmsBuild", "transfer", F.D, "1", "08:00").get_json()
     assert r["ok"], r
-    R = r["result"]
     # โอนคลัง: S100+S101 = R100 จุดเดียว (ยอดรวม) / R200 2 จุด (ขอนแก่น +2:45)
-    tr = R["transfer"]["rows"]
+    tr = r["result"]["rows"]
+    assert "tms" not in r["result"] and r["result"]["src"]["z12"] == 5
     assert [(x["ref"], x["code"], x["seq"], x["tripNo"]) for x in tr] == [("R100", "Z16", 1, 1), ("R200", "Z16", 1, 2), ("R200", "Z06", 2, 2)]
     a = tr[0]
     assert a["origin"] == "SPRC-RY" and a["dest"] == "คลังปักธงชัย" and a["depot"] == "Fleet SR" and a["vno"] == "639"
@@ -1558,7 +1568,9 @@ def test_tms_build(client, monkeypatch):
     assert tr[1]["n1"] == "ทดสอบ หก" and tr[1]["nd"] == 1 and tr[1]["deliver"] == "2026-12-22 18:00"  # ไม่มี R ใช้ Q 10 ชม.
     assert tr[2]["deliver"] == "2026-12-22 20:45" and tr[2]["q"][5] == 8000 and tr[2]["dest"] == "คลังขอนแก่น"
     # ปั๊ม: แยก + เป็นจุดส่ง / ชื่อซ้ำ 2 คลัง เลือกตามคลังในตาราง / Reference จากรหัส+ทะเบียน
-    st_ = R["station"]["rows"]
+    RS = call(client, "tmsBuild", "station", "2026-01-01", "9", "01:00").get_json()["result"]   # วันที่/รอบ/เวลา ตามไฟล์
+    assert (RS["date"], RS["round"], RS["time"]) == (F.D, "1", "") and any("205, 163" in n for n in RS["notes"])
+    st_ = RS["rows"]
     assert [(x["pump"], x["seq"], x["code"], x["ref"]) for x in st_] == [
         ("SR 1", 1, "SE76", "R300"), ("SR 1", 2, "SF11", "R300"), ("SR 2", 1, "SE77", "R301"),
         ("LP 1", 1, "SE87", "R400"), ("LP 1", 2, "SE88", "R400"), ("LP 1", 3, "", "")]
@@ -1568,14 +1580,15 @@ def test_tms_build(client, monkeypatch):
     assert (s0["c1"], s0["c2"], s0["nd"]) == ("T003", "T004", 2) and not s0["iss"]
     assert st_[2]["iss"]["ref"][0] == "warn" and st_[2]["iss"]["deliver"][0] == "bad"   # ทะเบียนคนละแบบ / ไม่มีเวลา
     assert st_[5]["iss"]["code"][0] == "bad" and st_[5]["pname"] == "ไม่มีปั๊มนี้" and st_[3]["deliver"] == "2026-12-24 03:10"
-    assert R["station"]["sum"]["bad"] == 2
+    assert RS["sum"]["bad"] == 2
     # B100: ตามวันที่โหลด เรียงวันส่ง/เวลาส่ง · ต้นทาง List!G30 · เวลาส่ง = โหลด + STD (ปัดเป็นนาที)
-    b = R["b100"]["rows"]
-    assert [x["ref"] for x in b] == ["D46378V130T1", "D46378V639T1"] and R["b100"]["src"] == "ชีต Data_All"
+    RB = call(client, "tmsBuild", "b100", F.D, "1", "8:00").get_json()["result"]
+    b = RB["rows"]
+    assert [x["ref"] for x in b] == ["D46378V130T1", "D46378V639T1"] and RB["src"]["b100"] == "ชีต Data_All"
     assert b[1]["origin"] == "PPPGreen" and b[1]["code"] == "Z05" and b[1]["depot"] == "Fleet SR" and b[1]["total"] == 40000
     assert b[1]["deliver"] == "2026-12-23 03:00" and b[0]["deliver"] == "2026-12-22 14:00" and b[0]["iss"]["n1"][0] == "warn"
     # TMS: R301 ไม่มีเวลาส่ง = ข้ามทั้งเที่ยว (ไม่ส่งครึ่งเที่ยว) / B100 ระยอง ไม่มีกฎ Seq3/4 = ข้ามแล้วแจ้ง
-    w = R["tms"]["rows"]
+    w = RS["tms"]["rows"] + RB["tms"]["rows"]
     r300 = [x for x in w if x["trip"] == "R300"]
     assert [(x["seq"], x["name"], x["arr"][11:], x["dep"][11:], x["dip"], x["stay"]) for x in r300] == [
         (1, "ลานจอด ไทยออยล์", "15:00", "16:00", "", 60), (2, "โรงจ่าย ไทยออยล์", "16:02", "17:02", 2, 60),
@@ -1584,11 +1597,11 @@ def test_tms_build(client, monkeypatch):
     bt = [x for x in w if x["trip"] == "D46378V639T1"]
     assert [(x["name"], x["stay"]) for x in bt] == [("ลานจอด พีพีพี กรีน", 60), ("โรงจ่าย B100", 60), ("ลานจอดไออาร์พีซี ชุมพร", 60),
                                                     ("จุดดันน้ำมัน B100 ไออาร์พีซี ชุมพร", 30), ("จุดจบงาน", 5)]
-    sk = {s[0]: s[2] for s in R["tms"]["skipped"]}
+    sk = {s[0]: s[2] for s in RS["tms"]["skipped"] + RB["tms"]["skipped"]}
     assert sorted(sk) == ["D46378V130T1", "R301"] and "Seq 3/4" in sk["D46378V130T1"] and "ยังไม่มีเวลาส่ง" in sk["R301"]
     # แก้รหัสปั๊มที่หาไม่เจอ -> สร้างใหม่ได้รหัสนั้น
-    R2 = call(client, "tmsBuild", F.D, "1", {}, {"LP|1|3": "se89"}).get_json()["result"]
-    assert R2["station"]["rows"][5]["code"] == "SE89" and R2["station"]["rows"][5]["dest"] == "สันทราย3"
+    R2 = call(client, "tmsBuild", "station", "", "", "", {"LP|1|3": "se89"}).get_json()["result"]
+    assert R2["rows"][5]["code"] == "SE89" and R2["rows"][5]["dest"] == "สันทราย3"
 
     # ไฟล์ Excel แบบเดิม -> แท็บอัพงานอ่านได้ (วันที่/รอบจากชื่อไฟล์)
     x = client.post("/api/tms.xlsx", json={"kind": "transfer", "date": F.D, "round": "1", "rows": tr})
@@ -1621,13 +1634,16 @@ def test_tms_sheet_fallbacks(client, monkeypatch):
     tms_patch(monkeypatch, F.plan_book())          # ไม่มีชีต Data_All
     st = tms.pull_zoile("admin")
     assert st["z12"]["n"] == 5 and st["z30"]["n"] == 10 and st["z30"]["src"] == "ชีต Planning"
-    R = tms.build("admin", F.D, "2")
-    assert R["b100"]["src"] == "แท็บ B100 (ชีต Planning)" and len(R["b100"]["rows"]) == 2 and R["round"] == "2"
-    assert any("Data_All" in n for n in R["notes"]) and len(R["transfer"]["rows"]) == 3
-    R = tms.build("admin", "2026-12-25", "1")
-    assert any("ZOILE30 ไม่มีงานวันที่โหลด 2026-12-25" in n for n in R["notes"]) and not R["b100"]["rows"]
+    R = tms.build("admin", "b100", F.D, "2")
+    assert R["src"]["b100"] == "แท็บ B100 (ชีต Planning)" and len(R["rows"]) == 2 and R["round"] == "2"
+    assert any("Data_All" in n for n in R["notes"]) and len(tms.build("admin", "transfer", F.D, "2")["rows"]) == 3
+    R = tms.build("admin", "transfer", "2026-12-25", "1")
+    assert any("ZOILE30 ไม่มีงานวันที่โหลด 25/12/2569" in n for n in R["notes"])
+    assert not tms.build("admin", "b100", "2026-12-25", "1")["rows"]
     with pytest.raises(service.AppError, match="เฉพาะยูส"):
-        tms.build("someone", F.D, "1")
+        tms.build("someone", "b100", F.D, "1")
+    with pytest.raises(service.AppError, match="ประเภทงาน"):
+        tms.build("admin", "x", F.D, "1")
 
     class NoAccess(type(F.plan_book())):
         def batch_get(self, *a, **k):
@@ -1663,7 +1679,7 @@ def test_tms_station_guess_by_vehicle():
     extra[1], extra[4], extra[5], extra[13], extra[17] = "S401", "กท70-0007", "PTGLG-W0640(LP)/FVM/กท70-0007", "Z08200", "22.12.2026"
     extra[30], extra[32], extra[33], extra[39], extra[41], extra[42] = "R401", "D10", "1122", "10", "PT MAX DIESEL", 41000
     _, z30x = tms.parse_zoile_rows([F.Z30_HEAD] + F.z30_rows() + [extra])
-    pump = tms.parse_pump([["คลัง"], ["Fleet SR", 1, "22/12/2026 10:00", "22/12/2026 14:00", "น้ำมันเข้าฟลีตศรีราชา", 640, "ทดสอบ หก"],
+    pump, _ = tms.parse_pump([["คลัง"], ["Fleet SR", 1, "22/12/2026 10:00", "22/12/2026 14:00", "น้ำมันเข้าฟลีตศรีราชา", 640, "ทดสอบ หก"],
                            ["LP", 1, "22/12/2026 17:00", "24/12/2026 3:10", "ลำพูน2+สันทราย4", 640, "ทดสอบ หก"]])
     rows = tms.build_station(ref, pump, z30x, F.D, "1", "08:00")
     r = rows[0]
