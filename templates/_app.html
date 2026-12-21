@@ -2647,6 +2647,11 @@ function openVgFilter(col, btn) {
 /* ---------- Driver ratio ---------- */
 const NO_TYPE = '(ไม่ระบุประเภท)';
 const RATIO_KIND = { all: 'ทั้งหมด', pair: 'ขับคู่', single: 'ขับเดียว', none: 'ไม่มีคนประจำ' };
+/* Got 2026-12-21: "Driver ratio คิดที่ สถานะ ปฏิบัติงาน" (ชี้คอลัมน์ "สถานะพนักงาน" ในข้อมูลคน) = นับ พขร. เฉพาะคนที่สถานะพนักงานเป็น ปฏิบัติงาน
+ * ในชีตสะกด "ปฎิบัตงาน" -> เทียบโดยไม่สนใจ ฎ/ฏ และสระอิ · ชีตไม่มีคอลัมน์สถานะพนักงาน = นับทุกคน (แบบเดิม) */
+const P_WORKING = 'ปฏิบัติงาน';
+const isWorkingSt = (s) => String(s || '').replace(/\s/g, '').replace(/ฎ/g, 'ฏ').replace(/ิ/g, '') === 'ปฏบัตงาน';
+const ratioCountsPerson = (p) => S.boot.people.col.ESTATUS == null || isWorkingSt(p.etype);
 S.ratioEdit = {};      // ประเภท -> ค่าที่กำลังพิมพ์ (ยังไม่บันทึก)
 S.ratioDetail = null;  // { type, kind } รายการรถที่กดดู
 
@@ -2666,8 +2671,13 @@ function ratioDirty() {
 function ratioData() {
   const sup = $('dSup').value;
   const vs = S.fleet.filter((v) => !sup || v.sup === sup);   // เฉพาะรถกลุ่ม Fleet SR
-  const drv = {};
-  S.people.forEach((p) => { if (p.vno && !isGone(p)) (drv[p.vno] = drv[p.vno] || []).push(p.name); });   // ไม่นับคนที่ออกแล้ว
+  const vnos = new Set(vs.map((v) => v.vno));
+  const drv = {}, skipped = [];   // skipped = คนประจำรถที่แสดงอยู่ แต่สถานะพนักงานไม่ใช่ ปฏิบัติงาน (ไม่นับ)
+  S.people.forEach((p) => {
+    if (!p.vno || isGone(p)) return;   // ไม่นับคนที่ออกแล้ว
+    if (ratioCountsPerson(p)) (drv[p.vno] = drv[p.vno] || []).push(p.name);
+    else if (vnos.has(p.vno)) skipped.push(p);
+  });
   const seen = vs.map((v) => v.vtype || NO_TYPE);
   const types = [...new Set([...S.boot.ratio.order.filter((t) => seen.includes(t)), ...seen])];
   const rows = types.map((type) => {
@@ -2694,7 +2704,7 @@ function ratioData() {
   tot.ratio = tot.cars ? tot.drivers / tot.cars : 0;
   tot.tgtRatio = tot.tgtCars ? tot.tgtDrivers / tot.tgtCars : null;
   tot.diff = tot.tgtDrivers == null ? null : tot.diffDrivers - tot.tgtDrivers;
-  return { rows, tot };
+  return { rows, tot, skipped };
 }
 
 /* กลุ่มประเภทรถ (Got 2026-12-04) - ประเภทใหม่ที่ไม่อยู่ในรายการ: มีคำว่า ปั๊ม = รถวิ่งปั๊ม, ขึ้นต้น ด่วน/โอน = รถวิ่งโอนคลัง */
@@ -2745,7 +2755,8 @@ function diffBadge(d) {
 const cntLink = (type, kind, n) => n ? `<a class="lnk" data-rt="${esc(type)}" data-rk="${kind}">${n}</a>` : '<span class="muted">0</span>';
 
 function renderRatio() {
-  const { rows, tot } = ratioData();
+  const { rows, tot, skipped } = ratioData();
+  const noCol = S.boot.people.col.ESTATUS == null;
   const sup = $('dSup').value;
   $('dash-r').innerHTML = `
     <div class="tiles">
@@ -2753,9 +2764,11 @@ function renderRatio() {
       ${tile('ขับคู่', tot.pair, null, 'คัน (พขร. ≥ 2)')}
       ${tile('ขับเดียว', tot.single, null, 'คัน (พขร. 1)')}
       ${tile('ไม่มีคนประจำ', tot.none, null, 'คัน')}
-      ${tile('พขร. ทั้งหมด', tot.drivers, null, 'คน (ที่ผูกกับรถ)')}
+      ${tile('พขร. ทั้งหมด', tot.drivers, null, noCol ? 'คน (ที่ผูกกับรถ)' : 'คน (ผูกกับรถ · ' + P_WORKING + ')')}
       <div class="tile"><div class="lbl">Driver ratio รวม</div><div class="val" id="rTotRatio">${f2(tot.ratio)}</div><div class="hint" id="rTotHint">เป้า ${f2(tot.tgtRatio)} · ขาด-เกิน ${tot.diff == null ? '-' : tot.diff}</div></div>
     </div>
+    <div class="sub rnote">${noCol ? 'ชีตข้อมูลคนไม่มีคอลัมน์ "สถานะพนักงาน" จึงนับ พขร. ทุกคนที่ผูกกับรถ'
+      : `พขร. นับเฉพาะคนที่ "สถานะพนักงาน" (หน้าข้อมูลคน) เป็น ${P_WORKING} · ${skipped.length ? `ผูกกับรถแต่สถานะอื่น ไม่นับ <a class="lnk" data-rt="*" data-rk="xp">${skipped.length}</a> คน` : 'ทุกคนที่ผูกกับรถเป็น ' + P_WORKING}`}</div>
 
     ${ratioGroupHtml(rows, tot)}
 
@@ -2812,6 +2825,14 @@ function renderRatioDetail(rows) {
   const box = $('rDetail'); if (!box) return;
   const d = S.ratioDetail;
   if (!d) { box.innerHTML = ''; return; }
+  if (d.kind === 'xp') {   // พขร. ที่ไม่นับเพราะสถานะพนักงานไม่ใช่ ปฏิบัติงาน
+    const ps = ratioData().skipped;
+    box.innerHTML = `<div class="card"><div style="display:flex;align-items:center;gap:8px"><h3 style="flex:1">พขร. ที่ผูกกับรถแต่ไม่นับ (สถานะพนักงานไม่ใช่ ${P_WORKING}) (${ps.length} คน)</h3><button class="btn sm" id="rDetailClose">✕ ปิด</button></div>
+      <div class="tscroll" style="max-height:60vh;margin-top:8px"><table class="t"><thead><tr><th>ชื่อ</th><th>รหัส</th><th>เบอร์รถ</th><th>ประเภทรถ</th><th>หัวหน้างาน</th><th>สถานะพนักงาน</th></tr></thead><tbody>
+      ${ps.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.code || '')}</td><td>${esc(p.vno)}</td><td>${esc(p.vtype || '')}</td><td>${esc(p.sup || '')}</td><td>${esc(p.etype || '(ว่าง)')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มี</td></tr>'}
+      </tbody></table></div></div>`;
+    return;
+  }
   rows = rows || ratioData().rows;
   const items = rows.filter((r) => d.type === '*' || r.type === d.type)
     .flatMap((r) => r.list.map((x) => ({ ...x, type: r.type })))
