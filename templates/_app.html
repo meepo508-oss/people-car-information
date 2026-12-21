@@ -4245,14 +4245,55 @@ const rtBadge = (i) => `<span class="rt-b sm${i ? '' : ' s'}">${rtTag(i)}</span>
 const rtName = (i) => { const p = RT.res.pts[i]; return rtLabel(p) || p.ll.join(', '); };
 const rtLL = (p) => p.ll.map((x) => (+x).toFixed(6)).join(',');
 const RT_GWP = 9;   // Google Maps เปิดจากลิงก์ได้ไม่เกิน 9 จุดแวะ
-/** ลิงก์เปิดเส้นทางตามลำดับนี้ใน Google Maps (Google คำนวณเส้นทางเอง ระยะอาจต่างจากที่นี่เล็กน้อย) */
-function rtGmaps(o) {
-  const pts = RT.res.pts, seq = o.route.seq, wp = seq.slice(1, -1).slice(0, RT_GWP);
+/* Got 2026-12-21: "เปิด google map ไป ให้ตามที่แนะนำเลยได้หรือไม่" - ลิงก์ส่งได้แค่จุด แล้ว Google คิดถนนเอง (แบบรถยนต์)
+ * จึงใส่ "จุดผ่าน" บนเส้นทางของเรา ห่างกันไม่เกิน RT_VIA_GAP ให้ Google วิ่งถนนเดียวกัน
+ * ทดสอบกับ Google จริง (TOP SR → ท่าใหม่2 → มะขาม3 → สอยดาว2): ไม่ใส่ = Google ไปเลียบทะเล ทล.36/3 · ใส่ 1 จุดที่หนองใหญ่ = ยังลงไประยอง (278 กม.)
+ * ใส่ 2 จุด (ทุก ~55 กม. ของขา 166 กม.) = วิ่ง 331 → 344 ตรงกับที่นี่ 271 กม. · ขา 42 / 62 กม. ไม่ต้องใส่ก็ตรงอยู่แล้ว */
+const RT_VIA_GAP = 70000;   // เมตร: ขายาวกว่านี้ใส่จุดผ่าน ให้แต่ละช่วงไม่เกินระยะนี้ (ขา 166 กม. = 2 จุด)
+/** จุดบนเส้นทาง ณ สัดส่วนระยะทาง fr (0-1) ของเส้น line ([lat,lng]...) */
+function rtPointAt(line, fr) {
+  if (!line || line.length < 2) return null;
+  const la0 = line[0][0] * Math.PI / 180, kx = 111.32 * Math.cos(la0), ky = 110.57;
+  const cum = [0]; for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + Math.hypot((line[i][1] - line[i - 1][1]) * kx, (line[i][0] - line[i - 1][0]) * ky));
+  const t = cum[cum.length - 1] * fr, i = cum.findIndex((c) => c >= t);
+  return i > 0 && i < line.length - 1 ? line[i] : null;
+}
+/** จุดผ่านของทั้งเส้นทาง: { k: เลขขา -> [[lat,lng], ...] } · รวมกับจุดส่งไม่เกินจำนวนจุดแวะที่ Google รับได้
+ *  ถ้าเกิน แบ่งให้ขาที่ช่วงห่างที่สุดก่อน */
+function rtVias(o) {
+  if (o.vias) return o.vias;
+  let room = RT_GWP - Math.max(0, o.route.seq.length - 2);
+  const want = o.route.legs.map((lg) => Math.max(0, Math.ceil(lg.distance / RT_VIA_GAP) - 1)), n = want.map(() => 0);
+  while (room > 0) {
+    let k = -1, gap = 0;
+    want.forEach((w, i) => { const g = o.route.legs[i].distance / (n[i] + 1); if (n[i] < w && g > gap) { gap = g; k = i; } });
+    if (k < 0) break;
+    n[k]++; room--;
+  }
+  const v = {};
+  n.forEach((c, k) => {
+    const ps = []; for (let x = 1; x <= c; x++) { const p = rtPointAt(o.route.legs[k].line, x / (c + 1)); if (p) ps.push(p); }
+    if (ps.length) v[k] = ps;
+  });
+  return (o.vias = v);
+}
+const rtViaCount = (o) => Object.values(rtVias(o)).reduce((a, x) => a + x.length, 0);
+/** ลิงก์เปิดเส้นทางตามลำดับนี้ใน Google Maps · via = ใส่จุดผ่านให้วิ่งถนนเดียวกับที่นี่ (ไม่ใส่ = Google เลือกถนนเอง) */
+function rtGmaps(o, via) {
+  const pts = RT.res.pts, seq = o.route.seq, vs = via ? rtVias(o) : {}, f = (p) => p.map((x) => (+x).toFixed(6)).join(',');
+  const wp = [];
+  seq.slice(1).forEach((pi, k) => { (vs[k] || []).forEach((p) => wp.push(f(p))); if (k < seq.length - 2) wp.push(rtLL(pts[pi])); });
   const q = new URLSearchParams({ api: '1', origin: rtLL(pts[seq[0]]), destination: rtLL(pts[seq[seq.length - 1]]), travelmode: 'driving' });
-  if (wp.length) q.set('waypoints', wp.map((i) => rtLL(pts[i])).join('|'));
+  if (wp.length) q.set('waypoints', wp.slice(0, RT_GWP).join('|'));
   return 'https://www.google.com/maps/dir/?' + q.toString();
 }
-const rtGlink = (o, cls) => `<a class="btn sm rt-g${cls ? ' ' + cls : ''}" href="${esc(rtGmaps(o))}" target="_blank" rel="noopener" title="${o.route.seq.length - 2 > RT_GWP ? 'Google Maps เปิดได้ไม่เกิน ' + RT_GWP + ' จุดแวะ จุดที่เกินจะไม่แสดง' : 'เปิดลำดับนี้ใน Google Maps (แท็บใหม่) · Google คิดเส้นทางแบบรถยนต์ ถนนอาจต่างจากที่นี่'}">🗺️ เปิดใน Google Maps</a>`;
+function rtGlink(o, cls) {
+  const nv = rtViaCount(o), over = o.route.seq.length - 2 > RT_GWP;
+  const tip = over ? 'Google Maps เปิดได้ไม่เกิน ' + RT_GWP + ' จุดแวะ จุดที่เกินจะไม่แสดง'
+    : nv ? `เปิดใน Google Maps ให้วิ่งถนนเดียวกับที่นี่ · ใส่จุดผ่าน ${nv} จุดบนถนนที่แนะนำ (Google จะแสดงเป็นจุดแวะ ไม่ต้องหยุด ขับผ่านได้เลย)`
+    : 'เปิดลำดับนี้ใน Google Maps (แท็บใหม่)';
+  return `<a class="btn sm rt-g${cls ? ' ' + cls : ''}" href="${esc(rtGmaps(o, true))}" target="_blank" rel="noopener" title="${tip}">🗺️ เปิดใน Google Maps${nv ? ' <small>(ตามเส้นนี้)</small>' : ''}</a>${nv ? `<a class="rt-g2" href="${esc(rtGmaps(o, false))}" target="_blank" rel="noopener" title="เปิดเฉพาะต้นทาง + จุดส่ง ไม่มีจุดผ่าน · Google จะเลือกถนนเอง (แบบรถยนต์) อาจไม่ตรงกับที่นี่">เฉพาะจุดส่ง</a>` : ''}`;
+}
 /** ขาที่ k เป็นขากลับต้นทาง (ขาสุดท้ายเมื่อเลือกรวมขากลับ) */
 const rtIsBack = (o, k) => k === o.route.legs.length - 1 && o.route.seq[o.route.seq.length - 1] === 0 && o.route.seq.length > 2;
 const RT_BACK_STYLE = { color: '#6b7280', weight: 4, opacity: 0.75, dashArray: '2 9', lineCap: 'round' };
@@ -4349,6 +4390,10 @@ async function rtDrawMap() {
     L.marker(p.ll, { icon: L.divIcon({ className: '', html: `<span class="rt-pin${i ? '' : ' s'}">${rtTag(i)}</span>`, iconSize: [34, 34], iconAnchor: [17, 17] }) })
       .bindPopup(`<b>${i ? 'ดรอปที่ ' + i : 'ต้นทาง'}</b>${i && pos > 0 ? ` · ส่งเป็นจุดที่ ${pos}` : ''}<br>${esc(rtLabel(p) || p.ll.join(', '))}<br><a href="https://www.google.com/maps/search/?api=1&amp;query=${rtLL(p)}" target="_blank" rel="noopener">📍 เปิดจุดนี้ใน Google Maps</a>`).addTo(g);
   });
+  Object.entries(rtVias(o)).forEach(([k, ps]) => ps.forEach((p) => {
+    L.circleMarker(p, { radius: 6, color: '#374151', weight: 2, fillColor: '#fff', fillOpacity: 1 })
+      .bindTooltip(`จุดผ่านสำหรับ Google Maps (ขา ${rtTag(o.route.seq[+k])} → ${rtTag(o.route.seq[+k + 1])}) · ไม่ต้องหยุด ใส่ไว้ให้ Google วิ่งถนนเดียวกับที่นี่`).addTo(g);
+  }));
   RT.layer = g.addTo(RT.map);
   setTimeout(() => { RT.map.invalidateSize(); if (g.getLayers().length) RT.map.fitBounds(g.getBounds(), { padding: [30, 30] }); }, 50);
 }
