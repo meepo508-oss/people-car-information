@@ -459,7 +459,7 @@ def upload_files(user, files, sh=None):
     _guard(user)
     if not isinstance(files, list) or not files:
         raise AppError("ยังไม่ได้เลือกไฟล์")
-    found, names, total, pumps, raws = {}, {}, 0, [], {}
+    found, names, total, pumps, raws, scheds = {}, {}, 0, [], {}, []
     for f in files[:10]:
         name, raw = _decode(f)
         total += len(raw)
@@ -471,10 +471,18 @@ def upload_files(user, files, sh=None):
             names.setdefault(kind, []).append(name)
             raws.setdefault(kind, []).append((name, full))
             continue
+        tinfo, titems, tfull = parse_tsched_xlsx(raw, name)
+        if tinfo is not None:
+            if not titems:
+                raise AppError(f'ไฟล์ "{name}" (ตารางงานโอน) ไม่มีแถวรถ — เช็คว่าคอลัมน์เบอร์รถมีตัวเลข')
+            scheds.append((tinfo, titems))
+            raws.setdefault("tsched", []).append((name, tfull))
+            continue
         info, trips, full = parse_pump_xlsx(raw, name)
         if info is None:
-            raise AppError(f'ไฟล์ "{name}" ไม่ใช่ ZOILE12 / ZOILE30 / ตารางจัดส่งงานปั๊ม '
-                           "(ไม่พบหัวตาราง Shipment No. + Reference หรือ ลำดับ + เวลาถึงปั๊ม + ปลายทาง + เบอร์รถ)")
+            raise AppError(f'ไฟล์ "{name}" ไม่ใช่ ZOILE12 / ZOILE30 / ตารางจัดส่งงานปั๊ม / ตารางงานโอน '
+                           "(ไม่พบหัวตาราง Shipment No. + Reference หรือ ลำดับ + เวลาถึงปั๊ม + ปลายทาง + เบอร์รถ "
+                           "หรือ ถึงจุดโหลด + ถึงปลายทาง + เบอร์รถ + ปลายทาง)")
         if not trips:
             raise AppError(f'ไฟล์ "{name}" ไม่มีแถวงานที่มีปลายทาง')
         pumps.append((info, trips))
@@ -483,8 +491,11 @@ def upload_files(user, files, sh=None):
     _store_zoile(user, found, names, "ไฟล์")
     if pump:
         _save("pump", pump[1], pump[0], user)
+    tsched = _merge_tsched(scheds) if scheds else None
+    if tsched:
+        _save("tsched", tsched[1], tsched[0], user)
     st = state(user)
-    st["archive"] = archive_uploads(user, raws, found, pump, sh)
+    st["archive"] = archive_uploads(user, raws, found, pump, sh, tsched)
     return st
 
 
@@ -513,7 +524,7 @@ def _merge_pumps(pumps):
 
 
 # ===================== เก็บไฟล์ที่อัพลงชีต =====================
-ARCHIVE_TAB = {"z12": "ZOILE12", "z30": "ZOILE30", "pump": "ตารางปั๊ม"}
+ARCHIVE_TAB = {"z12": "ZOILE12", "z30": "ZOILE30", "pump": "ตารางปั๊ม", "tsched": "ตารางงานโอน"}
 ARCHIVE_LOG = "ประวัติอัพไฟล์"
 ARCHIVE_LOG_HEAD = ["เวลาอัพ", "ผู้อัพ", "ชนิดไฟล์", "ชื่อไฟล์", "จำนวนแถว", "วันที่โหลด", "รอบ", "แท็บที่เก็บ"]
 ARCHIVE_CHUNK_CELLS = 40_000
@@ -569,7 +580,7 @@ def _write_tab(sh, title, rows, w):
         sh.update_values([(Sheets.a1(title, f"A{i + 1}:{col_letter(w)}{i + len(part)}"), part)])
 
 
-def archive_uploads(user, raws, found, pump, sh=None):
+def archive_uploads(user, raws, found, pump, sh=None, tsched=None):
     """เก็บข้อมูลทั้งไฟล์ที่อัพลงชีตเก็บข้อมูล: แท็บ ZOILE12 / ZOILE30 / ตารางปั๊ม (อัพใหม่ = แทนของเดิม เหมือนในเว็บ)
     + ต่อท้ายแท็บ "ประวัติอัพไฟล์" / เขียนไม่ได้ = อัพในเว็บยังใช้ได้ แค่แจ้งเตือน"""
     sid = config.TMS_STORE_SHEET_ID
@@ -580,7 +591,7 @@ def archive_uploads(user, raws, found, pump, sh=None):
     try:
         sh = sh or Sheets(sid)
         log, tabs = [], []
-        for kind in ("z12", "z30", "pump"):
+        for kind in ("z12", "z30", "pump", "tsched"):
             if kind not in raws:
                 continue
             title = ARCHIVE_TAB[kind]
@@ -601,6 +612,10 @@ def archive_uploads(user, raws, found, pump, sh=None):
                 info = pump[0]
                 for name, _ in raws[kind]:
                     log.append([at, user, "ตารางจัดส่งงานปั๊ม", name, info["trips"], info["date"], info["round"], title])
+            elif kind == "tsched":
+                info = tsched[0]
+                for name, _ in raws[kind]:
+                    log.append([at, user, "ตารางงานโอน", name, info["n"], info["date"], "", title])
             else:
                 rows = found.get(kind) or []
                 ds = sorted({r[ZI["pdate"]] for r in rows if r[ZI["pdate"]]}) if kind == "z30" else []
@@ -642,7 +657,7 @@ def state(user):
     def meta(k):
         r = rows.get(k)
         return {"at": str_(r["at"])[:16], "by": r["by"], "ageMin": _age_min(r["at"]), **(r["info"] or {})} if r else None
-    return {"ref": meta("ref"), "z12": meta("z12"), "z30": meta("z30"), "pump": meta("pump"),
+    return {"ref": meta("ref"), "z12": meta("z12"), "z30": meta("z30"), "pump": meta("pump"), "tsched": meta("tsched"),
             "today": datetime.now(TZ).strftime("%Y-%m-%d"),
             "sheetUrl": f"https://docs.google.com/spreadsheets/d/{config.PLAN_SHEET_ID}/edit",
             "sa": config.service_account_email(), "heads": HEADERS,
@@ -696,8 +711,9 @@ def _number_trips(rows):
         r["tripNo"] = n
 
 
-def build_transfer(ref, z12, z30, d, rnd, hm):
-    """งานโอนคลัง: แท็บซ่อน "โอนคลัง" (ZOILE12 + ZOILE30) + loadTransferData"""
+def build_transfer(ref, z12, z30, d, rnd, hm, sched=None, notes=None):
+    """งานโอนคลัง: แท็บซ่อน "โอนคลัง" (ZOILE12 + ZOILE30) + loadTransferData
+    sched = ตารางงานโอนที่อัพไว้: เวลาโหลด / เวลาถึงปลายทาง ตามตาราง (จับคู่ คลังปลายทาง + เบอร์รถ)"""
     load = _combine(d, hm)
     first, drv, sums = {}, {}, {}
     for r in z30:
@@ -757,13 +773,19 @@ def build_transfer(ref, z12, z30, d, rnd, hm):
         cnt[rf] = cnt.get(rf, 0) + 1
         row["seq"] = cnt[rf]                        # COUNTIF($D$6:D6, D6)
         rows.append(row)
+    st = apply_tsched(rows, sched, d, ref, notes if notes is not None else []) if sched else {}
+    for row in rows:
+        if st.get(row["trip"]) and st[row["trip"]][0]:
+            row["load"] = _fmt(st[row["trip"]][0])
     prev = None
     for row in rows:                                # G: จุดแรก = โหลด + STD / จุดถัดไป = แถวบน + 2:45
-        if row["seq"] == 1:
+        if row["seq"] == 1 and st.get(row["trip"]) and st[row["trip"]][1]:
+            dlv = st[row["trip"]][1]                # ตามตารางงานโอน
+        elif row["seq"] == 1:
             short = ref["short"].get(_k(row["dest"]))
             key = f"{row['nd']}{row['origin']}{short or ''}"
             days = ref["stdT"].get(_k(key)) if short else None
-            dlv = _plus(load, days) if days is not None else None
+            dlv = _plus(_pdt(row["load"]) or load, days) if days is not None else None
             if dlv is None:
                 why = f"ไม่พบชื่อคลัง {row['dest']} ในแท็บ List (คอลัมน์ AG)" if not short else \
                     f"ไม่พบเวลามาตรฐาน \"{key}\" ในแท็บ STD.Time:โอนคลัง"
@@ -881,6 +903,190 @@ def parse_pump_xlsx(raw, name):
         return None, None, None
     finally:
         wb.close()
+
+
+# ===================== ตารางงานโอน (ไฟล์ Excel ที่ทีมส่งเป็นรูป) =====================
+# Got 2026-12-22: งานโอนใช้ "ถึงจุดโหลด / ถึงปลายทาง / เบอร์รถ" ตามตาราง จับคู่ด้วย คลังปลายทาง + เบอร์รถ / ไม่ตรง = เหลืองให้เช็ค
+# หน้าตาตาราง: หลายหัวข้อ "โหลด TOP (ศรีราชา)_(งานโอน) 23/12/2026" แต่ละหัวข้อมีหัวตาราง
+# ลำดับ/No | ถึงจุดโหลด | ถึงปลายทาง | เบอร์รถ/เบอร์ | ปลายทาง ("KK ขอนแก่น น้ำมันด่วน รอบ 2") | ชื่อพนักงานขับรถ
+TSCHED_COLS = {"seq": ("ลำดับ", "NO", "ลำดับที่"), "tload": ("ถึงจุดโหลด", "เวลาถึงจุดโหลด"),
+               "tdest": ("ถึงปลายทาง", "เวลาถึงปลายทาง", "ถึงคลังปลายทาง"), "vno": ("เบอร์รถ", "เบอร์"),
+               "dest": ("ปลายทาง", "คลังปลายทาง"), "names": ("ชื่อพนักงานขับรถ", "ชื่อพขร", "พนักงานขับรถ")}
+TSCHED_DATE_RE = re.compile(r"(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{2,4})")
+
+
+def _tsched_header(r):
+    h = [_hnorm(x) for x in r]
+    col = {}
+    for f, names in TSCHED_COLS.items():
+        for j, x in enumerate(h):
+            if x in {_hnorm(n) for n in names} and j not in col.values():
+                col[f] = j
+                break
+    return col if all(f in col for f in ("tload", "tdest", "vno", "dest")) else None
+
+
+def _vn(v):
+    """เบอร์รถแบบเทียบกันได้ ("092" = "92" = 92.0)"""
+    s = _t(v)
+    m = re.fullmatch(r"0*(\d+)(?:\.0+)?", s)
+    return m[1] if m else _k(s)
+
+
+def parse_tsched(rows, d=""):
+    """แถวของตารางงานโอน -> (รายการ, วันที่) / รายการ = 1 แถวรถ: หัวข้อโหลด, ลำดับ, เบอร์รถ, เวลาโหลด, เวลาถึง, ตัวย่อ+ชื่อคลังปลายทาง, รอบ"""
+    out, col, sec, dates = [], None, "", {}
+    for i, r in enumerate(rows):
+        r = list(r or [])
+        cells = [_t(x) for x in r if _t(x)]
+        if not cells:
+            continue
+        hc = _tsched_header(r)
+        if hc:
+            col = hc
+            continue
+        text = " ".join(cells)
+        if len(cells) <= 2 and text.startswith("โหลด"):       # หัวข้อคลังโหลด (เซลล์รวมทั้งแถว)
+            m = TSCHED_DATE_RE.search(text)
+            sec = re.sub(r"\s+", " ", (text[:m.start()] if m else text).replace("_(งานโอน)", " ").replace("(งานโอน)", " ")).strip(" _-")
+            sec = re.sub(r"^โหลด\s*", "", sec)
+            continue
+        if not col:
+            continue
+        vno = _vn(_at(r, col["vno"]))
+        if not re.fullmatch(r"\d{1,4}", vno or ""):
+            continue
+        tl = parse_when(_at(r, col["tload"]), d or "2000-01-01")
+        td = parse_when(_at(r, col["tdest"]), d or "2000-01-01", tl)
+        dest = re.sub(r"\s+", " ", _t(_at(r, col["dest"]))).strip()
+        m = re.match(r"^([A-Za-z]{2,4})\b\s*([^\s(]+)?", dest)
+        rm = re.search(r"รอบ\s*(?:ที่\s*)?(\d+)", dest)
+        if tl:
+            dates[tl.strftime("%Y-%m-%d")] = dates.get(tl.strftime("%Y-%m-%d"), 0) + 1
+        out.append({"sec": sec, "seq": _t(_at(r, col["seq"])) if "seq" in col else "", "vno": vno,
+                    "tload": _fmt(tl), "tdest": _fmt(td), "code": (m[1].upper() if m else ""),
+                    "dname": (m[2] if m and m[2] else re.split(r"\s+", dest)[0] if dest else ""),
+                    "round": rm[1] if rm else "", "dest": dest[:200],
+                    "names": _t(_at(r, col["names"]))[:100] if "names" in col else "", "row": i + 1})
+    return out, dates
+
+
+def parse_tsched_xlsx(raw, name):
+    """ไฟล์ตารางงานโอน -> (ข้อมูลไฟล์, รายการ, แถวทั้งไฟล์) / ไม่ใช่ = (None, None, None) / อ่านทุกแท็บที่มีหัวตาราง"""
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception:  # noqa: BLE001
+        raise AppError("ไม่ใช่ไฟล์ Excel (.xlsx) หรือไฟล์เสีย")
+    try:
+        items, full, sheets, dates = [], [], [], {}
+        for ws in wb.worksheets:
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            if not any(_tsched_header(r) for r in rows[:60]):
+                continue
+            got, ds = parse_tsched(rows)
+            for x in got:
+                x["sheet"] = ws.title
+            items.extend(got)
+            for k, v in ds.items():
+                dates[k] = dates.get(k, 0) + v
+            full.extend(([[]] if full else []) + rows)
+            sheets.append(ws.title)
+        if not sheets:
+            return None, None, None
+        d = max(dates, key=dates.get) if dates else ""
+        if not d:
+            m = TSCHED_DATE_RE.search(name)
+            d = any_date(m[0]) if m else ""
+        info = {"name": name, "files": [name], "src": "ไฟล์", "sheet": ", ".join(sheets), "date": d or "",
+                "dates": sorted(dates), "n": len(items), "vehicles": len({x["vno"] for x in items}),
+                "secs": list(dict.fromkeys(x["sec"] for x in items if x["sec"]))[:30]}
+        return info, items, full
+    finally:
+        wb.close()
+
+
+def _merge_tsched(parts):
+    """ตารางงานโอนหลายไฟล์ = รวมกัน (เช่น แยกไฟล์ตามคนจัดงาน)"""
+    if len(parts) == 1:
+        return parts[0]
+    items = [x for _, it in parts for x in it]
+    dates = {}
+    for x in items:
+        if x["tload"]:
+            dates[x["tload"][:10]] = dates.get(x["tload"][:10], 0) + 1
+    info = {"name": " + ".join(i["name"] for i, _ in parts), "files": [i["name"] for i, _ in parts], "src": "ไฟล์",
+            "sheet": ", ".join(dict.fromkeys(i["sheet"] for i, _ in parts)),
+            "date": max(dates, key=dates.get) if dates else parts[0][0]["date"], "dates": sorted(dates),
+            "n": len(items), "vehicles": len({x["vno"] for x in items}),
+            "secs": list(dict.fromkeys(s for i, _ in parts for s in i["secs"]))[:30]}
+    return info, items
+
+
+def _dest_match(x, row, short):
+    """รายการในตารางงานโอน ไปคลังเดียวกับแถวงานโอนไหม: ชื่อคลังย่อใน List (AH เช่น "ขอนแก่น") / ชื่อคลังเต็ม"""
+    names = {_nn(n) for n in (short, re.sub(r"^คลัง", "", row.get("dest") or "")) if n}
+    dn = _nn(x["dname"])
+    return bool(dn) and any(dn == n or (len(dn) >= 3 and (dn in n or n in dn)) for n in names)
+
+
+def apply_tsched(rows, items, d, ref, notes):
+    """ใช้เวลาโหลด / เวลาถึงปลายทางตามตารางงานโอน กับงานโอนที่สร้างจาก ZOILE (จับคู่ คลังปลายทาง + เบอร์รถ)
+    -> คืน {trip: (เวลาโหลด, เวลาถึงจุดแรก)} / ไม่เจอ / ไม่ตรง = เตือนสีเหลือง / รถในตารางที่ไม่มีใน ZOILE = แจ้งด้านบน"""
+    day = [x for x in items if (x["tload"] or "")[:10] == d] or \
+        [x for x in items if not x["tload"] and (x["tdest"] or "")[:10] in (d, "")]
+    if not day:
+        notes.append(f"ตารางงานโอนที่อัพไว้ไม่มีงานวันที่โหลด {thai_date(d)} — เวลาโหลดใช้ตามที่ตั้ง / เวลาถึงใช้เวลามาตรฐาน "
+                     "(อัพตารางงานโอนของวันนี้ ถ้าต้องการเวลาตามตาราง)")
+        return {}
+    used, out = set(), {}
+    trips = {}
+    for row in rows:
+        trips.setdefault(row["trip"], []).append(row)
+    why_tail = "เวลาโหลดใช้ตามที่ตั้ง / เวลาถึงใช้เวลามาตรฐาน"
+    for trip, rs in trips.items():
+        first = rs[0]
+        vno = _vn(first["vno"])
+        short = ref["short"].get(_k(first["dest"])) or ""
+        cand = [i for i, x in enumerate(day) if i not in used and x["vno"] == vno and vno]
+        same = [i for i in cand if _dest_match(day[i], first, short)]
+        pick, warn = None, ""
+        if len(same) >= 1:
+            pick = same[0]
+            if len(same) > 1:
+                warn = f"รถ {first['vno']} ไป {short or first['dest']} มีในตารางงานโอน {len(same)} แถว — ใช้แถวแรก ({_tsrc(day[pick])}) เช็คอีกที"
+        elif len(cand) == 1:
+            pick = cand[0]
+            warn = (f"คลังปลายทางในตารางงานโอน \"{day[pick]['dest']}\" ไม่ตรงกับ ZOILE ({first['dest'] or '-'}) "
+                    f"— ใช้เวลาตามตาราง ({_tsrc(day[pick])}) เช็คว่ารถ {first['vno']} ไปคลังไหน")
+        elif cand:
+            _iss(first, "load", f"รถ {first['vno']} มีในตารางงานโอน {len(cand)} แถว แต่ไม่มีแถวไหนไป {short or first['dest']} "
+                 f"— {why_tail}", "warn")
+            continue
+        else:
+            _iss(first, "load", f"ไม่พบรถ {first['vno'] or '(ไม่มีเบอร์รถ)'} ไป {short or first['dest']} ในตารางงานโอน — {why_tail}", "warn")
+            continue
+        used.add(pick)
+        x = day[pick]
+        out[trip] = (_pdt(x["tload"]), _pdt(x["tdest"]))
+        for r in rs:
+            r["sched"] = _tsrc(x)
+        if warn:
+            _iss(first, "load", warn, "warn")
+        if not x["tdest"]:
+            _iss(first, "deliver", f"ตารางงานโอนไม่มีเวลาถึงปลายทางของรถ {x['vno']} — ใช้เวลามาตรฐาน", "warn")
+        elif x["tload"] and x["tdest"] < x["tload"]:
+            _iss(first, "deliver", f"เวลาถึงปลายทางในตาราง ({x['tdest']}) ก่อนเวลาโหลด ({x['tload']}) — เช็คตาราง", "warn")
+    left = [x for i, x in enumerate(day) if i not in used]
+    if left:
+        lst = ", ".join(f"{x['vno']} {x['code'] or x['dname']}" for x in left[:20])
+        notes.append(f"ในตารางงานโอนมี {len(left)} คันที่ไม่มีงานใน ZOILE ({lst}{' …' if len(left) > 20 else ''}) "
+                     "— รถเหล่านี้ยังไม่มี Shipment ใน ZOILE12 / ZOILE30 จึงไม่ได้สร้างงาน (เช็คว่าอัพ ZOILE ครบ / ตรงวันไหม)")
+    return out
+
+
+def _tsrc(x):
+    return f"{x['sec'] or 'ตาราง'} ลำดับ {x['seq'] or '-'}"
 
 
 def station_code(ref, name, depot, strict=False):
@@ -1367,7 +1573,11 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
         src["z12"], src["z12at"] = len(z12), z12at[:16]
         if not z12:
             notes.append("ยังไม่มี ZOILE12 — หารถของแต่ละ Shipment ไม่ได้ งานโอนจะไม่มีเบอร์รถ / พขร.")
-        rows = build_transfer(ref, z12, z30, d, rnd, hm)
+        sched, sat = _load("tsched")
+        if sched:
+            tin = (db.one("select info from tms_store where k='tsched'") or {}).get("info") or {}
+            src["tsched"] = {**tin, "at": sat[:16]}
+        rows = build_transfer(ref, z12, z30, d, rnd, hm, sched or None, notes)
     elif kind == "station":
         rows = build_station(ref, pump, z30, d, rnd, None, overrides)
     else:

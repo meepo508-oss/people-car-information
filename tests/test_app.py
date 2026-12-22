@@ -1794,3 +1794,43 @@ def test_tms_station_guess_by_vehicle():
     # พิมพ์ 1122 เองก็จับคู่ได้เหมือนกัน
     rows = tms.build_station(ref, pump, z30x, F.D, "1", "08:00", {"Fleet SR|1|1": "1122"})
     assert (rows[0]["ref"], rows[0]["total"]) == ("R401", 41000)
+
+
+def test_tms_transfer_schedule(client, monkeypatch):
+    """Got 2026-12-22: งานโอนใช้ ถึงจุดโหลด / ถึงปลายทาง / เบอร์รถ ตามตารางงานโอน (ไฟล์ Excel) จับคู่ คลังปลายทาง + เบอร์รถ
+    ไม่ตรง / ไม่เจอ = เหลือง / รถในตารางที่ไม่มีใน ZOILE = แจ้งด้านบน"""
+    import base64
+    from app import tms
+    from tests import tms_fixture as F
+    monkeypatch.setenv("TMS_USERS", "admin")
+    store = FakeSheets([])
+    tms_patch(monkeypatch, F.plan_book(), None, store)
+    login(client)
+    b64 = lambda raw: base64.b64encode(raw).decode()  # noqa: E731
+    info, items, _ = tms.parse_tsched_xlsx(F.tsched_xlsx(), "ตารางงานโอน.xlsx")
+    assert info["date"] == F.D and info["n"] == 3 and info["secs"] == ["TOP (ศรีราชา)", "PP_TOP (สระบุรี)"]
+    assert [(x["vno"], x["code"], x["dname"], x["round"], x["tload"], x["tdest"]) for x in items] == [
+        ("639", "PC", "ปักธงชัย", "", "2026-12-22 09:00", "2026-12-22 17:00"),
+        ("155", "PL", "พิษณุโลก", "", "2026-12-22 06:00", "2026-12-23 00:00"),
+        ("130", "KK", "ขอนแก่น", "2", "2026-12-22 10:00", "2026-12-22 23:30")]
+    assert tms.parse_tsched_xlsx(F.pump_xlsx(), "x.xlsx")[0] is None          # ตารางปั๊มไม่ใช่ตารางงานโอน
+    files = [{"name": "z12.xlsx", "data": b64(F.xlsx(F.Z12_HEAD, F.z12_rows()))},
+             {"name": "z30.xlsx", "data": b64(F.xlsx(F.Z30_HEAD, F.z30_rows()))},
+             {"name": "ตารางงานโอน 22-12.xlsx", "data": b64(F.tsched_xlsx())}]
+    st = call(client, "tmsUpload", files).get_json()["result"]
+    assert st["tsched"]["n"] == 3 and st["tsched"]["date"] == F.D and st["pump"] is None
+    assert "ตารางงานโอน" in st["archive"]["tabs"] and store.get("ตารางงานโอน", "A1:Z")[0][0].startswith("ถ้ารู้สึกง่วง")
+    assert any(r[2] == "ตารางงานโอน" and str(r[4]) == "3" for r in store.get("ประวัติอัพไฟล์", "A1:H"))
+    r = call(client, "tmsBuild", "transfer", F.D, "1", "08:00").get_json()["result"]
+    tr = r["rows"]
+    # R100 รถ 639 ไปปักธงชัย = ตรงตาราง: โหลด 09:00 ถึง 17:00 ไม่เตือน
+    assert (tr[0]["vno"], tr[0]["load"], tr[0]["deliver"], tr[0]["sched"]) == ("639", "2026-12-22 09:00", "2026-12-22 17:00", "TOP (ศรีราชา) ลำดับ 1")
+    assert not tr[0]["iss"]
+    # R200 รถ 130: ZOILE ไปปักธงชัย แต่ตารางเขียน KK ขอนแก่น -> ใช้เวลาตามตาราง + เหลือง / จุดที่ 2 = +2:45
+    assert (tr[1]["load"], tr[1]["deliver"], tr[2]["load"], tr[2]["deliver"]) == (
+        "2026-12-22 10:00", "2026-12-22 23:30", "2026-12-22 10:00", "2026-12-23 02:15")
+    assert tr[1]["iss"]["load"][0] == "warn" and "ไม่ตรงกับ ZOILE" in tr[1]["iss"]["load"][1]
+    assert any("155 PL" in n for n in r["notes"])                                   # มีในตาราง ไม่มีใน ZOILE
+    # วันอื่นที่ไม่มีในตาราง = ใช้เวลาที่ตั้ง + แจ้ง
+    r2 = call(client, "tmsBuild", "transfer", "2026-12-23", "1", "08:00").get_json()["result"]
+    assert any("ไม่มีงานวันที่โหลด" in n and "ตารางงานโอน" in n for n in r2["notes"])

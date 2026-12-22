@@ -967,6 +967,8 @@ table.tms-t td.tms-msg{min-width:300px;max-width:460px}
 .tms-up{font-size:16px;padding:10px 16px}
 .tms-view{margin-left:auto}
 .tms-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tms-steps.s4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:1300px){.tms-steps.s4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .tms-step{display:flex;flex-direction:column;gap:10px;border:1px solid var(--line-strong);border-radius:14px;padding:14px;background:var(--surface)}
 .tms-step.ok{border-color:var(--ok);box-shadow:inset 4px 0 0 var(--ok)}
 .tms-step.warn{border-color:var(--warn);box-shadow:inset 4px 0 0 var(--warn)}

@@ -4687,7 +4687,7 @@ const TMS_WHY = {
   code: 'รหัสปลายทางใช้หาชื่อปั๊ม / คลัง / Reference / ยอดขน · ผิด = ส่งผิดปั๊มหรือยอดผิด · แก้: พิมพ์รหัสในช่อง หรือเพิ่มชื่อปั๊มในแท็บ List (O → N)',
   dest: 'ปลายทาง = จุดส่งในไฟล์อัพงานและแผน TMS · แยกผิด = จุดส่ง / ยอดผิด · แก้: เทียบกับตารางปั๊ม ถ้าผิดให้คั่นด้วย + ในตารางแล้วอัพใหม่',
   origin: 'ต้นทางใช้หาเวลามาตรฐาน (STD.Time) และกฎลานจอด / โรงจ่ายใน TMS · ไม่มี = คิดเวลาส่งไม่ได้ และเที่ยวถูกข้ามใน TMS · แก้: เพิ่มรหัสต้นทางในแท็บ List',
-  load: 'เวลาโหลดเป็นจุดเริ่มของแผน · ไม่มี = คิดเวลาส่งและแผน TMS ไม่ได้ · แก้: ใส่ "เวลาถึงจุดโหลด" ในตารางปั๊มแล้วอัพใหม่',
+  load: 'เวลาโหลดเป็นจุดเริ่มของแผน (งานโอน: ตามตารางงานโอน จับคู่คลังปลายทาง + เบอร์รถ) · ไม่มี / ไม่ตรง = ใช้เวลาที่ตั้งหรือเวลาผิด · แก้: เช็คเบอร์รถ / คลังปลายทางในตาราง (งานปั๊ม: "เวลาถึงจุดโหลด") แล้วอัพใหม่',
   deliver: 'เวลาส่งใช้ในไฟล์อัพงานและเป็นเวลาถึงปั๊มใน TMS · ไม่มี = ทั้งเที่ยวถูกข้ามใน TMS · แก้: ใส่ "เวลาถึงปั๊ม" ในตาราง หรือเพิ่มเวลามาตรฐานในแท็บ STD.Time',
   vno: 'เบอร์รถใช้หาทะเบียนหัว / หาง, พขร. และ LicenseNo ใน TMS · ไม่มี = ข้อมูลรถ / คนว่าง และเติมสถานะในแท็บอัพงานไม่ได้ · แก้: ใส่เบอร์รถในตาราง',
   head: 'ทะเบียนหัวใช้จับคู่กับ ZOILE30 และเติมสถานะรถในแท็บอัพงาน · ไม่พบ = อาจหา Reference ไม่เจอ · แก้: เพิ่มเบอร์รถในข้อมูลรถ (List AC)',
@@ -4763,7 +4763,7 @@ const tmsDateRow = (f, k) => `<div class="tms-row tms-form">
     <button type="button" class="btn primary tms-go" id="tmsBuild">⚙️ สร้าง${k === 'b100' ? 'งาน B100' : 'งานโอน'}</button></div>`;
 function tmsRenderSetup() {
   const k = TMS.kind, s = TMS.st || {};
-  const z12 = s.z12, z30 = s.z30, p = s.pump;
+  const z12 = s.z12, z30 = s.z30, p = s.pump, ts = s.tsched;
   const dts = (z) => (z && z.dates && z.dates.length ? (z.dates[0] === z.dates[1] ? thDate(z.dates[0]) : `${thDate(z.dates[0])} – ${thDate(z.dates[1])}`) : '');
   const z30line = (want) => {
     const off = z30 && want && z30.dates && z30.dates.length && (want < z30.dates[0] || want > z30.dates[1]);
@@ -4785,16 +4785,23 @@ function tmsRenderSetup() {
         : tmsLine('bad', 'ยังไม่ได้อัพ', '')}</div>
        <div class="tms-row">${tmsStepUp('z30', z30 ? 'อัพ ZOILE30 ใหม่' : 'อัพไฟล์ ZOILE30')}</div>
        <div class="muted tms-hint">ไฟล์ Delivery จาก SAP · ใช้หา Reference No. / ต้นทาง / ยอดขน · อัพใหม่ = แทนของเดิม (ยอดไม่เบิ้ล)</div>`);
-    const s3 = tmsStep(3, 'สร้างงาน', R ? (R.sum.bad ? 'warn' : 'ok') : ready ? 'todo' : 'wait',
+    // ③ ตารางงานโอน (Got 2026-12-22): ถึงจุดโหลด / ถึงปลายทาง / เบอร์รถ ตามตาราง · ไม่อัพก็สร้างได้ (ใช้เวลาที่ตั้ง + เวลามาตรฐาน)
+    const tsOff = ts && f.d && ts.dates && ts.dates.length && !ts.dates.includes(f.d);
+    const s3t = tmsStep(3, 'อัพตารางงานโอน', ts ? (tsOff ? 'warn' : 'ok') : 'todo',
+      `<div class="tms-data">${ts ? tmsLine(tsOff ? 'warn' : 'ok', `${tmsN(ts.n)} คัน`, `วันที่โหลด ${(ts.dates || []).map(thDate).join(', ') || '-'}${tsOff ? `<br><b class="tms-bad">ไม่มีวันที่ ${thDate(f.d)} ที่จะสร้าง — จะใช้เวลาที่ตั้งแทน</b>` : ''}<br><span class="muted">${tmsFrom(ts)}</span>`)
+        : tmsLine('warn', 'ยังไม่ได้อัพ', 'ไม่บังคับ · ไม่มี = เวลาโหลดใช้ตามที่ตั้ง / เวลาถึงใช้เวลามาตรฐาน')}</div>
+       <div class="tms-row">${tmsStepUp('tsched', ts ? 'อัพตารางงานโอนใหม่' : 'อัพไฟล์ตารางงานโอน')}</div>
+       <div class="muted tms-hint">ไฟล์ Excel ตาราง "โหลด … (งานโอน)" · ใช้ ถึงจุดโหลด / ถึงปลายทาง ตามตาราง จับคู่ด้วย คลังปลายทาง + เบอร์รถ · ไม่ตรง / ไม่เจอ = ขึ้นเหลืองให้เช็ค</div>`);
+    const s3 = tmsStep(4, 'สร้างงาน', R ? (R.sum.bad ? 'warn' : 'ok') : ready ? 'todo' : 'wait',
       `<div class="tms-data">${R ? tmsLine(R.sum.bad ? 'warn' : 'ok', `${thDate(R.date)} รอบ ${esc(R.round)}`, `${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ' · พร้อมใช้'} · ดูผลด้านล่าง`)
-        : ready ? tmsLine('ok', 'พร้อมสร้าง', 'ครบทั้ง 2 ไฟล์แล้ว · เลือกวันที่ / รอบ / เวลาโหลด แล้วกดสร้าง') : tmsLine('bad', 'ยังสร้างไม่ได้', `ต้องอัพ${!z12 ? ' ① ZOILE12' : ''}${!z12 && !z30 ? ' และ' : ''}${!z30 ? ' ② ZOILE30' : ''} ก่อน`)}</div>
+        : ready ? tmsLine('ok', 'พร้อมสร้าง', `ครบทั้ง 2 ไฟล์แล้ว · เลือกวันที่ / รอบ${ts ? '' : ' / เวลาโหลด'} แล้วกดสร้าง`) : tmsLine('bad', 'ยังสร้างไม่ได้', `ต้องอัพ${!z12 ? ' ① ZOILE12' : ''}${!z12 && !z30 ? ' และ' : ''}${!z30 ? ' ② ZOILE30' : ''} ก่อน`)}</div>
        <div class="tms-row tms-form tms-f3">
          <label>วันที่โหลด <input type="date" id="tmsDate" value="${esc(f.d)}"></label>
          <button type="button" class="btn sm" data-tmsday="0">วันนี้</button><button type="button" class="btn sm" data-tmsday="1">พรุ่งนี้</button></div>
        <div class="tms-row tms-form tms-f3"><span class="muted">รอบงาน</span><div class="rt-seg" id="tmsRound">${['1', '2'].map((r) => `<button type="button" data-r="${r}"${f.r === r ? ' class="on"' : ''}>รอบ ${r}</button>`).join('')}</div>
-         <label>เวลาโหลด <input type="time" id="tmsTime" value="${esc(f.t)}"></label></div>
+         <label>เวลาโหลด${ts ? ' (รถที่ไม่มีในตาราง)' : ''} <input type="time" id="tmsTime" value="${esc(f.t)}"></label></div>
        <div class="tms-row"><button type="button" class="btn primary tms-up" id="tmsBuild"${ready ? '' : ' disabled'}>⚙️ ${R ? 'สร้างงานโอนใหม่' : 'สร้างงานโอน'}</button></div>`);
-    html = `<div class="tms-steps">${s1}${s2}${s3}</div><div class="muted tms-hint">ลากไฟล์มาวางตรงไหนก็ได้ในกล่องนี้ (ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน เลือก 2 ไฟล์พร้อมกันได้) · ข้อมูลทั้งไฟล์เก็บลงชีตเก็บไฟล์ให้ทุกครั้ง</div>`;
+    html = `<div class="tms-steps s4">${s1}${s2}${s3t}${s3}</div><div class="muted tms-hint">ลากไฟล์มาวางตรงไหนก็ได้ในกล่องนี้ (ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน เลือก 2 ไฟล์พร้อมกันได้) · ข้อมูลทั้งไฟล์เก็บลงชีตเก็บไฟล์ให้ทุกครั้ง</div>`;
   } else if (k === 'station') {
     const off = p && z30 && z30.dates && z30.dates.length && (p.date < z30.dates[0] || p.date > z30.dates[1]);
     const R = TMS.res.station, ready = !!(p && z30);
@@ -4839,11 +4846,11 @@ async function tmsUpload(list, want) {
   try {
     const files = await Promise.all(fs.slice(0, 10).map(async (f) => ({ name: f.name, data: await readAsB64(f) })));
     const at0 = (k) => (TMS.st && TMS.st[k] ? TMS.st[k].at + '|' + (TMS.st[k].files || [TMS.st[k].name]).join() : '');
-    const before = { pump: at0('pump'), z30: at0('z30'), z12: at0('z12') };
+    const before = { pump: at0('pump'), z30: at0('z30'), z12: at0('z12'), tsched: at0('tsched') };
     const st = await call('tmsUpload', files);    // พลาด = แจ้งข้อผิดพลาด ไม่ขึ้นว่าอัพแล้ว
     await tmsState(Promise.resolve(st));
-    const got = ['pump', 'z30', 'z12'].filter((k) => at0(k) && at0(k) !== before[k]);
-    const nm = { pump: 'ตารางปั๊ม', z30: 'ZOILE30', z12: 'ZOILE12' };
+    const got = ['pump', 'z30', 'z12', 'tsched'].filter((k) => at0(k) && at0(k) !== before[k]);
+    const nm = { pump: 'ตารางปั๊ม', z30: 'ZOILE30', z12: 'ZOILE12', tsched: 'ตารางงานโอน' };
     const ar = TMS.st && TMS.st.archive;
     if (want && !got.includes(want)) toast(`ไฟล์ที่เลือกไม่ใช่ ${nm[want]} (ระบบอ่านได้เป็น ${got.map((k) => nm[k]).join(', ') || '-'}) — เก็บไว้ในช่องที่ถูกต้องให้แล้ว`, true);
     else if (ar && !ar.ok) toast('อัพไฟล์แล้ว แต่เก็บลงชีตไม่ได้: ' + ar.msg, true);
@@ -4902,7 +4909,7 @@ function tmsRender() {
   const nw = hasTms ? R.tms.rows.filter((w) => !TMS.off[w.tkey]) : [];
   const seg = hasTms ? `<div class="rt-seg tms-view"><button type="button" data-tview="rows"${v === 'rows' ? ' class="on"' : ''}>📋 ตารางงาน (${tmsN(R.rows.length)} แถว)</button><button type="button" data-tview="tms"${v === 'tms' ? ' class="on"' : ''}>🗺️ แผน TMS (${tmsN(new Set(nw.map((w) => w.trip)).size)} Trip)</button></div>` : '';
   $('tmsOut').innerHTML = `<div class="card">
-    <div class="tms-rh"><h3>${TMS_CAT[k]} ${thDate(R.date)} (${TH_DOW[dow(R.date)]}) · รอบ ${esc(R.round)}${R.time ? ` · โหลด ${esc(R.time)} น.` : ''}</h3>${seg}</div>
+    <div class="tms-rh"><h3>${TMS_CAT[k]} ${thDate(R.date)} (${TH_DOW[dow(R.date)]}) · รอบ ${esc(R.round)}${R.src && R.src.tsched ? ' · เวลาตามตารางงานโอน' + (R.time ? ` (ไม่มีในตาราง = ${esc(R.time)} น.)` : '') : R.time ? ` · โหลด ${esc(R.time)} น.` : ''}</h3>${seg}</div>
     ${notes}<div class="tms-chips">${chips}</div>
     <div id="tmsBody">${v === 'tms' ? tmsTmsHtml(nw) : tmsKindHtml(k)}</div></div>`;
 }
