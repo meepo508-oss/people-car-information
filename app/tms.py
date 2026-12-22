@@ -783,6 +783,16 @@ PUMP_COLS = {"depot": ("คลัง",), "seq": ("ลำดับ",), "tload": (
              "n2": ("ชื่อสกุล2", "ชื่อพขร2")}
 PUMP_FIXED = {"depot": 0, "seq": 1, "tload": 2, "tpump": 3, "dest": 4, "vno": 5, "n1": 6, "n2": 7}
 URGENT_RE = re.compile(r"\s*\(?ด่วน\)?\s*$")
+# คำที่ทีมพิมพ์ต่อท้าย / แทรกในช่องปลายทาง ไม่ใช่ชื่อปั๊ม (Got 2026-12-22 "อาจจะมีคำว่า ด่วนมาก รอบ1 รอบ2 อะไรหลายๆอย่างตามมา")
+# ตัดออกก่อนหาชื่อใน List ได้ทุกตำแหน่ง ไม่ต้องเตือน (ข้อความเดิมยังแสดงในช่องชื่อปั๊ม)
+NOISE_RE = re.compile(r"[(\[]?\s*(?:เร่ง\s*)?ด่วน(?:\s*(?:มาก|พิเศษ|ที่สุด|สุดๆ|!+))*\s*[)\]]?"
+                      r"|[(\[]?\s*รอบ\s*(?:ที่\s*)?\d+\s*[)\]]?"
+                      r"|(?:(?<=[\s.(\[])|^)(?:เช้า|บ่าย|เย็น|ดึก|กลางคืน)[)\]]?(?=\s|$|[.+])"   # คำเดี่ยวเท่านั้น ("บ้านน้ำเย็น" ไม่โดน)
+                      r"|!+")
+
+
+def _denoise(name):
+    return re.sub(r"\s+", " ", NOISE_RE.sub(" ", name)).strip(" .")
 
 
 def _pump_header(rows):
@@ -819,7 +829,7 @@ def parse_pump(rows, d=""):
             continue
         depot = depot or cur
         raw = re.sub(r"\s+", " ", _t(g(r, "dest"))).strip()
-        dests = [x.strip() for x in raw.split("+") if x.strip()]
+        dests = [x.strip() for x in raw.split("+") if _denoise(x)]     # ส่วนที่มีแต่ "ด่วนมาก" / "รอบ2" = ไม่ใช่ปลายทาง
         vno = _t(g(r, "vno"))
         if not depot:
             continue
@@ -873,26 +883,51 @@ def parse_pump_xlsx(raw, name):
         wb.close()
 
 
-def station_code(ref, name, depot):
-    """ชื่อปั๊มในตารางงานปั๊ม -> (รหัส, วิธีที่หาเจอ) จาก List O -> N (มีหลายรหัส = เลือกที่คลังรับผิดชอบตรงกับคลังในตาราง)"""
+def station_code(ref, name, depot, strict=False):
+    """ชื่อปั๊มในตารางงานปั๊ม -> (รหัส, วิธีที่หาเจอ) จาก List O -> N (มีหลายรหัส = เลือกที่คลังรับผิดชอบตรงกับคลังในตาราง)
+    strict = ไม่ลองตัดคำท้ายที่ไม่รู้จัก (ใช้ตอนแบ่งช่องที่มีหลายปั๊ม)"""
     def pick(c):
         for code, dp in c:
             if _k(dp) == _k(depot):
                 return code
         return c[0][0]
     name = URGENT_RE.sub("", name).strip() or name     # "บจก.โชคดีออยล์ ด่วน" -> ชื่อปลายทาง
+    hit = _station_hit(ref, name)
+    if hit:
+        return pick(hit[0]), hit[1]
+    clean = _denoise(name)                              # "ลำพูน 2 ด่วนมาก รอบ1" -> "ลำพูน 2"
+    if clean and clean != name:
+        hit = _station_hit(ref, clean)
+        if hit:
+            return pick(hit[0]), hit[1]
+    if strict or not clean:
+        return "", ""
+    # คำท้ายอื่นที่ไม่รู้จัก ("ศรีราชา4 B20", "ลำพูน2 ลงก่อน") -> ตัดทีละคำจากท้ายจนเจอชื่อใน List แล้วเตือนให้เช็ค
+    # ไม่ตัดคำที่เป็นตัวเลขล้วน ("สันป่าตอง 3" ห้ามกลายเป็น "สันป่าตอง") และต้องเหลือชื่ออย่างน้อย 1 คำ
+    toks = [t for t in re.split(r"\s+", clean) if t]
+    for n in range(len(toks) - 1, 0, -1):
+        if re.fullmatch(r"\d+", toks[n]):
+            break
+        hit = _station_hit(ref, " ".join(toks[:n]))
+        if hit:
+            return pick(hit[0]), f"ตัดคำท้าย \"{' '.join(toks[n:])}\" ออก (ไม่ใช่ชื่อปั๊ม) — เช็คว่าใช่ปั๊ม {' '.join(toks[:n])}"
+    return "", ""
+
+
+def _station_hit(ref, name):
+    """หาชื่อใน List O: ตรงตัว / ไม่สนเว้นวรรค-จุด / ตัดวงเล็บ -> (รายการ [รหัส, คลัง], วิธีที่หาเจอ) หรือ None"""
     c = ref["byname"].get(_k(name))
     if c:
-        return pick(c), ""
+        return c, ""
     c = ref["byname2"].get(re.sub(r"\s+", "", _k(name))) or _bynn(ref).get(_nn(name))
     if c:
-        return pick(c), ""          # เว้นวรรค / จุด ต่างกันเป็นเรื่องปกติของตาราง ไม่ต้องเตือน
+        return c, ""                # เว้นวรรค / จุด ต่างกันเป็นเรื่องปกติของตาราง ไม่ต้องเตือน
     base = re.sub(r"\(.*?\)|\?", "", name).strip()
     if base and base != name:
         c = ref["byname"].get(_k(base)) or _bynn(ref).get(_nn(base))
         if c:
-            return pick(c), f"ตัดวงเล็บออก ({base})"
-    return "", ""
+            return c, f"ตัดวงเล็บออก ({base})"
+    return None
 
 
 def _nn(name):
@@ -919,30 +954,40 @@ def split_dests(ref, dests, depot, src=None):
     (แบ่งน้อยส่วนที่สุด = ชื่อยาวที่สุด) / แบ่งไม่ได้ครบทุกส่วน = คงข้อความเดิม (แจ้งให้พิมพ์รหัสเอง)"""
     out = []
     for name in dests:
-        if station_code(ref, name, depot)[0]:
+        if station_code(ref, name, depot, strict=True)[0]:
             out.append(name)
             continue
-        toks = [t for t in re.split(r"[\s.]+", name) if t]
-        n = len(toks)
-        if n < 2 or n > SPLIT_MAX_TOKENS:
-            out.append(name)
-            continue
-        best = [None] * (n + 1)     # best[i] = วิธีแบ่ง toks[:i] ที่มีจำนวนส่วนน้อยสุด
-        best[0] = []
-        for j in range(1, n + 1):
-            for i in range(j):
-                if best[i] is None or (best[j] is not None and len(best[i]) + 1 >= len(best[j])):
-                    continue
-                part = " ".join(toks[i:j])
-                if station_code(ref, part, depot)[0]:
-                    best[j] = best[i] + [part]
-        if best[n] and len(best[n]) > 1:
-            out.extend(best[n])
+        toks = [t for t in re.split(r"[\s.]+", _denoise(name)) if t]
+        parts = _split_parts(ref, toks, depot)
+        # ยังแบ่งไม่ได้: ลองตัดคำท้ายที่ไม่ใช่ตัวเลขล้วนออกทีละคำ ("สันป่าตอง 3 สันป่าตอง 5 ลงก่อน")
+        k = len(toks)
+        while not parts and k > 2 and not re.fullmatch(r"\d+", toks[k - 1]):
+            k -= 1
+            parts = _split_parts(ref, toks[:k], depot)
+        if parts:
+            out.extend(parts)
             if src is not None:
-                src.update({len(out) - len(best[n]) + i: name for i in range(len(best[n]))})
+                src.update({len(out) - len(parts) + i: name for i in range(len(parts))})
         else:
             out.append(name)
     return out
+
+
+def _split_parts(ref, toks, depot):
+    """แบ่งคำเป็นชื่อปั๊มใน List ให้ได้น้อยส่วนที่สุด (อย่างน้อย 2 ส่วน) / แบ่งไม่ได้ = None"""
+    n = len(toks)
+    if n < 2 or n > SPLIT_MAX_TOKENS:
+        return None
+    best = [None] * (n + 1)     # best[i] = วิธีแบ่ง toks[:i] ที่มีจำนวนส่วนน้อยสุด
+    best[0] = []
+    for j in range(1, n + 1):
+        for i in range(j):
+            if best[i] is None or (best[j] is not None and len(best[i]) + 1 >= len(best[j])):
+                continue
+            part = " ".join(toks[i:j])
+            if station_code(ref, part, depot, strict=True)[0]:
+                best[j] = best[i] + [part]
+    return best[n] if best[n] and len(best[n]) > 1 else None
 
 
 def _nz(code):
