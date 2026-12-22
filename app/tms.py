@@ -1040,14 +1040,14 @@ def apply_tsched(rows, items, d, ref, notes):
     day = [x for x in items if (x["tload"] or "")[:10] == d] or \
         [x for x in items if not x["tload"] and (x["tdest"] or "")[:10] in (d, "")]
     if not day:
-        notes.append(f"ตารางงานโอนที่อัพไว้ไม่มีงานวันที่โหลด {thai_date(d)} — เวลาโหลดใช้ตามที่ตั้ง / เวลาถึงใช้เวลามาตรฐาน "
+        notes.append(f"ตารางงานโอนที่อัพไว้ไม่มีงานวันที่โหลด {thai_date(d)} — เวลาโหลดใช้ {DEFAULT_TIME} น. / เวลาถึงใช้เวลามาตรฐาน "
                      "(อัพตารางงานโอนของวันนี้ ถ้าต้องการเวลาตามตาราง)")
         return {}
     used, out = set(), {}
     trips = {}
     for row in rows:
         trips.setdefault(row["trip"], []).append(row)
-    why_tail = "เวลาโหลดใช้ตามที่ตั้ง / เวลาถึงใช้เวลามาตรฐาน"
+    why_tail = f"เวลาโหลดใช้ {DEFAULT_TIME} น. (ค่าเริ่มต้น) / เวลาถึงใช้เวลามาตรฐาน / รอบ 1"
     for trip, rs in trips.items():
         first = rs[0]
         vno = _vn(first["vno"])
@@ -1075,6 +1075,7 @@ def apply_tsched(rows, items, d, ref, notes):
         out[trip] = (_pdt(x["tload"]), _pdt(x["tdest"]))
         for r in rs:
             r["sched"] = _tsrc(x)
+            r["round"] = x["round"] or "1"            # "NK หนองแค รอบ 1" / "LP ลำปาง รอบ 2" / ไม่มีคำว่ารอบ = รอบ 1
         if warn:
             _iss(first, "load", warn, "warn")
         if not x["tdest"]:
@@ -1371,6 +1372,21 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
     return rows
 
 
+def _b100_time(v):
+    """เวลาโหลดใน Data_All: "17:00 " / 0.7083 (เศษของวัน) / datetime.time -> "HH:MM" ("" = ไม่มี / อ่านไม่ได้)"""
+    if isinstance(v, dtime):
+        return v.strftime("%H:%M")
+    if isinstance(v, datetime):
+        return v.strftime("%H:%M")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        f = float(v) % 1
+        if f <= 0 and float(v) != 0:
+            return ""
+        m = round(f * 1440)
+        return f"{m // 60 % 24:02d}:{m % 60:02d}" if 0 <= m < 1440 else ""
+    return _hm(_t(v)[:5]) if re.match(r"^\s*\d{1,2}[:.]\d{2}", _t(v)) else ""
+
+
 def b100_rows_for(rows, d):
     """แถว Data_All (A:W ค่าดิบ) ของวันที่โหลด d ที่มี REF เรียงแบบแท็บซ่อน B100 (วันส่ง, เวลาส่ง, ปลายทาง, เบอร์รถ)"""
     want = _serial(date.fromisoformat(d))
@@ -1387,11 +1403,16 @@ def b100_rows_for(rows, d):
 
 
 def build_b100(ref, data, d, rnd, hm):
-    """งาน B100 (loadB100Data): 1 REF = 1 เที่ยว 1 จุดส่ง, ต้นทาง = List!G30, เวลาส่ง = โหลด + STD.Time:B100"""
-    load = _combine(d, hm)
+    """งาน B100 (loadB100Data): 1 REF = 1 เที่ยว 1 จุดส่ง, ต้นทาง = List!G30, เวลาส่ง = โหลด + STD.Time:B100
+    เวลาโหลด = วันที่โหลด + "เวลาโหลดก่อน" (Data_All คอลัมน์ B) ของแต่ละแถว (Got 2026-12-22 ไม่ให้เลือกเวลาในหน้าเว็บแล้ว)
+    ไม่มีเวลาในชีต = ใช้ hm แล้วเตือน"""
     rows = []
     for n, r in enumerate(data, 1):
         row = _row("b100", rnd, f"B:{n}")
+        t = _b100_time(_at(r, 1))
+        load = _combine(d, t or hm)
+        if not t:
+            _iss(row, "load", f"แถวนี้ในชีต Data_All ไม่มี \"เวลาโหลดก่อน\" (คอลัมน์ B) — ใช้ {hm} น. แทน เช็คเวลาโหลดในชีต", "warn")
         row.update(ref=_t(_at(r, 4)), load=_fmt(load), origin=ref["g30"], dest=_t(_at(r, 6)), vno=_t(_at(r, 7)),
                    n1=_t(_at(r, 8)), n2=_t(_at(r, 9)))
         c = ref["byname"].get(_k(row["dest"]))
@@ -1558,11 +1579,13 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
                          f"{' …' if len(info['nodest']) > 15 else ''}) — รถเหล่านี้ไม่อยู่ในไฟล์และแผน TMS "
                          "ถ้ามีงานแล้ว ให้ใส่ปลายทางในตารางแล้วอัพใหม่")
     else:
+        # Got 2026-12-22 "ตัดการเลือกรอบงานและเวลาออก เหลือไว้ให้เลือกวันที่พอ": รอบ / เวลาโหลด มาจากข้อมูลเอง
+        # (งานโอน = ตารางงานโอน, B100 = ชีต Data_All) ไม่รับจากหน้าเว็บแล้ว (รับพารามิเตอร์ไว้เฉยๆ ให้หน้าเว็บเก่ายังเรียกได้)
         validate_date(d)
-        rnd = re.sub(r"\D", "", str_(rnd)) or "1"
-    hm = _hm(hm) or DEFAULT_TIME
+        rnd = "1"
+    hm = DEFAULT_TIME
     ref = _ref_for_build(user, sh, notes)
-    out = {"kind": kind, "date": d, "round": rnd, "time": hm if kind != "station" else "", "notes": notes, "src": src}
+    out = {"kind": kind, "date": d, "round": rnd, "time": "", "notes": notes, "src": src}
     if kind in ("transfer", "station"):
         z30, z30at = _load("z30")
         z30 = z30 or []
@@ -1581,6 +1604,9 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
         if sched:
             tin = (db.one("select info from tms_store where k='tsched'") or {}).get("info") or {}
             src["tsched"] = {**tin, "at": sat[:16]}
+        if not sched:
+            notes.append(f"ยังไม่ได้อัพตารางงานโอน — เวลาโหลดทุกเที่ยวใช้ {DEFAULT_TIME} น. และเวลาถึงใช้เวลามาตรฐาน "
+                         "(อัพตารางงานโอนในขั้นที่ ③ ถ้าต้องการเวลา / รอบตามตาราง)")
         rows = build_transfer(ref, z12, z30, d, rnd, hm, sched or None, notes)
     elif kind == "station":
         rows = build_station(ref, pump, z30, d, rnd, None, overrides)
@@ -1591,6 +1617,9 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
             b100, src["b100"] = b100_rows_for(b100, d), "ทดสอบ"
         rows = build_b100(ref, b100, d, rnd, hm)
     out["rows"], out["sum"] = rows, _summary(rows)
+    if kind != "station":
+        rs = {r["round"] for r in rows if r.get("round")}
+        out["round"] = rs.pop() if len(rs) == 1 else ("" if rs else "1")   # หลายรอบในชุดเดียว = ไม่ใส่รอบในชื่อไฟล์
     if kind != "transfer":
         w, skipped = build_tms(ref, rows)
         out["tms"] = {"rows": w, "skipped": skipped}
@@ -1614,7 +1643,8 @@ def _int_or(v, keep_text=True):
 
 
 def file_name(kind, d, rnd):
-    return f"{d}_{FILE_LABEL[kind]}_รอบ{rnd}.xlsx"
+    """ไม่มีรอบ (งานหลายรอบในไฟล์เดียว) = ไม่ใส่ "_รอบN" ในชื่อ (แท็บอัพงานอ่านรอบจากคอลัมน์รอบงานแทน)"""
+    return f"{d}_{FILE_LABEL[kind]}" + (f"_รอบ{rnd}" if rnd else "") + ".xlsx"
 
 
 def template_xlsx(kind, d, rnd, rows):
@@ -1624,7 +1654,7 @@ def template_xlsx(kind, d, rnd, rows):
     if kind not in KINDS:
         raise AppError("ประเภทงานไม่ถูกต้อง")
     validate_date(d)
-    rnd = re.sub(r"\D", "", str_(rnd)) or "1"
+    rnd = re.sub(r"\D", "", str_(rnd))
     rows = _clean_rows(rows)
     wb = Workbook()
     ws = wb.active
@@ -1641,7 +1671,7 @@ def template_xlsx(kind, d, rnd, rows):
     for r in rows:
         q = (r.get("q") or [None] * 6)[:6]
         q += [None] * (6 - len(q))
-        vals = [TYPE[kind], rnd, str_(r.get("ref")), _pdt(r.get("load")), str_(r.get("origin")), _pdt(r.get("deliver")),
+        vals = [TYPE[kind], re.sub(r"\D", "", str_(r.get("round"))) or rnd or "1", str_(r.get("ref")), _pdt(r.get("load")), str_(r.get("origin")), _pdt(r.get("deliver")),
                 _int_or(r.get("seq")), str_(r.get("code")), str_(r.get("dest")), str_(r.get("depot")),
                 _int_or(r.get("vno")), str_(r.get("head")), str_(r.get("tail")), str_(r.get("n1")), str_(r.get("n2")),
                 str_(r.get("c1")), str_(r.get("c2")), str_(r.get("p1")), str_(r.get("p2")), _int_or(r.get("nd"), False),

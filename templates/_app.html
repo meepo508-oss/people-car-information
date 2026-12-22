@@ -4741,7 +4741,7 @@ function tmsRenderHome() {
   const s = TMS.st; if (!s) return;
   const z12 = s.z12, z30 = s.z30, p = s.pump;
   const dts = (z) => (z && z.dates && z.dates.length ? (z.dates[0] === z.dates[1] ? thDate(z.dates[0]) : `${thDate(z.dates[0])} – ${thDate(z.dates[1])}`) : '');
-  const last = (k) => { const R = TMS.res[k]; return R ? `<b>สร้างล่าสุด:</b> ${thDate(R.date)} รอบ ${esc(R.round)} · ${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ''}` : ''; };
+  const last = (k) => { const R = TMS.res[k]; return R ? `<b>สร้างล่าสุด:</b> ${thDate(R.date)} ${R.round ? 'รอบ ' + esc(R.round) : 'หลายรอบ'} · ${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ''}` : ''; };
   $('tmsCs-transfer').innerHTML = [z30 || z12 ? `ZOILE12 ${z12 ? tmsN(z12.n) + ' แถว' : '<span class="tms-bad">ยังไม่มี</span>'} · ZOILE30 ${z30 ? tmsN(z30.refs) + ' Ref' + (dts(z30) ? ' (โหลด ' + dts(z30) + ')' : '') : '<span class="tms-bad">ยังไม่มี</span>'}` : 'ยังไม่มีไฟล์ ZOILE', last('transfer')].filter(Boolean).join('<br>');
   $('tmsCs-station').innerHTML = [p ? `ไฟล์ล่าสุด: ${thDate(p.date)} รอบ ${esc(p.round)} · ${tmsN(p.trips)} เที่ยว ${tmsN(p.vehicles)} คัน` : 'ยังไม่ได้อัพตารางปั๊ม', last('station')].filter(Boolean).join('<br>');
   $('tmsCs-b100').innerHTML = last('b100') || 'อ่านจากชีตล่าสุดทุกครั้งที่กดสร้าง';
@@ -4755,11 +4755,10 @@ const TMS_ACCEPT = '.xlsx,.xlsm,.ods,application/vnd.openxmlformats-officedocume
 /** งานปั๊ม 3 ขั้น (Got 2026-12-22 "แบ่งเป็น 3 แถบ อัพงานสถานี(งานปั๊ม) Zoil30"): ① ตารางปั๊ม ② ZOILE30 ③ สร้างงาน */
 const tmsStep = (n, title, state, body) => `<div class="tms-step ${state}"><div class="tms-sh"><span class="tms-sn">${n}</span><b>${title}</b></div>${body}</div>`;
 const tmsStepUp = (want, label) => `<label class="btn primary jfile tms-up">📂 ${label}<input type="file" class="tms-file" data-want="${want}" accept="${TMS_ACCEPT}" multiple></label>`;
+// Got 2026-12-22 "ตัดการเลือกรอบงานและเวลาออก เหลือไว้ให้เลือกวันที่พอ": รอบ / เวลาโหลดมาจากข้อมูลเอง
 const tmsDateRow = (f, k) => `<div class="tms-row tms-form">
     <label>วันที่โหลด <input type="date" id="tmsDate" value="${esc(f.d)}"></label>
     <button type="button" class="btn sm" data-tmsday="0">วันนี้</button><button type="button" class="btn sm" data-tmsday="1">พรุ่งนี้</button>
-    <span class="muted">รอบงาน</span><div class="rt-seg" id="tmsRound">${['1', '2'].map((r) => `<button type="button" data-r="${r}"${f.r === r ? ' class="on"' : ''}>รอบ ${r}</button>`).join('')}</div>
-    <label>เวลาโหลด <input type="time" id="tmsTime" value="${esc(f.t)}"></label>
     <button type="button" class="btn primary tms-go" id="tmsBuild">⚙️ สร้าง${k === 'b100' ? 'งาน B100' : 'งานโอน'}</button></div>`;
 function tmsRenderSetup() {
   const k = TMS.kind, s = TMS.st || {};
@@ -4793,13 +4792,12 @@ function tmsRenderSetup() {
        <div class="tms-row">${tmsStepUp('tsched', ts ? 'อัพตารางงานโอนใหม่' : 'อัพไฟล์ตารางงานโอน')}</div>
        <div class="muted tms-hint">ไฟล์ .xlsx หรือ .ods ตาราง "โหลด … (งานโอน)" · ใช้ ถึงจุดโหลด / ถึงปลายทาง ตามตาราง จับคู่ด้วย คลังปลายทาง + เบอร์รถ · ไม่ตรง / ไม่เจอ = ขึ้นเหลืองให้เช็ค</div>`);
     const s3 = tmsStep(4, 'สร้างงาน', R ? (R.sum.bad ? 'warn' : 'ok') : ready ? 'todo' : 'wait',
-      `<div class="tms-data">${R ? tmsLine(R.sum.bad ? 'warn' : 'ok', `${thDate(R.date)} รอบ ${esc(R.round)}`, `${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ' · พร้อมใช้'} · ดูผลด้านล่าง`)
-        : ready ? tmsLine('ok', 'พร้อมสร้าง', `ครบทั้ง 2 ไฟล์แล้ว · เลือกวันที่ / รอบ${ts ? '' : ' / เวลาโหลด'} แล้วกดสร้าง`) : tmsLine('bad', 'ยังสร้างไม่ได้', `ต้องอัพ${!z12 ? ' ① ZOILE12' : ''}${!z12 && !z30 ? ' และ' : ''}${!z30 ? ' ② ZOILE30' : ''} ก่อน`)}</div>
+      `<div class="tms-data">${R ? tmsLine(R.sum.bad ? 'warn' : 'ok', `${thDate(R.date)} ${R.round ? 'รอบ ' + esc(R.round) : 'หลายรอบ'}`, `${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ' · พร้อมใช้'} · ดูผลด้านล่าง`)
+        : ready ? tmsLine('ok', 'พร้อมสร้าง', `ครบทั้ง 2 ไฟล์แล้ว · เลือกวันที่โหลดแล้วกดสร้าง${ts ? '' : ` (ไม่มีตารางงานโอน = โหลด ${TMS_DEF_TIME} น. ทุกเที่ยว)`}`) : tmsLine('bad', 'ยังสร้างไม่ได้', `ต้องอัพ${!z12 ? ' ① ZOILE12' : ''}${!z12 && !z30 ? ' และ' : ''}${!z30 ? ' ② ZOILE30' : ''} ก่อน`)}</div>
        <div class="tms-row tms-form tms-f3">
          <label>วันที่โหลด <input type="date" id="tmsDate" value="${esc(f.d)}"></label>
          <button type="button" class="btn sm" data-tmsday="0">วันนี้</button><button type="button" class="btn sm" data-tmsday="1">พรุ่งนี้</button></div>
-       <div class="tms-row tms-form tms-f3"><span class="muted">รอบงาน</span><div class="rt-seg" id="tmsRound">${['1', '2'].map((r) => `<button type="button" data-r="${r}"${f.r === r ? ' class="on"' : ''}>รอบ ${r}</button>`).join('')}</div>
-         <label>เวลาโหลด${ts ? ' (รถที่ไม่มีในตาราง)' : ''} <input type="time" id="tmsTime" value="${esc(f.t)}"></label></div>
+       <div class="muted tms-hint">รอบงาน / เวลาโหลด / เวลาถึง ตามตารางงานโอน (ขั้น ③) · รถที่ไม่มีในตาราง = รอบ 1 โหลด ${TMS_DEF_TIME} น. (ขึ้นเหลือง)</div>
        <div class="tms-row"><button type="button" class="btn primary tms-up" id="tmsBuild"${ready ? '' : ' disabled'}>⚙️ ${R ? 'สร้างงานโอนใหม่' : 'สร้างงานโอน'}</button></div>`);
     html = `<div class="tms-steps s4">${s1}${s2}${s3t}${s3}</div><div class="muted tms-hint">ลากไฟล์มาวางตรงไหนก็ได้ในกล่องนี้ (ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน เลือก 2 ไฟล์พร้อมกันได้) · ข้อมูลทั้งไฟล์เก็บลงชีตเก็บไฟล์ให้ทุกครั้ง</div>`;
   } else if (k === 'station') {
@@ -4818,22 +4816,20 @@ function tmsRenderSetup() {
        <div class="tms-row">${tmsStepUp('z30', z30 ? 'อัพ ZOILE30 ใหม่' : 'อัพไฟล์ ZOILE30')}</div>
        <div class="muted tms-hint">ไฟล์จาก SAP · ใช้หา Reference No. และยอดขน · อัพใหม่ = แทนของเดิม</div>`);
     const s3 = tmsStep(3, 'สร้างงาน', R ? (R.sum.bad ? 'warn' : 'ok') : ready ? 'todo' : 'wait',
-      `<div class="tms-data">${R ? tmsLine(R.sum.bad ? 'warn' : 'ok', `${thDate(R.date)} รอบ ${esc(R.round)}`, `${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ' · พร้อมใช้'} · ดูผลด้านล่าง`)
+      `<div class="tms-data">${R ? tmsLine(R.sum.bad ? 'warn' : 'ok', `${thDate(R.date)} ${R.round ? 'รอบ ' + esc(R.round) : 'หลายรอบ'}`, `${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ' · พร้อมใช้'} · ดูผลด้านล่าง`)
         : ready ? tmsLine('ok', 'พร้อมสร้าง', 'ครบทั้ง 2 ไฟล์แล้ว') : tmsLine('bad', 'ยังสร้างไม่ได้', `ต้องอัพ${!p ? ' ① ตารางปั๊ม' : ''}${!p && !z30 ? ' และ' : ''}${!z30 ? ' ② ZOILE30' : ''} ก่อน`)}</div>
        <div class="tms-row"><button type="button" class="btn primary tms-up" id="tmsBuild"${ready ? '' : ' disabled'}>⚙️ ${R ? 'สร้างงานปั๊มใหม่' : 'สร้างงานปั๊ม'}</button></div>
        <div class="muted tms-hint">อัพครบ 2 ไฟล์ ระบบสร้างให้เอง · ได้ไฟล์ Excel / อัพเข้าแท็บอัพงาน / แผน TMS</div>`);
     html = `<div class="tms-steps">${s1}${s2}${s3}</div><div class="muted tms-hint">ลากไฟล์มาวางตรงไหนก็ได้ในกล่องนี้ (ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน) · ข้อมูลทั้งไฟล์เก็บลงชีตเก็บไฟล์ให้ทุกครั้ง</div>`;
   } else if (k === 'b100') {
-    html = tmsDateRow(tmsForm(k), k) + '<div class="muted tms-hint">อ่านงาน B100 จากชีต Data_All ตามวันที่โหลด (ล่าสุดทุกครั้งที่กด) · เวลาส่ง = เวลาโหลด + เวลามาตรฐานในแท็บ STD.Time:B100</div>';
+    html = tmsDateRow(tmsForm(k), k) + '<div class="muted tms-hint">อ่านงาน B100 จากชีต Data_All ตามวันที่โหลด (ล่าสุดทุกครั้งที่กด) · เวลาโหลด = "เวลาโหลดก่อน" ของแต่ละแถวในชีต · เวลาส่ง = เวลาโหลด + เวลามาตรฐานในแท็บ STD.Time:B100</div>';
   }
   $('tmsSetup').innerHTML = html;
 }
+const TMS_DEF_TIME = '08:00';
 function tmsReadForm() {
   const f = tmsForm(TMS.kind);
   if ($('tmsDate')) f.d = $('tmsDate').value;
-  const on = document.querySelector('#tmsRound button.on'); if (on) f.r = on.dataset.r;
-  if ($('tmsTime')) f.t = $('tmsTime').value || '08:00';
-  try { const sv = JSON.parse(localStorage.getItem('tmsTimes') || '{}'); sv[TMS.kind] = f.t; localStorage.setItem('tmsTimes', JSON.stringify(sv)); } catch (e) { /* ignore */ }
   return f;
 }
 async function tmsUpload(list, want) {
@@ -4873,7 +4869,7 @@ async function tmsBuild(keep) {
   if (k !== 'station') {
     const f = tmsReadForm();
     if (!f.d) return toast('กรุณาเลือกวันที่โหลด', true);
-    args = [k, f.d, f.r, f.t];
+    args = [k, f.d];
   } else args = [k, '', '', '', TMS.ov];
   const y = window.scrollY;
   TMS.busy = true; loading(true, { transfer: 'กำลังสร้างงานโอน…', station: 'กำลังสร้างงานปั๊มจากตาราง…', b100: 'กำลังอ่านงาน B100 จากชีต…' }[k]);
@@ -4909,7 +4905,7 @@ function tmsRender() {
   const nw = hasTms ? R.tms.rows.filter((w) => !TMS.off[w.tkey]) : [];
   const seg = hasTms ? `<div class="rt-seg tms-view"><button type="button" data-tview="rows"${v === 'rows' ? ' class="on"' : ''}>📋 ตารางงาน (${tmsN(R.rows.length)} แถว)</button><button type="button" data-tview="tms"${v === 'tms' ? ' class="on"' : ''}>🗺️ แผน TMS (${tmsN(new Set(nw.map((w) => w.trip)).size)} Trip)</button></div>` : '';
   $('tmsOut').innerHTML = `<div class="card">
-    <div class="tms-rh"><h3>${TMS_CAT[k]} ${thDate(R.date)} (${TH_DOW[dow(R.date)]}) · รอบ ${esc(R.round)}${R.src && R.src.tsched ? ' · เวลาตามตารางงานโอน' + (R.time ? ` (ไม่มีในตาราง = ${esc(R.time)} น.)` : '') : R.time ? ` · โหลด ${esc(R.time)} น.` : ''}</h3>${seg}</div>
+    <div class="tms-rh"><h3>${TMS_CAT[k]} ${thDate(R.date)} (${TH_DOW[dow(R.date)]})${R.round ? ` · รอบ ${esc(R.round)}` : ' · หลายรอบ'}${k === 'transfer' ? (R.src && R.src.tsched ? ' · เวลาตามตารางงานโอน' : ` · ไม่มีตารางงานโอน (โหลด ${TMS_DEF_TIME} น.)`) : k === 'b100' ? ' · เวลาโหลดตามชีต Data_All' : ''}</h3>${seg}</div>
     ${notes}<div class="tms-chips">${chips}</div>
     <div id="tmsBody">${v === 'tms' ? tmsTmsHtml(nw) : tmsKindHtml(k)}</div></div>`;
 }
@@ -4987,7 +4983,7 @@ function tmsTmsHtml(rows) {
     <div class="tscroll tms-tw"><table class="t tms-t"><thead><tr><th>TripName</th><th>LicenseNo</th><th class="num">Sequence</th><th>WaypointName</th><th>PlanArrival (ถึง)</th><th>PlanDeparture (ออก)</th><th class="num">DIP_Min</th><th class="num">STAY_Min</th></tr></thead>
     <tbody>${body || '<tr><td colspan="8" class="muted">ไม่มี Trip (ต้องมี Reference No.)</td></tr>'}</tbody></table></div>`;
 }
-const tmsName = (k) => { const R = TMS.res[k]; return `${R.date}_${TMS_FILE[k]}_รอบ${R.round}.xlsx`; };
+const tmsName = (k) => { const R = TMS.res[k]; return `${R.date}_${TMS_FILE[k]}${R.round ? '_รอบ' + R.round : ''}.xlsx`; };
 const TMS_KEEP = ['ref', 'load', 'origin', 'deliver', 'seq', 'code', 'dest', 'depot', 'vno', 'head', 'tail', 'n1', 'n2', 'c1', 'c2', 'p1', 'p2', 'nd', 'q', 'total'];
 async function tmsXlsx(k) {
   const R = TMS.res[k];

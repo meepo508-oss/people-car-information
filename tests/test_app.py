@@ -1660,7 +1660,7 @@ def test_tms_sheet_fallbacks(client, monkeypatch):
     st = tms.pull_zoile("admin")
     assert st["z12"]["n"] == 5 and st["z30"]["n"] == 10 and st["z30"]["src"] == "ชีต Planning"
     R = tms.build("admin", "b100", F.D, "2")
-    assert R["src"]["b100"] == "แท็บ B100 (ชีต Planning)" and len(R["rows"]) == 2 and R["round"] == "2"
+    assert R["src"]["b100"] == "แท็บ B100 (ชีต Planning)" and len(R["rows"]) == 2 and R["round"] == "1"
     assert any("Data_All" in n for n in R["notes"]) and len(tms.build("admin", "transfer", F.D, "2")["rows"]) == 3
     R = tms.build("admin", "transfer", "2026-12-25", "1")
     assert any("ZOILE30 ไม่มีงานวันที่โหลด 25/12/2569" in n for n in R["notes"])
@@ -1831,6 +1831,7 @@ def test_tms_transfer_schedule(client, monkeypatch):
         "2026-12-22 10:00", "2026-12-22 23:30", "2026-12-22 10:00", "2026-12-23 02:15")
     assert tr[1]["iss"]["load"][0] == "warn" and "ไม่ตรงกับ ZOILE" in tr[1]["iss"]["load"][1]
     assert any("155 PL" in n for n in r["notes"])                                   # มีในตาราง ไม่มีใน ZOILE
+    assert (tr[0]["round"], tr[1]["round"], tr[2]["round"], r["round"], r["time"]) == ("1", "2", "2", "", "")   # รอบตามตาราง
     # วันอื่นที่ไม่มีในตาราง = ใช้เวลาที่ตั้ง + แจ้ง
     r2 = call(client, "tmsBuild", "transfer", "2026-12-23", "1", "08:00").get_json()["result"]
     assert any("ไม่มีงานวันที่โหลด" in n and "ตารางงานโอน" in n for n in r2["notes"])
@@ -1858,3 +1859,26 @@ def test_tms_ods_upload(client, monkeypatch):
     assert st["tsched"]["n"] == 3 and st["tsched"]["files"] == ["Untitled 1.ods"]
     bad = call(client, "tmsUpload", [{"name": "x.ods", "data": b64(F.tsched_ods(doctype=True))}]).get_json()
     assert not bad["ok"] and "ไม่รองรับ" in bad["error"]
+
+
+def test_tms_no_round_time_inputs(client, monkeypatch):
+    """Got 2026-12-22 "ตัดการเลือกรอบงานและเวลาออก เหลือไว้ให้เลือกวันที่พอ":
+    B100 เวลาโหลดจาก Data_All คอลัมน์ B ของแต่ละแถว / งานโอน รอบจากตารางงานโอน / ค่ารอบ-เวลาที่ส่งมาจากหน้าเว็บไม่มีผล"""
+    from app import tms
+    from tests import tms_fixture as F
+    assert [tms._b100_time(v) for v in ("17:00 ", 0.3333333333321207, 0.75, "", None, "x", "8.30")] == \
+        ["17:00", "08:00", "18:00", "", "", "", "08:30"]
+    ref = tms.parse_ref(F.list_rows(), [], [], [], [["ไออาร์พีซี ชุมพร", 10]])
+    data = [list(r) for r in F.data_all_rows()[:2]]
+    data[0][1], data[1][1] = "17:00 ", ""
+    rows = tms.build_b100(ref, data, F.D, "1", "08:00")
+    assert rows[0]["load"] == "2026-12-22 17:00" and "load" not in rows[0]["iss"]
+    assert rows[1]["load"] == "2026-12-22 08:00" and rows[1]["iss"]["load"][0] == "warn"
+    assert tms.file_name("transfer", F.D, "") == f"{F.D}_งานขนส่งโอนคลัง.xlsx"
+    monkeypatch.setenv("TMS_USERS", "admin")
+    tms_patch(monkeypatch, F.plan_book(), F.b100_book(), FakeSheets([]))
+    login(client)
+    a = call(client, "tmsBuild", "b100", F.D, "2", "23:00").get_json()["result"]
+    b = call(client, "tmsBuild", "b100", F.D).get_json()["result"]
+    assert a["rows"] == b["rows"] and a["round"] == b["round"] == "1" and a["time"] == ""
+    assert b["rows"][0]["load"] == "2026-12-22 08:00"
