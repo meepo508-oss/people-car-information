@@ -528,6 +528,9 @@ table.vg td.vc.vhit:not(.vsel){box-shadow:inset 0 0 0 2px #1f2937;text-decoratio
 .vged .vstep,.vged .vtip{font-size:12px}
 .vged .vb button.on::before{content:'✓ '}
 table.vg td.vc.hn{position:relative}
+table.ptab tbody td[data-k]{cursor:cell;user-select:none;-webkit-user-select:none}
+table.ptab tbody td[data-k]:hover{box-shadow:inset 0 0 0 1px var(--line-strong)}
+table.ptab tbody td.vsel{box-shadow:inset 0 0 0 2px var(--accent),inset 0 0 0 999px color-mix(in srgb,var(--accent) 22%,transparent)}
 /* แถบวันที่ทั้งเดือนใต้ พขร. (หน้าบันทึกวันทำงาน) */
 .item.att .mstrip{grid-column:1/-1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .mstrip .mh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:13px;color:var(--ink-2)}

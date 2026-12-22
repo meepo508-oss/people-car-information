@@ -650,12 +650,13 @@ def get_veh_month(frm, to):
 def get_dashboard(frm, to):
     validate_date(frm)
     validate_date(to)
-    att = db.query("select date, key, name, vno, status from attendance where date between %s and %s order by date",
+    att = db.query("select date, key, name, vno, status, note from attendance where date between %s and %s order by date",
                    (frm, to))
     veh = db.query("select date, key, status, note, tstatus, tnote, by, at from vehicle_log where date between %s and %s "
                    "order by date", (frm, to))
     return {
-        "attendance": [[r["date"], r["key"], r["name"], r["vno"], r["status"]] for r in att],
+        # [วันที่, key, ชื่อ, เบอร์รถ, สถานะ, หมายเหตุ] (หมายเหตุ: ใช้ตอนแก้ในตารางวันทำงานรายคน Got 2026-12-22)
+        "attendance": [[r["date"], r["key"], r["name"], r["vno"], r["status"], r["note"] or ""] for r in att],
         # [วันที่, เบอร์รถ, สถานะหัว, หมายเหตุหัว, สถานะหาง, หมายเหตุหาง, คนบันทึก, เวลา (ไว้โชว์ตอนชี้เมาส์)]
         "vehicles": [[r["date"], r["key"], config.vst(r["status"]), r["note"], config.vst(r["tstatus"]), r["tnote"],
                       r["by"] or "", (r["at"] or "")[:16]] for r in veh],

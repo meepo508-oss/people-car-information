@@ -480,7 +480,7 @@ function cwApply(list) {
     const blank = Array(n(kind)).fill('');
     if (d === st.date && st.saved) x[7] = rec(kind, st.saved[key]) || blank;
     else if (inMonth) x[7] = ((M.map[key] || {})[d] || blank).slice(0, n(kind));
-    else if (kind === 'veh' && S.dash && S.dash.data && d >= S.dash.from && d <= S.dash.to) x[7] = (dashRecs || (dashRecs = vgRecMap()))[d + '|' + key] || blank;
+    else if (S.dash && S.dash.data && d >= S.dash.from && d <= S.dash.to) x[7] = (dashRecs || (dashRecs = dashRecMap()))[kind + '|' + d + '|' + key] || blank;
     if (x[7]) x[7] = x[7].map((v) => v || '');
     // หน้านี้แสดงค่านี้อยู่แล้วไหม (เช่น บันทึกในวินาทีเดียวกับที่โหลดหน้า) -> ไม่ต้องแจ้ง / ไม่นับว่าชนกัน
     const onDay = d === st.date && !!st.saved, sameDay = onDay && eq(kind, rec(kind, st.saved[key]), vals);
@@ -507,10 +507,10 @@ function cwApply(list) {
     if (S.c1 && S.c1.kind === kind && S.c1.key === key && d.slice(0, 7) === S.c1.ym && at >= (S.c1.at || '')
       && !eq(kind, rec(kind, S.c1.saved[d]), vals)) CW.conf['cal|' + id] = x;
     if (S.dash && d >= S.dash.from && d <= S.dash.to && at >= (S.dash.at || '')) {
-      if (kind === 'veh' && !dashRecs) dashRecs = vgRecMap();
-      const sameDash = kind === 'veh' ? eq(kind, dashRecs[d + '|' + key], vals) : false;
+      if (!dashRecs) dashRecs = dashRecMap();
+      const sameDash = eq(kind, dashRecs[kind + '|' + d + '|' + key], vals);
       if (!sameDash) {
-        if (S.tab === 'dash') { CW.dashStale++; if (kind === 'veh') CW.conf['dash|' + id] = x; } else S.dash = null;   // ไม่ได้เปิดอยู่ = โหลดใหม่ตอนเปิด
+        if (S.tab === 'dash') { CW.dashStale++; CW.conf['dash|' + id] = x; } else S.dash = null;   // ไม่ได้เปิดอยู่ = โหลดใหม่ตอนเปิด
       }
     }
     if (touched[kind].has(key)) hx[kind].push(d);
@@ -1887,7 +1887,7 @@ function renderDashPeopleBody() {
     </div>
     <div class="card"><h3>สถานะรายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนคนในแต่ละสถานะ</div>
       <div class="chartbox"><canvas id="chP"></canvas></div></div>
-    <div class="card"><h3>ตารางวันทำงานรายคน <button type="button" class="btn sm" id="pGoSum">⤓ ไปที่สรุปรายวัน</button> <button type="button" class="btn sm" id="pDayXlsx" title="ดาวน์โหลดตารางนี้เป็น Excel ตามที่กรอง/เรียงไว้ (รวมแถวสรุปรายวัน)">⬇ Excel</button></h3><div class="sub">สรุปจำนวนวันในช่วงที่เลือก · แถวสรุปรายวันอยู่ท้ายตาราง · ช่องสีเทา "ออก" = พนักงานออกแล้ว (ไม่นับ)</div>
+    <div class="card"><h3>ตารางวันทำงานรายคน <button type="button" class="btn sm" id="pGoSum">⤓ ไปที่สรุปรายวัน</button> <button type="button" class="btn sm" id="pDayXlsx" title="ดาวน์โหลดตารางนี้เป็น Excel ตามที่กรอง/เรียงไว้ (รวมแถวสรุปรายวัน)">⬇ Excel</button></h3><div class="sub">สรุปจำนวนวันในช่วงที่เลือก · แถวสรุปรายวันอยู่ท้ายตาราง · ช่องสีเทา "ออก" = พนักงานออกแล้ว (ไม่นับ) · <b>คลิกช่องวันที่ (ลากเลือกหลายช่องได้) เพื่อบันทึก/แก้สถานะ</b></div>
       <div class="legend">${ST_BTN.map((s) => `<span><span class="dot" style="background:${stColor(s)}"></span>${stName(s, ' = ')}</span>`).join('')}</div>
       <div class="tscroll fit" id="pTblWrap" style="max-height:70vh"><table class="t mx ptab">
         <thead><tr>${th('name', 'ชื่อ', 'sticky')}${th('vno', 'รถ', 'ctr')}${th('sup', 'หัวหน้างาน')}${th('type', 'ประเภทพนักงาน')}
@@ -1898,12 +1898,14 @@ function renderDashPeopleBody() {
           const cnt = {}; Object.values(g).forEach((s) => { cnt[s] = (cnt[s] || 0) + 1; });
           return `<tr><td class="sticky">${esc(p.name)}${p.left ? ` <small class="gone" title="วันออกงาน ${p.leave ? esc(thDate(p.leave)) : '-'}">${esc(p.etype || 'ออก')}${p.leave ? ' ' + esc(shortDay(p.leave)) : ''}</small>` : ''}</td><td class="ctr">${esc(p.vno || '')}</td><td>${esc(p.sup || '')}</td><td>${esc(p.vtype || '')}</td>
             ${ST_BTN.map((s) => `<td class="num">${cnt[s] || ''}</td>`).join('')}
-            ${days.map((d) => { if (isGone(p, d)) return '<td class="c"><span class="gone" title="ออกแล้ว">ออก</span></td>'; const s = g[d]; return `<td class="c">${s ? `<span class="${DARK_INK[s] ? 'dark-ink' : ''}" style="background:${stColor(s)}" title="${esc(thDate(d) + ' ' + ST_LABEL[s])}">${s}</span>` : ''}</td>`; }).join('')}</tr>`;
+            ${days.map((d, ci) => { if (isGone(p, d)) return '<td class="c"><span class="gone" title="ออกแล้ว">ออก</span></td>'; const s = g[d]; return `<td class="c${known.has(p.key) ? `" data-k="${esc(p.key)}" data-d="${d}" data-ci="${ci}` : ''}">${s ? `<span class="${DARK_INK[s] ? 'dark-ink' : ''}" style="background:${stColor(s)}" title="${esc(thDate(d) + ' ' + ST_LABEL[s])}">${s}</span>` : ''}</td>`; }).join('')}</tr>`;
         }).join('') || `<tr><td colspan="${NC + days.length}" class="muted">ไม่มีข้อมูล</td></tr>`}</tbody>
         ${persons.length ? foot : ''}
       </table></div></div>`;
   $('dashPBody').innerHTML = html;
   S.pgX = { from, to, days, persons, grid, foot: xFoot, n: people.length };
+  bindPgEdit();
+  if (S.pgScroll) { const w = $('pTblWrap'); [w.scrollLeft, w.scrollTop] = S.pgScroll; S.pgScroll = null; }
   $('pDayXlsx').onclick = () => pDayXlsx();
   $('pGoSum').onclick = () => { const w = $('pTblWrap'), f = w.querySelector('tfoot'); if (f) w.scrollTop = f.offsetTop - 40; w.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
   $('pTblWrap').onclick = (e) => {
@@ -1918,6 +1920,177 @@ function renderDashPeopleBody() {
   $('pTblWrap').addEventListener('scroll', () => { if (($('fpop').dataset.at || '').startsWith('pg') && Date.now() - (S.pgOpenAt || 0) > 300) { closeFilter(); $('fpop').dataset.at = ''; } }, { passive: true });
   drawChart('chP', days.map(shortDay), ST_STACK.map((s) => ({ label: stName(s), data: perDay[s], backgroundColor: stColor(s) })));
   rd.wire();
+}
+
+/* ---------- ตารางวันทำงานรายคน: คลิก/ลากเลือกช่อง แล้วเลือกสถานะ = บันทึก (Got 2026-12-22 "ให้บันทึกในนี้ได้เลย")
+   ทำงานแบบเดียวกับตารางรายวันของรถ · วันอาทิตย์ใส่ได้แค่ OFF/WH (W -> WH, ลา -> OFF) · เช็คการแก้ของคนอื่นก่อนบันทึก ---------- */
+const PG_ED = { sel: null, drag: false, els: [], pt: null, timer: null, tap: null, pick: '', common: false, busy: false };
+/** ค่าที่ตารางแดชบอร์ดแสดงอยู่ "kind|วันที่|key" -> att [สถานะ, หมายเหตุ] / veh [หัว, หมายเหตุหัว, หาง, หมายเหตุหาง] */
+function dashRecMap() {
+  const m = {}, D = (S.dash && S.dash.data) || {};
+  (D.attendance || []).forEach(([d, k, , , s, n]) => { m['att|' + d + '|' + k] = [s || '', n || '']; });
+  Object.entries(vgRecMap()).forEach(([id, v]) => { m['veh|' + id] = v; });
+  return m;
+}
+const pgCellsSel = () => PG_ED.els.map((td) => ({ k: td.dataset.k, d: td.dataset.d }));
+function pgPaint() {
+  PG_ED.els.forEach((el) => el.classList.remove('vsel'));
+  PG_ED.els = [];
+  const s = PG_ED.sel, w = $('pTblWrap'), t = w && w.querySelector('table.ptab'); if (!s || !t || !t.tBodies[0]) return;
+  const r0 = Math.min(s.r0, s.r1), r1 = Math.max(s.r0, s.r1), c0 = Math.min(s.c0, s.c1), c1 = Math.max(s.c0, s.c1);
+  const rows = t.tBodies[0].rows;
+  for (let r = r0; r <= r1 && r < rows.length; r++) {
+    rows[r].querySelectorAll('td[data-k]').forEach((td) => {
+      const c = +td.dataset.ci; if (c >= c0 && c <= c1) { td.classList.add('vsel'); PG_ED.els.push(td); }
+    });
+  }
+}
+function pgExtendTo(td) {
+  if (!td || !PG_ED.sel) return;
+  const r = td.parentElement.sectionRowIndex, c = +td.dataset.ci;
+  if (r !== PG_ED.sel.r1 || c !== PG_ED.sel.c1) { PG_ED.sel.r1 = r; PG_ED.sel.c1 = c; pgPaint(); }
+}
+function pgAutoScroll() {   // ลากไปชิดขอบตาราง = เลื่อนตารางตาม
+  const w = $('pTblWrap'), p = PG_ED.pt; if (!w || !p || !PG_ED.drag) return;
+  const r = w.getBoundingClientRect(), m = 36, sp = 24;
+  const sl = w.querySelector('thead th.sticky'), hd = w.querySelector('thead');
+  const left = sl ? sl.getBoundingClientRect().right : r.left, top = hd ? hd.getBoundingClientRect().bottom : r.top;
+  const dx = p[0] > r.right - m ? sp : p[0] < left + m ? -sp : 0, dy = p[1] > r.bottom - m ? sp : p[1] < top + m ? -sp : 0;
+  if (!dx && !dy) return;
+  w.scrollLeft += dx; w.scrollTop += dy;
+  const el = document.elementFromPoint(Math.min(Math.max(p[0], left + 2), r.right - 2), Math.min(Math.max(p[1], top + 2), r.bottom - 2));
+  pgExtendTo(el && el.closest && el.closest('#pTblWrap tbody td[data-k]'));
+}
+function bindPgEdit() {
+  const w = $('pTblWrap'); if (!w) return;
+  PG_ED.sel = null; PG_ED.els = [];
+  w.onpointerdown = (e) => {
+    const td = e.target.closest('tbody td[data-k]'); if (!td || e.button !== 0) return;
+    if (e.shiftKey && PG_ED.sel) { pgExtendTo(td); openPgEd(e); e.preventDefault(); return; }
+    closePgEd();
+    PG_ED.sel = { r0: td.parentElement.sectionRowIndex, c0: +td.dataset.ci, r1: td.parentElement.sectionRowIndex, c1: +td.dataset.ci }; pgPaint();
+    if (e.pointerType === 'mouse') {
+      e.preventDefault(); PG_ED.drag = true; PG_ED.pt = [e.clientX, e.clientY];
+      clearInterval(PG_ED.timer); PG_ED.timer = setInterval(pgAutoScroll, 60);
+    } else PG_ED.tap = [e.clientX, e.clientY];   // นิ้ว: แตะ = เลือก 1 ช่อง, ลาก = เลื่อนตารางตามปกติ
+  };
+  w.onpointerover = (e) => { if (PG_ED.drag) pgExtendTo(e.target.closest('tbody td[data-k]')); };
+}
+document.addEventListener('pointermove', (e) => { if (PG_ED.drag) PG_ED.pt = [e.clientX, e.clientY]; });
+document.addEventListener('pointerup', (e) => {
+  if (PG_ED.drag) { PG_ED.drag = false; clearInterval(PG_ED.timer); openPgEd(e); return; }
+  if (PG_ED.tap) {
+    const moved = Math.abs(e.clientX - PG_ED.tap[0]) + Math.abs(e.clientY - PG_ED.tap[1]) > 12; PG_ED.tap = null;
+    if (moved) closePgEd(); else openPgEd(e);
+  }
+});
+document.addEventListener('pointercancel', () => { if (PG_ED.tap) { PG_ED.tap = null; closePgEd(); } });
+document.addEventListener('pointerdown', (e) => {   // กดที่อื่น = ปิด
+  const ed = $('pgEd');
+  if (ed && !ed.classList.contains('hidden') && !ed.contains(e.target) && !e.target.closest('#pTblWrap tbody td[data-k], #askDlg')) closePgEd();
+});
+document.addEventListener('keydown', (e) => {
+  const ed = $('pgEd');
+  if (e.key === 'Escape' && ed && !ed.classList.contains('hidden') && !$('askDlg').open) { e.stopImmediatePropagation(); closePgEd(); }
+}, true);
+function openPgEd(e) {
+  const cells = pgCellsSel(); if (!cells.length) return;
+  let ed = $('pgEd');
+  if (!ed) { ed = document.createElement('div'); ed.id = 'pgEd'; ed.className = 'vged ased hidden'; document.body.appendChild(ed); bindPgEd(ed); }
+  const keys = new Set(cells.map((c) => c.k)), ds = [...new Set(cells.map((c) => c.d))].sort(), recs = dashRecMap();
+  const cur = cells.map(({ k, d }) => recs['att|' + d + '|' + k] || ['', '']);
+  const sameS = cur.every((x) => x[0] === cur[0][0]), sameN = sameS && cur.every((x) => x[1] === cur[0][1]);
+  const allSun = ds.every(isSun), anySun = !allSun && ds.some(isSun);
+  PG_ED.pick = sameS ? cur[0][0] : '';
+  if (allSun && PG_ED.pick && !SUN_OK.includes(PG_ED.pick)) PG_ED.pick = '';
+  PG_ED.common = sameN;
+  const one = cells.length === 1 ? cells[0] : null, p = one ? (S.people.find((x) => x.key === one.k) || { name: one.k }) : null;
+  ed.innerHTML = `<div class="vh"><b>${one ? `${esc(p.name)} · ${esc(thDate(one.d))} (${TH_DOW[dow(one.d)]})`
+      : `${cells.length} ช่อง · ${keys.size} คน · ${shortDay(ds[0])}${ds.length > 1 ? ' – ' + shortDay(ds[ds.length - 1]) : ''}`}</b>
+      <button type="button" class="x" data-px aria-label="ปิด">✕</button></div>
+    <div class="muted vstep">1. เลือกสถานะ &nbsp;2. พิมพ์หมายเหตุ (ถ้ามี) &nbsp;3. กดบันทึก</div>
+    ${segHtml('att', PG_ED.pick, 'status', allSun ? SUN_OK : null)}
+    ${allSun ? '<div class="sunnote">วันอาทิตย์ใส่ได้แค่ OFF หรือ WH</div>' : anySun ? '<div class="sunnote">มีวันอาทิตย์ด้วย: W จะบันทึกเป็น WH, วันลาจะเป็น OFF</div>' : ''}
+    <input type="text" id="pgEdNote" placeholder="${sameN ? 'หมายเหตุ (ถ้ามี)' : 'หมายเหตุ (เว้นว่าง = คงหมายเหตุเดิมแต่ละช่อง)'}" value="${esc(sameN ? cur[0][1] : '')}" autocomplete="off" enterkeyhint="done">
+    <div class="vf"><button type="button" class="btn sm" data-pclr>ล้างช่องที่เลือก</button>
+      <span class="sp"></span><button type="button" class="btn" data-px>ยกเลิก</button><button type="button" class="btn primary" data-psave${PG_ED.pick ? '' : ' disabled'}>บันทึก</button></div>
+    ${e && e.pointerType === 'mouse' ? '<div class="muted vtip">ลากเมาส์ / Shift+คลิก = เลือกหลายช่อง · Enter = บันทึก · Esc = ยกเลิก</div>' : ''}`;
+  ed.classList.remove('hidden');
+  const W = ed.offsetWidth, H = ed.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+  if (vw < 640) { ed.style.left = '8px'; ed.style.top = Math.max(8, vh - H - 8) + 'px'; }
+  else {
+    const x = (e && e.clientX) || vw / 2, y = (e && e.clientY) || vh / 2;
+    ed.style.left = Math.min(Math.max(8, x + 12), vw - W - 8) + 'px';
+    ed.style.top = (y + 12 + H < vh - 8 ? y + 12 : Math.max(8, y - H - 12)) + 'px';
+  }
+}
+function closePgEd() {
+  const ed = $('pgEd'); if (ed) ed.classList.add('hidden');
+  PG_ED.sel = null; pgPaint();
+}
+function bindPgEd(ed) {
+  ed.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-px]')) { closePgEd(); return; }
+    if (e.target.closest('[data-psave]')) { if (PG_ED.pick) pgApply(PG_ED.pick); return; }
+    if (e.target.closest('[data-pclr]')) {
+      const n = PG_ED.els.length;
+      if (n && await askConfirm(`ล้างสถานะและหมายเหตุของ ${n} ช่องที่เลือก?`, 'ล้างข้อมูล', true)) pgApply('');
+      return;
+    }
+    const b = e.target.closest('button[data-s]'); if (!b || b.disabled) return;
+    PG_ED.pick = b.dataset.s;
+    ed.querySelectorAll('.seg button[data-s]').forEach((x) => {
+      const on = x === b; x.classList.toggle('on', on); x.classList.toggle('dark-ink', on && !!DARK_INK[x.dataset.s]);
+      x.style.background = on ? stColor(x.dataset.s) : '';
+    });
+    ed.querySelector('[data-psave]').disabled = false;
+    if (window.innerWidth >= 640) $('pgEdNote').focus();
+  });
+  ed.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.id === 'pgEdNote' && !e.isComposing) { e.preventDefault(); if (PG_ED.pick) pgApply(PG_ED.pick); }
+  });
+}
+async function pgApply(status) {
+  const cells = pgCellsSel(); if (!cells.length || PG_ED.busy) return;
+  const note = (($('pgEdNote') || {}).value || '').trim(), common = PG_ED.common;
+  PG_ED.busy = true; $('pgEd').classList.add('busy');
+  const g = await cwGuard('dash', 'att', cells.map(({ k, d }) => ({ date: d, key: k })), 'ยกเลิก แล้วโหลดตารางใหม่');
+  PG_ED.busy = false; $('pgEd').classList.remove('busy');
+  const w = $('pTblWrap');
+  if (!g.ok) { closePgEd(); if (w) S.pgScroll = [w.scrollLeft, w.scrollTop]; await loadDash(); return; }
+  const recs = dashRecMap();
+  g.hits.forEach(([, d, k, , , v]) => { recs['att|' + d + '|' + k] = v ? v.slice(0, 2) : ['', '']; });   // ค่าล่าสุดของคนอื่น
+  const byKey = {}; S.people.forEach((p) => { byKey[p.key] = p; });
+  const entries = cells.map(({ k, d }) => {
+    const [os, on] = recs['att|' + d + '|' + k] || ['', ''], st = sunFix(d, status, os), p = byKey[k] || {};
+    const keep = st && !common && !note && os === st;   // หมายเหตุไม่เหมือนกัน + ไม่ได้พิมพ์ = คงของเดิม
+    return { date: d, key: k, name: p.name || '', vno: p.vno || '', status: st, note: st ? (keep ? on : note) : '' };
+  });
+  PG_ED.busy = true; $('pgEd').classList.add('busy');
+  try {
+    const r = await call('saveAttendanceMulti', entries);
+    hxSaved('att', r.hist);
+    entries.forEach((x) => {   // แถบทั้งเดือน + หน้าบันทึกวันทำงาน (ถ้าเปิดวันเดียวกันและไม่ได้แก้ค้าง)
+      if (S.am && S.am.map && S.am.ym === x.date.slice(0, 7)) {
+        const m = S.am.map[x.key] || (S.am.map[x.key] = {});
+        if (x.status) m[x.date] = [x.status, x.note, S.boot.user || '', r.at || '']; else delete m[x.date];
+      }
+      if (x.date === S.att.date && !isDirty('att', x.key)) {
+        if (x.status) S.att.saved[x.key] = { ...(S.att.saved[x.key] || {}), status: x.status, note: x.note, by: S.boot.user || '', at: r.at || '' };
+        else delete S.att.saved[x.key];
+        delete S.att.edit[x.key];
+      }
+    });
+    if (entries.some((x) => x.date === S.att.date || (S.am && S.am.ym === x.date.slice(0, 7)))) renderDay('att');
+    S.cm.cache = {};
+    const conv = entries.filter((x) => x.status !== status);
+    toast(status ? `บันทึก ${status} แล้ว ${entries.length} ช่อง${conv.length ? ` (วันอาทิตย์ ${conv.length} ช่อง เป็น ${[...new Set(conv.map((x) => x.status))].join('/')})` : ''}`
+      : `ล้างแล้ว ${entries.length} ช่อง` + (r.deleted ? ` (ลบ ${r.deleted} รายการ)` : ''));
+    if (w) S.pgScroll = [w.scrollLeft, w.scrollTop];
+    closePgEd();
+    await loadDash();
+  } catch (err) { toast('บันทึกไม่สำเร็จ: ' + errMsg(err), true); }
+  finally { PG_ED.busy = false; const ed = $('pgEd'); if (ed) ed.classList.remove('busy'); }
 }
 
 /** ดาวน์โหลด "ตารางวันทำงานรายคน" เป็น Excel ตามที่เห็น (ตัวกรอง/เรียง/ช่วงวันที่) + สีสถานะ + แถวสรุปรายวัน (Got 2026-12-22) */
