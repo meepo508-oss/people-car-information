@@ -567,6 +567,18 @@ def test_table_excel(client):
     assert ws["E2"].fill.fgColor.rgb.endswith("F8D7DA") and ws["E3"].fill.fgColor.rgb in ("00000000", None)
     assert client.post("/api/table.xlsx", json={"heads": [], "rows": []}).status_code == 400
     assert client.post("/api/table.xlsx", json={"heads": ["a"], "rows": [[1, 2]]}).status_code == 400
+    # ตารางวันทำงานรายคน (แดชบอร์ดคน): สีสถานะต่อช่อง + แถวสรุปตัวหนา + ช่องวันที่จัดกึ่งกลาง
+    body = {"title": "วันทำงานรายคน", "heads": ["ชื่อ", "W", "อ 1/12", "พ 2/12"],
+            "rows": [["สมชาย", 1, "W", "SL"], [], ["สรุปรายวัน"], ["ทำงาน", "", 1, 0]],
+            "fills": [[0, 2, "#1a7f37", "#FFFFFF"], [0, 3, "#f5b400", "#000000"], [0, 9, "#000000"], [0, 1, "red"], ["x"]],
+            "bold": [2, 3, 99, "x"], "center": 2, "freeze": 1}
+    r = client.post("/api/table.xlsx", json=body)
+    assert r.status_code == 200
+    ws = load_workbook(io.BytesIO(r.data)).active
+    assert ws["C2"].fill.fgColor.rgb.endswith("1A7F37") and ws["C2"].font.color.rgb.endswith("FFFFFF") and ws["C2"].font.bold
+    assert ws["D2"].fill.fgColor.rgb.endswith("F5B400") and ws["B2"].fill.fgColor.rgb in ("00000000", None)
+    assert ws["A4"].font.bold and ws["A5"].font.bold and not ws["A2"].font.bold
+    assert ws["C2"].alignment.horizontal == "center" and ws["B2"].alignment.horizontal is None and ws.freeze_panes == "B2"
 
 
 def test_excel(client):

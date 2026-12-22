@@ -1856,9 +1856,14 @@ function renderDashPeopleBody() {
   };
   const dayCnt = (list, i) => list.reduce((a, s) => a + perDay[s][i], 0);
   const pct = (list, i) => (recDay[i] ? Math.round(dayCnt(list, i) * 1000 / recDay[i]) / 10 + '%' : '');
-  const frow = (cls, label, f, tot, dot) => `<tr class="${cls}"><td class="sticky">${dot ? `<span class="dot" style="background:${dot}"></span>` : ''}${label}</td>`
-    + `<td colspan="3"></td>${ST_BTN.map((s) => `<td class="num">${tot && tot[s] != null ? tot[s] || '' : ''}</td>`).join('')}`
-    + days.map((d, i) => `<td class="num">${f(i, d)}</td>`).join('') + '</tr>';
+  const xFoot = [];   // แถวสรุปรายวันสำหรับไฟล์ Excel (ตรงกับที่แสดง)
+  const frow = (cls, label, f, tot, dot) => {
+    const tv = ST_BTN.map((s) => (tot && tot[s] != null ? tot[s] || '' : '')), dv = days.map((d, i) => f(i, d));
+    xFoot.push({ top: / top|tot/.test(' ' + cls), row: [label.replace(/<[^>]+>/g, ''), '', '', '', '', ...tv, ...dv] });
+    return `<tr class="${cls}"><td class="sticky">${dot ? `<span class="dot" style="background:${dot}"></span>` : ''}${label}</td>`
+      + `<td colspan="3"></td>${tv.map((v) => `<td class="num">${v}</td>`).join('')}`
+      + dv.map((v) => `<td class="num">${v}</td>`).join('') + '</tr>';
+  };
   const stRow = (s) => frow('s', esc(stName(s)), (i) => perDay[s][i] || '', { [s]: total[s] });
   const grpRows = (g) => frow('g', esc(g.label), (i) => dayCnt(g.s, i) || (recDay[i] ? 0 : ''), Object.fromEntries(g.s.map((x) => [x, total[x]])), stColor(g.c))
     + (g.s.length > 1 ? g.s.map(stRow).join('') : '');
@@ -1882,7 +1887,7 @@ function renderDashPeopleBody() {
     </div>
     <div class="card"><h3>สถานะรายวัน</h3><div class="sub">${thDate(from)} – ${thDate(to)} · จำนวนคนในแต่ละสถานะ</div>
       <div class="chartbox"><canvas id="chP"></canvas></div></div>
-    <div class="card"><h3>ตารางวันทำงานรายคน <button type="button" class="btn sm" id="pGoSum">⤓ ไปที่สรุปรายวัน</button></h3><div class="sub">สรุปจำนวนวันในช่วงที่เลือก · แถวสรุปรายวันอยู่ท้ายตาราง · ช่องสีเทา "ออก" = พนักงานออกแล้ว (ไม่นับ)</div>
+    <div class="card"><h3>ตารางวันทำงานรายคน <button type="button" class="btn sm" id="pGoSum">⤓ ไปที่สรุปรายวัน</button> <button type="button" class="btn sm" id="pDayXlsx" title="ดาวน์โหลดตารางนี้เป็น Excel ตามที่กรอง/เรียงไว้ (รวมแถวสรุปรายวัน)">⬇ Excel</button></h3><div class="sub">สรุปจำนวนวันในช่วงที่เลือก · แถวสรุปรายวันอยู่ท้ายตาราง · ช่องสีเทา "ออก" = พนักงานออกแล้ว (ไม่นับ)</div>
       <div class="legend">${ST_BTN.map((s) => `<span><span class="dot" style="background:${stColor(s)}"></span>${stName(s, ' = ')}</span>`).join('')}</div>
       <div class="tscroll fit" id="pTblWrap" style="max-height:70vh"><table class="t mx ptab">
         <thead><tr>${th('name', 'ชื่อ', 'sticky')}${th('vno', 'รถ', 'ctr')}${th('sup', 'หัวหน้างาน')}${th('type', 'ประเภทพนักงาน')}
@@ -1898,6 +1903,8 @@ function renderDashPeopleBody() {
         ${persons.length ? foot : ''}
       </table></div></div>`;
   $('dashPBody').innerHTML = html;
+  S.pgX = { from, to, days, persons, grid, foot: xFoot, n: people.length };
+  $('pDayXlsx').onclick = () => pDayXlsx();
   $('pGoSum').onclick = () => { const w = $('pTblWrap'), f = w.querySelector('tfoot'); if (f) w.scrollTop = f.offsetTop - 40; w.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
   $('pTblWrap').onclick = (e) => {
     const fb = e.target.closest('.fbtn[data-pgc]'); if (!fb) return;
@@ -1911,6 +1918,47 @@ function renderDashPeopleBody() {
   $('pTblWrap').addEventListener('scroll', () => { if (($('fpop').dataset.at || '').startsWith('pg') && Date.now() - (S.pgOpenAt || 0) > 300) { closeFilter(); $('fpop').dataset.at = ''; } }, { passive: true });
   drawChart('chP', days.map(shortDay), ST_STACK.map((s) => ({ label: stName(s), data: perDay[s], backgroundColor: stColor(s) })));
   rd.wire();
+}
+
+/** ดาวน์โหลด "ตารางวันทำงานรายคน" เป็น Excel ตามที่เห็น (ตัวกรอง/เรียง/ช่วงวันที่) + สีสถานะ + แถวสรุปรายวัน (Got 2026-12-22) */
+async function pDayXlsx() {
+  const X = S.pgX, btn = $('pDayXlsx');
+  if (!X || !X.persons.length) { toast('ไม่มีข้อมูลในตารางให้ดาวน์โหลด', true); return; }
+  const cx = document.createElement('canvas').getContext('2d');
+  const hex = (c) => { cx.fillStyle = '#000000'; cx.fillStyle = (c || '').trim() || '#000000'; return cx.fillStyle; };
+  const col = {}; ST_BTN.forEach((s) => { col[s] = hex(stColor(s)); });
+  const D0 = 5 + ST_BTN.length;   // คอลัมน์แรกของวันที่ (ชื่อ รหัส รถ หัวหน้างาน ประเภท + จำนวนแต่ละสถานะ)
+  const heads = ['ชื่อ', 'รหัส', 'รถ', 'หัวหน้างาน', 'ประเภทพนักงาน', ...ST_BTN, ...X.days.map((d) => `${TH_DOW[dow(d)]} ${shortDay(d)}`)];
+  const rows = [], fills = [], bold = [];
+  X.persons.forEach((p, r) => {
+    const g = X.grid[p.key] || {}, cnt = {};
+    const cells = X.days.map((d, j) => {
+      if (isGone(p, d)) { fills.push([r, D0 + j, '#BDBDBD', '#333333']); return 'ออก'; }
+      const s = g[d]; if (!s) return '';
+      cnt[s] = (cnt[s] || 0) + 1;
+      fills.push([r, D0 + j, col[s], DARK_INK[s] ? '#000000' : '#FFFFFF']);
+      return s;
+    });
+    const left = p.left ? ` (${p.etype || 'ออก'}${p.leave ? ' ' + shortDay(p.leave) : ''})` : '';
+    rows.push([p.name + left, p.code || '', p.vno || '', p.sup || '', p.vtype || '', ...ST_BTN.map((s) => cnt[s] || ''), ...cells]);
+  });
+  rows.push([]);
+  bold.push(rows.length); rows.push([`สรุปรายวัน (${X.n} คนที่แสดง)`]);
+  X.foot.forEach((f) => { if (f.top) bold.push(rows.length); rows.push(f.row); });
+  const sup = $('dSup') && $('dSup').value ? '_' + $('dSup').options[$('dSup').selectedIndex].text : '';
+  const name = `ตารางวันทำงานรายคน${sup}${pfOn(pfState()) ? '_กรองแล้ว' : ''}_${X.from}_ถึง_${X.to}.xlsx`.replace(/[\\/:*?"<>|]/g, '-');
+  btn.disabled = true; const old = btn.textContent; btn.textContent = '⏳ กำลังสร้างไฟล์…';
+  try {
+    const r = await fetch('/api/table.xlsx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ title: 'วันทำงานรายคน', heads, rows, fills, bold, center: D0, freeze: 1 }) });
+    if (r.status === 401) { location.href = '/login?next=/'; return; }
+    if (!r.ok) throw new Error((await r.text()) || ('สร้างไฟล์ไม่สำเร็จ (' + r.status + ')'));
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`ดาวน์โหลด ${X.persons.length.toLocaleString()} คน × ${X.days.length} วันแล้ว`);
+  } catch (e) { toast(errMsg(e), true); }
+  finally { btn.disabled = false; btn.textContent = old; }
 }
 
 /** ค่าในคอลัมน์ของตารางวันทำงานรายคน (ใช้กรอง/เรียง) */

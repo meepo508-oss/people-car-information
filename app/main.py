@@ -249,7 +249,8 @@ def table_xlsx():
     if not isinstance(j, dict):
         return Response("ต้องส่งเป็น JSON", status=400, mimetype="text/plain")
     try:
-        data = build_table_xlsx(j.get("title"), j.get("heads"), j.get("rows"), j.get("marks"), j.get("freeze") or 0)
+        data = build_table_xlsx(j.get("title"), j.get("heads"), j.get("rows"), j.get("marks"), j.get("freeze") or 0,
+                                j.get("fills"), j.get("bold"), j.get("center"))
     except AppError as e:
         return Response(str(e), status=400, mimetype="text/plain")
     return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
