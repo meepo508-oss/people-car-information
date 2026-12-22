@@ -4681,6 +4681,21 @@ const TMS = { st: null, kind: null, res: {}, view: { station: 'rows', b100: 'row
 const TMS_KIND = { transfer: 'โอนคลัง', station: 'ปั๊ม (สถานี)', b100: 'B100' };
 const TMS_CAT = { transfer: '🚚 งานโอน', station: '⛽ งานปั๊ม', b100: '🌿 งาน B100' };
 const TMS_TYPE = { transfer: 'โอนคลัง', station: 'สถานี', b100: 'B100' };
+/** คำเตือนแต่ละช่อง: ช่องนี้ใช้ทำอะไร / ถ้าไม่แก้จะเกิดอะไร / แก้ยังไง (Got 2026-12-22 "ถ้ามีเตือน ให้แจ้งด้วยว่าเพื่ออะไร") */
+const TMS_WHY = {
+  ref: 'Reference No. = เลข Trip ใน TMS และใช้ดึงยอดขนจาก ZOILE30 · ไม่มี = เที่ยวนี้ไม่เข้าแผน TMS และยอดเป็น 0 · แก้: เช็ครหัสปลายทาง / ทะเบียนหัว หรืออัพ ZOILE30 ของวันนั้น',
+  code: 'รหัสปลายทางใช้หาชื่อปั๊ม / คลัง / Reference / ยอดขน · ผิด = ส่งผิดปั๊มหรือยอดผิด · แก้: พิมพ์รหัสในช่อง หรือเพิ่มชื่อปั๊มในแท็บ List (O → N)',
+  dest: 'ปลายทาง = จุดส่งในไฟล์อัพงานและแผน TMS · แยกผิด = จุดส่ง / ยอดผิด · แก้: เทียบกับตารางปั๊ม ถ้าผิดให้คั่นด้วย + ในตารางแล้วอัพใหม่',
+  origin: 'ต้นทางใช้หาเวลามาตรฐาน (STD.Time) และกฎลานจอด / โรงจ่ายใน TMS · ไม่มี = คิดเวลาส่งไม่ได้ และเที่ยวถูกข้ามใน TMS · แก้: เพิ่มรหัสต้นทางในแท็บ List',
+  load: 'เวลาโหลดเป็นจุดเริ่มของแผน · ไม่มี = คิดเวลาส่งและแผน TMS ไม่ได้ · แก้: ใส่ "เวลาถึงจุดโหลด" ในตารางปั๊มแล้วอัพใหม่',
+  deliver: 'เวลาส่งใช้ในไฟล์อัพงานและเป็นเวลาถึงปั๊มใน TMS · ไม่มี = ทั้งเที่ยวถูกข้ามใน TMS · แก้: ใส่ "เวลาถึงปั๊ม" ในตาราง หรือเพิ่มเวลามาตรฐานในแท็บ STD.Time',
+  vno: 'เบอร์รถใช้หาทะเบียนหัว / หาง, พขร. และ LicenseNo ใน TMS · ไม่มี = ข้อมูลรถ / คนว่าง และเติมสถานะในแท็บอัพงานไม่ได้ · แก้: ใส่เบอร์รถในตาราง',
+  head: 'ทะเบียนหัวใช้จับคู่กับ ZOILE30 และเติมสถานะรถในแท็บอัพงาน · ไม่พบ = อาจหา Reference ไม่เจอ · แก้: เพิ่มเบอร์รถในข้อมูลรถ (List AC)',
+  n1: 'ชื่อ พขร. ใช้ลงวันทำงาน (W) ในแท็บอัพงาน และเป็น DriverName ใน TMS · ไม่มี = ไม่มีคนถูกลงวันทำงาน · แก้: ใส่ชื่อในตาราง หรือผูก พขร.ประจำรถ',
+  n2: 'ชื่อ พขร. 2 ใช้ลงวันทำงาน (W) ในแท็บอัพงาน · ไม่มี = คนที่ 2 ไม่ถูกลงวันทำงาน',
+  total: 'ยอดขนใช้รวมลิตรและใส่ในไฟล์ · เป็น 0 = ZOILE30 ไม่มีสินค้าของจุดนี้ หรือชื่อสินค้าไม่ตรง 6 ชนิด · แก้: เช็ค ZOILE30 ของเที่ยวนี้'
+};
+const TMS_LEVEL_TXT = '<span class="tms-bad">✕ สีแดง = ต้องแก้</span> (ข้อมูลไม่ครบ ใช้ต่อแล้วจะผิด) · <span class="tms-warn">! สีเหลือง = ควรเช็ค</span> (ระบบเดา / เติมให้ ใช้ได้ แต่ควรตรวจ) · ใต้แต่ละข้อบอกว่าช่องนั้นใช้ทำอะไร และแก้ยังไง';
 // หัวตารางไฟล์งานขนส่ง (ตรงกับ tms.HEADERS ฝั่งเซิร์ฟเวอร์ ซึ่งส่งมาใน tmsState.heads)
 const TMS_HEAD = ['ประเภทงาน', 'รอบงาน', 'Reference No.', 'วันที่เวลาโหลด (Planned)', 'ต้นทาง', 'วันที่เวลาจัดส่ง (Planned)',
   'ลำดับปลายทาง', 'รหัสปลายทาง', 'ปลายทาง', 'คลังรับผิดชอบ', 'เบอร์รถ', 'ทะเบียนหัว', 'ทะเบียนหาง',
@@ -4871,7 +4886,7 @@ async function tmsBuild(keep) {
 const tmsLevel = (r) => { const v = Object.values(r.iss || {}); return v.some((x) => x[0] === 'bad') ? 'bad' : v.length ? 'warn' : ''; };
 function tmsCell(r, f, html, cls) {
   const i = (r.iss || {})[f];
-  return `<td class="${cls || ''}${i ? ' t' + (i[0] === 'bad' ? 'b' : 'w') : ''}"${i ? ` title="${esc(i[1])}"` : ''}>${html}</td>`;
+  return `<td class="${cls || ''}${i ? ' t' + (i[0] === 'bad' ? 'b' : 'w') : ''}"${i ? ` title="${esc(i[1] + (TMS_WHY[f] ? '\n↳ ' + TMS_WHY[f] : ''))}"` : ''}>${html}</td>`;
 }
 function tmsRender() {
   const k = TMS.kind, R = k && TMS.res[k];
@@ -4881,7 +4896,7 @@ function tmsRender() {
   const chip = (v, l, cls) => `<div class="tms-chip${cls ? ' ' + cls : ''}"><b>${v}</b><span>${l}</span></div>`;
   const chips = [chip(tmsN(new Set(inc.map((r) => r.trip)).size), 'เที่ยว'), chip(tmsN(new Set(inc.map((r) => r.vno).filter(Boolean)).size), 'คัน'),
     chip(tmsN(inc.length), 'จุดส่ง'), chip(tmsN(inc.reduce((a, r) => a + (r.total || 0), 0)), 'ลิตร'),
-    s.bad ? chip(s.bad, 'แถวต้องแก้', 'bad') : '', s.warn ? chip(s.warn, 'แถวควรเช็ค', 'warn') : '', !s.bad && !s.warn && s.rows ? chip('✓', 'ครบทุกแถว', 'ok') : ''].join('');
+    s.bad ? chip(s.bad, 'แถวต้องแก้ (ข้อมูลไม่ครบ)', 'bad') : '', s.warn ? chip(s.warn, 'แถวควรเช็ค (ระบบเดาให้)', 'warn') : '', !s.bad && !s.warn && s.rows ? chip('✓', 'ครบทุกแถว', 'ok') : ''].join('');
   const notes = R.notes.length ? `<div class="tms-notes">${R.notes.map((n) => `<div>⚠️ ${esc(n)}</div>`).join('')}</div>` : '';
   const hasTms = !!R.tms, v = hasTms ? TMS.view[k] : 'rows';
   const nw = hasTms ? R.tms.rows.filter((w) => !TMS.off[w.tkey]) : [];
@@ -4908,7 +4923,7 @@ function tmsKindHtml(k) {
   const body = show.map((r) => {
     const off = !!TMS.off[r.trip], first = r.trip !== lastTrip; lastTrip = r.trip;
     const lv = tmsLevel(r), q = (r.q || []).concat([0, 0, 0, 0, 0, 0]).slice(0, 6);
-    const msgs = Object.values(r.iss || {}).map((x) => `<div class="${x[0] === 'bad' ? 'tms-bad' : 'tms-warn'}">${x[0] === 'bad' ? '✕' : '!'} ${esc(x[1])}</div>`).join('');
+    const msgs = Object.entries(r.iss || {}).map(([f, x]) => `<div class="${x[0] === 'bad' ? 'tms-bad' : 'tms-warn'}">${x[0] === 'bad' ? '✕' : '!'} ${esc(x[1])}</div>${TMS_WHY[f] ? `<div class="tms-why">↳ ${esc(TMS_WHY[f])}</div>` : ''}`).join('');
     const code = st && r.okey ? `<input class="tms-code" data-okey="${esc(r.okey)}" value="${esc(r.code)}" placeholder="รหัส" aria-label="รหัสปลายทาง ${esc(r.pname || '')}">` : esc(r.code);
     const pump = st && (r.pname || r.pump) ? `<div class="tms-pn">ตารางปั๊ม: ${esc(r.pump || '')}${r.pname ? ' · ' + esc(r.pname) : ''}</div>` : '';
     return `<tr class="${first ? 'tg ' : ''}${off ? 'off ' : ''}${lv ? 'l' + lv : ''}">
@@ -4941,6 +4956,7 @@ function tmsKindHtml(k) {
       <span class="grow"></span>
       ${nBad + nWarn ? `<label class="tms-only"><input type="checkbox" id="tmsOnly"${TMS.only ? ' checked' : ''}> เฉพาะแถวที่ต้องเช็ค (${nBad + nWarn})</label>` : ''}
     </div>
+    ${nBad + nWarn ? `<div class="tms-hint">${TMS_LEVEL_TXT}</div>` : ''}
     <div class="muted tms-hint">หัวตารางเรียงเหมือนไฟล์ Excel ที่ดาวน์โหลด (27 คอลัมน์)${st ? ' · รหัสปั๊มหาจากชื่อในตารางปั๊ม (แท็บ List คอลัมน์ O) · <b>แก้รหัสในช่องได้</b> แล้วระบบหา Reference / ยอดขน / เวลาใหม่ให้ · เวลาส่งจุดแรก = "เวลาถึงปั๊ม" ในตาราง จุดถัดไป +2:45' : ''}</div>
     <div class="tscroll tms-tw"><table class="t tms-t"><thead><tr>
       <th class="ck"><input type="checkbox" id="tmsAll"${nInc === rows.length ? ' checked' : ''} title="เลือก/ไม่เลือกทั้งหมด"></th><th class="num">เที่ยว</th>${heads.map((h, i) => `<th class="${numH.has(i) ? 'num' : ''}">${esc(h)}</th>`).join('')}<th>ต้องเช็ค</th>
@@ -4960,7 +4976,7 @@ function tmsTmsHtml(rows) {
       <button type="button" class="btn primary" id="tmsDepot"${rows.length ? '' : ' disabled'}>⬇ Depot Excel (นำเข้า TMS)</button>
       <span class="muted tms-fn">ไฟล์ Depot_วัน-เดือน-ปี_เวลา.xlsx · 10 คอลัมน์ เป็นข้อความ · ${tmsN(rows.length)} จุด</span></div>
     <div class="muted tms-hint">1 Reference = 1 Trip · ลานจอด + โรงจ่ายต้นทาง (กฎใน List AN:AQ) → ปลายทาง (ปั๊ม = อยู่ 60 นาที / B100 = ลานจอด + จุดดัน) → จุดจบงาน · DIP = นาทีจากจุดก่อนหน้า · STAY = นาทีที่อยู่ในจุด</div>
-    ${sk.length ? `<div class="tms-notes">${sk.map((s) => `<div>⚠️ ข้าม Trip ${esc(s[0])}: ${esc(s[2])}</div>`).join('')}</div>` : ''}
+    ${sk.length ? `<div class="tms-notes"><div><b>Trip ที่ไม่ได้อยู่ในไฟล์ Depot (นำเข้า TMS ไม่ได้)</b> · ส่งครึ่ง Trip เข้า TMS ไม่ได้ จึงข้ามทั้ง Trip · แก้ตามเหตุผลแล้วกดสร้างใหม่</div>${sk.map((s) => `<div>⚠️ ข้าม Trip ${esc(s[0])}: ${esc(s[2])}</div>`).join('')}</div>` : ''}
     <div class="tscroll tms-tw"><table class="t tms-t"><thead><tr><th>TripName</th><th>LicenseNo</th><th class="num">Sequence</th><th>WaypointName</th><th>PlanArrival (ถึง)</th><th>PlanDeparture (ออก)</th><th class="num">DIP_Min</th><th class="num">STAY_Min</th></tr></thead>
     <tbody>${body || '<tr><td colspan="8" class="muted">ไม่มี Trip (ต้องมี Reference No.)</td></tr>'}</tbody></table></div>`;
 }

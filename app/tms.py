@@ -364,7 +364,8 @@ def _ref_for_build(user, sh, notes):
         except AppError as e:
             if ref is None:
                 raise
-            notes.append(f"ดึงข้อมูลอ้างอิงใหม่ไม่ได้ ใช้ของเดิม ({at[:16]}): {e}")
+            notes.append(f"ดึงข้อมูลอ้างอิงใหม่ไม่ได้ ใช้ของเดิม ({at[:16]}) — รหัสปั๊ม / เวลามาตรฐานที่เพิ่งเพิ่มในชีต Planning "
+                         f"จะยังไม่ถูกใช้: {e}")
     return ref
 
 
@@ -1238,7 +1239,7 @@ def _z30_date_note(z30, d, notes):
     pds = {r[ZI["pdate"]] for r in z30 if r[ZI["pdate"]]}
     if pds and d not in pds:
         notes.append(f"ZOILE30 ไม่มีงานวันที่โหลด {thai_date(d)} (ในไฟล์มี {thai_date(min(pds))} ถึง {thai_date(max(pds))})"
-                     " — เช็คว่าอัพ ZOILE30 ถูกวันไหม")
+                     " — งานที่ไม่อยู่ใน ZOILE30 จะไม่มี Reference No. / ยอดขน · เช็คว่าอัพ ZOILE30 ถูกวันไหม")
 
 
 def thai_date(d):
@@ -1269,10 +1270,12 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
         validate_date(d)
         src["pump"] = {**info, "at": pat[:16]}
         if not info.get("roundFound"):
-            notes.append("ไม่พบรอบงานในชื่อไฟล์ / หัวกระดาษ ใช้รอบ 1")
+            notes.append("ไม่พบรอบงานในชื่อไฟล์ / หัวกระดาษ ใช้รอบ 1 — รอบนี้จะไปอยู่ในชื่อไฟล์ Excel และหมายเหตุในแท็บอัพงาน "
+                         "ถ้าไม่ใช่รอบ 1 ให้ใส่ \"รอบ2\" ในชื่อไฟล์หรือหัวกระดาษแล้วอัพใหม่")
         if info.get("nodest"):
             notes.append(f"ไม่สร้างงาน {len(info['nodest'])} คันที่ยังไม่มีปลายทางในตาราง (เบอร์รถ {', '.join(info['nodest'][:15])}"
-                         f"{' …' if len(info['nodest']) > 15 else ''})")
+                         f"{' …' if len(info['nodest']) > 15 else ''}) — รถเหล่านี้ไม่อยู่ในไฟล์และแผน TMS "
+                         "ถ้ามีงานแล้ว ให้ใส่ปลายทางในตารางแล้วอัพใหม่")
     else:
         validate_date(d)
         rnd = re.sub(r"\D", "", str_(rnd)) or "1"
@@ -1292,7 +1295,7 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
         z12 = z12 or []
         src["z12"], src["z12at"] = len(z12), z12at[:16]
         if not z12:
-            notes.append("ยังไม่มี ZOILE12")
+            notes.append("ยังไม่มี ZOILE12 — หารถของแต่ละ Shipment ไม่ได้ งานโอนจะไม่มีเบอร์รถ / พขร.")
         rows = build_transfer(ref, z12, z30, d, rnd, hm)
     elif kind == "station":
         rows = build_station(ref, pump, z30, d, rnd, None, overrides)
