@@ -776,7 +776,19 @@ def build_transfer(ref, z12, z30, d, rnd, hm, sched=None, notes=None):
         cnt[rf] = cnt.get(rf, 0) + 1
         row["seq"] = cnt[rf]                        # COUNTIF($D$6:D6, D6)
         rows.append(row)
-    st = apply_tsched(rows, sched, d, ref, notes if notes is not None else []) if sched else {}
+    notes = notes if notes is not None else []
+    st = apply_tsched(rows, sched, d, ref, notes, rnd) if sched else None
+    if st is not None:      # Got 2026-12-22 "งานโอน มีให้กดเลือกรอบด้วย": สร้างเฉพาะเที่ยวของรอบที่เลือก (รอบตามตาราง / ไม่มีในตาราง = รอบ 1)
+        tr_round = {r["trip"]: (st[r["trip"]][2] if r["trip"] in st else "1") for r in rows}
+        other = {}
+        for t, x in tr_round.items():
+            if x != rnd:
+                other[x] = other.get(x, 0) + 1
+        rows = [r for r in rows if tr_round[r["trip"]] == rnd]
+        if other:
+            notes.append("ไม่รวม " + " / ".join(f"{n} เที่ยวของรอบ {x}" for x, n in sorted(other.items()))
+                         + " ตามตารางงานโอน — เลือกรอบนั้นแล้วกดสร้างอีกครั้ง (เที่ยวที่ไม่มีในตารางนับเป็นรอบ 1)")
+    st = st or {}
     for row in rows:
         if st.get(row["trip"]) and st[row["trip"]][0]:
             row["load"] = _fmt(st[row["trip"]][0])
@@ -1034,30 +1046,36 @@ def _dest_match(x, row, short):
     return bool(dn) and any(dn == n or (len(dn) >= 3 and (dn in n or n in dn)) for n in names)
 
 
-def apply_tsched(rows, items, d, ref, notes):
+def _tround(x):
+    return x["round"] or "1"            # "NK หนองแค รอบ 1" / "LP ลำปาง รอบ 2" / ไม่มีคำว่ารอบ = รอบ 1
+
+
+def apply_tsched(rows, items, d, ref, notes, rnd="1"):
     """ใช้เวลาโหลด / เวลาถึงปลายทางตามตารางงานโอน กับงานโอนที่สร้างจาก ZOILE (จับคู่ คลังปลายทาง + เบอร์รถ)
-    -> คืน {trip: (เวลาโหลด, เวลาถึงจุดแรก)} / ไม่เจอ / ไม่ตรง = เตือนสีเหลือง / รถในตารางที่ไม่มีใน ZOILE = แจ้งด้านบน"""
+    -> คืน {trip: (เวลาโหลด, เวลาถึงจุดแรก, รอบในตาราง)} หรือ None (ตารางไม่มีวันนี้)
+    จับคู่กับทุกแถวของวันนั้น (รถคันเดียวมีหลายรอบ = เลือกแถวที่คลังตรง แล้วรอบตรงกับที่เลือกก่อน)
+    ไม่เจอ / ไม่ตรง = เตือนสีเหลือง / รถในตาราง (รอบที่เลือก) ที่ไม่มีใน ZOILE = แจ้งด้านบน"""
     day = [x for x in items if (x["tload"] or "")[:10] == d] or \
         [x for x in items if not x["tload"] and (x["tdest"] or "")[:10] in (d, "")]
     if not day:
         notes.append(f"ตารางงานโอนที่อัพไว้ไม่มีงานวันที่โหลด {thai_date(d)} — เวลาโหลดใช้ {DEFAULT_TIME} น. / เวลาถึงใช้เวลามาตรฐาน "
                      "(อัพตารางงานโอนของวันนี้ ถ้าต้องการเวลาตามตาราง)")
-        return {}
+        return None
     used, out = set(), {}
     trips = {}
     for row in rows:
         trips.setdefault(row["trip"], []).append(row)
-    why_tail = f"เวลาโหลดใช้ {DEFAULT_TIME} น. (ค่าเริ่มต้น) / เวลาถึงใช้เวลามาตรฐาน / รอบ 1"
+    why_tail = f"เวลาโหลดใช้ {DEFAULT_TIME} น. (ค่าเริ่มต้น) / เวลาถึงใช้เวลามาตรฐาน / นับเป็นรอบ 1"
     for trip, rs in trips.items():
         first = rs[0]
         vno = _vn(first["vno"])
         short = ref["short"].get(_k(first["dest"])) or ""
         cand = [i for i, x in enumerate(day) if i not in used and x["vno"] == vno and vno]
-        same = [i for i in cand if _dest_match(day[i], first, short)]
+        same = sorted((i for i in cand if _dest_match(day[i], first, short)), key=lambda i: _tround(day[i]) != rnd)
         pick, warn = None, ""
         if len(same) >= 1:
             pick = same[0]
-            if len(same) > 1:
+            if len([i for i in same if _tround(day[i]) == _tround(day[pick])]) > 1:
                 warn = f"รถ {first['vno']} ไป {short or first['dest']} มีในตารางงานโอน {len(same)} แถว — ใช้แถวแรก ({_tsrc(day[pick])}) เช็คอีกที"
         elif len(cand) == 1:
             pick = cand[0]
@@ -1072,17 +1090,16 @@ def apply_tsched(rows, items, d, ref, notes):
             continue
         used.add(pick)
         x = day[pick]
-        out[trip] = (_pdt(x["tload"]), _pdt(x["tdest"]))
+        out[trip] = (_pdt(x["tload"]), _pdt(x["tdest"]), _tround(x))
         for r in rs:
             r["sched"] = _tsrc(x)
-            r["round"] = x["round"] or "1"            # "NK หนองแค รอบ 1" / "LP ลำปาง รอบ 2" / ไม่มีคำว่ารอบ = รอบ 1
         if warn:
             _iss(first, "load", warn, "warn")
         if not x["tdest"]:
             _iss(first, "deliver", f"ตารางงานโอนไม่มีเวลาถึงปลายทางของรถ {x['vno']} — ใช้เวลามาตรฐาน", "warn")
         elif x["tload"] and x["tdest"] < x["tload"]:
             _iss(first, "deliver", f"เวลาถึงปลายทางในตาราง ({x['tdest']}) ก่อนเวลาโหลด ({x['tload']}) — เช็คตาราง", "warn")
-    left = [x for i, x in enumerate(day) if i not in used]
+    left = [x for i, x in enumerate(day) if i not in used and _tround(x) == rnd]
     if left:
         lst = ", ".join(f"{x['vno']} {x['code'] or x['dname']}" for x in left[:20])
         notes.append(f"ในตารางงานโอนมี {len(left)} คันที่ไม่มีงานใน ZOILE ({lst}{' …' if len(left) > 20 else ''}) "
@@ -1372,21 +1389,6 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
     return rows
 
 
-def _b100_time(v):
-    """เวลาโหลดใน Data_All: "17:00 " / 0.7083 (เศษของวัน) / datetime.time -> "HH:MM" ("" = ไม่มี / อ่านไม่ได้)"""
-    if isinstance(v, dtime):
-        return v.strftime("%H:%M")
-    if isinstance(v, datetime):
-        return v.strftime("%H:%M")
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        f = float(v) % 1
-        if f <= 0 and float(v) != 0:
-            return ""
-        m = round(f * 1440)
-        return f"{m // 60 % 24:02d}:{m % 60:02d}" if 0 <= m < 1440 else ""
-    return _hm(_t(v)[:5]) if re.match(r"^\s*\d{1,2}[:.]\d{2}", _t(v)) else ""
-
-
 def b100_rows_for(rows, d):
     """แถว Data_All (A:W ค่าดิบ) ของวันที่โหลด d ที่มี REF เรียงแบบแท็บซ่อน B100 (วันส่ง, เวลาส่ง, ปลายทาง, เบอร์รถ)"""
     want = _serial(date.fromisoformat(d))
@@ -1403,16 +1405,11 @@ def b100_rows_for(rows, d):
 
 
 def build_b100(ref, data, d, rnd, hm):
-    """งาน B100 (loadB100Data): 1 REF = 1 เที่ยว 1 จุดส่ง, ต้นทาง = List!G30, เวลาส่ง = โหลด + STD.Time:B100
-    เวลาโหลด = วันที่โหลด + "เวลาโหลดก่อน" (Data_All คอลัมน์ B) ของแต่ละแถว (Got 2026-12-22 ไม่ให้เลือกเวลาในหน้าเว็บแล้ว)
-    ไม่มีเวลาในชีต = ใช้ hm แล้วเตือน"""
+    """งาน B100 (loadB100Data): 1 REF = 1 เที่ยว 1 จุดส่ง, ต้นทาง = List!G30, เวลาส่ง = โหลด + STD.Time:B100"""
+    load = _combine(d, hm)
     rows = []
     for n, r in enumerate(data, 1):
         row = _row("b100", rnd, f"B:{n}")
-        t = _b100_time(_at(r, 1))
-        load = _combine(d, t or hm)
-        if not t:
-            _iss(row, "load", f"แถวนี้ในชีต Data_All ไม่มี \"เวลาโหลดก่อน\" (คอลัมน์ B) — ใช้ {hm} น. แทน เช็คเวลาโหลดในชีต", "warn")
         row.update(ref=_t(_at(r, 4)), load=_fmt(load), origin=ref["g30"], dest=_t(_at(r, 6)), vno=_t(_at(r, 7)),
                    n1=_t(_at(r, 8)), n2=_t(_at(r, 9)))
         c = ref["byname"].get(_k(row["dest"]))
@@ -1579,13 +1576,13 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
                          f"{' …' if len(info['nodest']) > 15 else ''}) — รถเหล่านี้ไม่อยู่ในไฟล์และแผน TMS "
                          "ถ้ามีงานแล้ว ให้ใส่ปลายทางในตารางแล้วอัพใหม่")
     else:
-        # Got 2026-12-22 "ตัดการเลือกรอบงานและเวลาออก เหลือไว้ให้เลือกวันที่พอ": รอบ / เวลาโหลด มาจากข้อมูลเอง
-        # (งานโอน = ตารางงานโอน, B100 = ชีต Data_All) ไม่รับจากหน้าเว็บแล้ว (รับพารามิเตอร์ไว้เฉยๆ ให้หน้าเว็บเก่ายังเรียกได้)
         validate_date(d)
-        rnd = "1"
-    hm = DEFAULT_TIME
+        rnd = re.sub(r"\D", "", str_(rnd)) or "1"
+    # Got 2026-12-22: งานโอน เลือกวันที่ + รอบ (เวลาโหลด / เวลาถึง ตามตารางงานโอน ไม่มีในตาราง = 08:00)
+    # / B100 เหมือนเดิม (วันที่ + รอบ + เวลาโหลดที่เลือก)
+    hm = (_hm(hm) or DEFAULT_TIME) if kind == "b100" else DEFAULT_TIME
     ref = _ref_for_build(user, sh, notes)
-    out = {"kind": kind, "date": d, "round": rnd, "time": "", "notes": notes, "src": src}
+    out = {"kind": kind, "date": d, "round": rnd, "time": hm if kind == "b100" else "", "notes": notes, "src": src}
     if kind in ("transfer", "station"):
         z30, z30at = _load("z30")
         z30 = z30 or []
@@ -1617,9 +1614,6 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
             b100, src["b100"] = b100_rows_for(b100, d), "ทดสอบ"
         rows = build_b100(ref, b100, d, rnd, hm)
     out["rows"], out["sum"] = rows, _summary(rows)
-    if kind != "station":
-        rs = {r["round"] for r in rows if r.get("round")}
-        out["round"] = rs.pop() if len(rs) == 1 else ("" if rs else "1")   # หลายรอบในชุดเดียว = ไม่ใส่รอบในชื่อไฟล์
     if kind != "transfer":
         w, skipped = build_tms(ref, rows)
         out["tms"] = {"rows": w, "skipped": skipped}
