@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 
 from . import config, db
 from .jobs import _date as any_date
+from .ods import is_ods, ods_to_xlsx
 from .jobs import _decode, _hnorm, plate_norm
 from .service import TZ, AppError, now_, str_, validate_date
 from .sheets import Sheets, SheetsError
@@ -465,6 +466,8 @@ def upload_files(user, files, sh=None):
         total += len(raw)
         if total > MAX_UPLOAD:
             raise AppError("ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์")
+        if is_ods(raw):                # Got 2026-12-22 "ได้ทั้ง .ods และ .xlsx ด้วย" -> แปลงเป็น .xlsx แล้วอ่านแบบเดิม
+            raw = ods_to_xlsx(raw)
         kind, rows, full = parse_zoile_xlsx(raw)
         if kind:
             found.setdefault(kind, []).extend(rows)
@@ -909,7 +912,7 @@ def parse_pump_xlsx(raw, name):
 # Got 2026-12-22: งานโอนใช้ "ถึงจุดโหลด / ถึงปลายทาง / เบอร์รถ" ตามตาราง จับคู่ด้วย คลังปลายทาง + เบอร์รถ / ไม่ตรง = เหลืองให้เช็ค
 # หน้าตาตาราง: หลายหัวข้อ "โหลด TOP (ศรีราชา)_(งานโอน) 23/12/2026" แต่ละหัวข้อมีหัวตาราง
 # ลำดับ/No | ถึงจุดโหลด | ถึงปลายทาง | เบอร์รถ/เบอร์ | ปลายทาง ("KK ขอนแก่น น้ำมันด่วน รอบ 2") | ชื่อพนักงานขับรถ
-TSCHED_COLS = {"seq": ("ลำดับ", "NO", "ลำดับที่"), "tload": ("ถึงจุดโหลด", "เวลาถึงจุดโหลด"),
+TSCHED_COLS = {"nd": ("คนขับ", "จำนวนคนขับ"), "seq": ("ลำดับ", "NO", "ลำดับที่"), "tload": ("ถึงจุดโหลด", "เวลาถึงจุดโหลด"),
                "tdest": ("ถึงปลายทาง", "เวลาถึงปลายทาง", "ถึงคลังปลายทาง"), "vno": ("เบอร์รถ", "เบอร์"),
                "dest": ("ปลายทาง", "คลังปลายทาง"), "names": ("ชื่อพนักงานขับรถ", "ชื่อพขร", "พนักงานขับรถ")}
 TSCHED_DATE_RE = re.compile(r"(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{2,4})")
@@ -946,10 +949,10 @@ def parse_tsched(rows, d=""):
             col = hc
             continue
         text = " ".join(cells)
-        if len(cells) <= 2 and text.startswith("โหลด"):       # หัวข้อคลังโหลด (เซลล์รวมทั้งแถว)
+        if len(cells) <= 2 and "โหลด" in text[:20] and not _tsched_header(r):   # หัวข้อคลังโหลด (เซลล์รวมทั้งแถว)
             m = TSCHED_DATE_RE.search(text)
             sec = re.sub(r"\s+", " ", (text[:m.start()] if m else text).replace("_(งานโอน)", " ").replace("(งานโอน)", " ")).strip(" _-")
-            sec = re.sub(r"^โหลด\s*", "", sec)
+            sec = re.sub(r"^โหลด\s*", "", sec).replace(" โหลด ", " ").strip()      # "(งานปั๊ม) โหลด TOP_SR" -> "(งานปั๊ม) TOP_SR"
             continue
         if not col:
             continue
@@ -967,7 +970,8 @@ def parse_tsched(rows, d=""):
                     "tload": _fmt(tl), "tdest": _fmt(td), "code": (m[1].upper() if m else ""),
                     "dname": (m[2] if m and m[2] else re.split(r"\s+", dest)[0] if dest else ""),
                     "round": rm[1] if rm else "", "dest": dest[:200],
-                    "names": _t(_at(r, col["names"]))[:100] if "names" in col else "", "row": i + 1})
+                    "names": _t(_at(r, col["names"]))[:100] if "names" in col else "", "row": i + 1,
+                    "nd": (re.search(r"(\d)\s*คน", _t(_at(r, col["nd"]))) or [None, ""])[1] if "nd" in col else ""})
     return out, dates
 
 

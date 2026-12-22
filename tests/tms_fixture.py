@@ -215,3 +215,49 @@ def tsched_xlsx():
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def tsched_ods(doctype=False):
+    """ตารางงานโอนแบบไฟล์ .ods (LibreOffice) — ข้อมูลเดียวกับ tsched_xlsx: เซลล์วันที่จริง / ข้อความ / เว้นวรรคแบบ <text:s/>
+    / คอลัมน์ว่างซ้ำ (number-columns-repeated) / แถวว่างซ้ำ / เซลล์รวม (covered) / คอลัมน์ "คนขับ" (ขับ 2 คน)"""
+    import zipfile
+
+    def c(v=None, kind="string"):
+        if v is None:
+            return '<table:table-cell table:number-columns-repeated="3"/>'
+        if kind == "float":
+            return f'<table:table-cell office:value-type="float" office:value="{v}"><text:p>{v}</text:p></table:table-cell>'
+        if kind == "date":
+            return f'<table:table-cell office:value-type="date" office:date-value="{v}"><text:p>{v}</text:p></table:table-cell>'
+        return f'<table:table-cell office:value-type="string"><text:p>{v}</text:p></table:table-cell>'
+
+    def row(*cells, rep=1):
+        a = f' table:number-rows-repeated="{rep}"' if rep > 1 else ""
+        return f"<table:table-row{a}>{''.join(cells)}</table:table-row>"
+    head = row(*[c(x) for x in ("ลำดับ", "ถึงจุดโหลด", "ถึงปลายทาง", "เบอร์รถ", "ปลายทาง", "คนขับ", "ชื่อพนักงานขับรถ")])
+    rows = [
+        row('<table:table-cell table:number-columns-spanned="7" office:value-type="string"><text:p>โหลด TOP (ศรีราชา)_(งานโอน) 22/12/2026 </text:p></table:table-cell>',
+            '<table:covered-table-cell table:number-columns-repeated="6"/>'),
+        head,
+        row(c(1, "float"), c("22/12/2026 9:00"), c("2026-12-22T17:00:00", "date"), c(639, "float"),
+            '<table:table-cell office:value-type="string"><text:p>PC<text:s text:c="2"/>ปักธงชัย<text:s/>น้ำมันด่วน</text:p></table:table-cell>',
+            c("ขับ 2 คน"), c("ทดสอบ + ทดสอบ"), c()),
+        row(c(2, "float"), c("22/12/2026 6:00"), c("23/12/2026 00:00"), c(155, "float"), c("PL  พิษณุโลก  น้ำมันด่วน"), c("ขับ 1 คน"), c("บุญ 1")),
+        row(rep=3),
+        row(c("โหลด PP_TOP (สระบุรี)_(งานโอน) 22/12/2026")),
+        head,
+        row(c(1, "float"), c("2026-12-22T10:00:00", "date"), c("22/12/2026 23:30"), c(130, "float"),
+            c("KK  ขอนแก่น  น้ำมันด่วน  รอบ 2"), c("ขับ 1 คน"), c("หก 1")),
+        row(rep=1048000),
+    ]
+    dt = '<!DOCTYPE x [<!ENTITY a "aaaa">]>' if doctype else ""
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>' + dt +
+           '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+           'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">'
+           '<office:body><office:spreadsheet><table:table table:name="Sheet1">' + "".join(rows) +
+           "</table:table></office:spreadsheet></office:body></office:document-content>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet", compress_type=zipfile.ZIP_STORED)
+        z.writestr("content.xml", xml)
+    return buf.getvalue()

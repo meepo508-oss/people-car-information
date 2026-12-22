@@ -1834,3 +1834,27 @@ def test_tms_transfer_schedule(client, monkeypatch):
     # วันอื่นที่ไม่มีในตาราง = ใช้เวลาที่ตั้ง + แจ้ง
     r2 = call(client, "tmsBuild", "transfer", "2026-12-23", "1", "08:00").get_json()["result"]
     assert any("ไม่มีงานวันที่โหลด" in n and "ตารางงานโอน" in n for n in r2["notes"])
+
+
+def test_tms_ods_upload(client, monkeypatch):
+    """Got 2026-12-22 "ได้ทั้ง .ods และ .xlsx ด้วย": ไฟล์ .ods แปลงเป็น .xlsx แล้วอ่านแบบเดิม ผลเหมือนไฟล์ .xlsx"""
+    import base64
+    from app import ods, tms
+    from tests import tms_fixture as F
+    monkeypatch.setenv("TMS_USERS", "admin")
+    tms_patch(monkeypatch, F.plan_book(), None, FakeSheets([]))
+    login(client)
+    raw = F.tsched_ods()
+    assert ods.is_ods(raw) and not ods.is_ods(F.tsched_xlsx()) and not ods.is_ods(b"hello")
+    name, rows = ods.ods_sheets(raw)[0]
+    assert name == "Sheet1" and len(rows) == 10 and rows[0][0].startswith("โหลด TOP") and rows[2][4] == "PC  ปักธงชัย น้ำมันด่วน"
+    info, items, _ = tms.parse_tsched_xlsx(ods.ods_to_xlsx(raw), "Untitled 1.ods")
+    assert [(x["vno"], x["code"], x["dname"], x["round"], x["tload"], x["tdest"], x["nd"]) for x in items] == [
+        ("639", "PC", "ปักธงชัย", "", "2026-12-22 09:00", "2026-12-22 17:00", "2"),
+        ("155", "PL", "พิษณุโลก", "", "2026-12-22 06:00", "2026-12-23 00:00", "1"),
+        ("130", "KK", "ขอนแก่น", "2", "2026-12-22 10:00", "2026-12-22 23:30", "1")]
+    b64 = lambda r: base64.b64encode(r).decode()  # noqa: E731
+    st = call(client, "tmsUpload", [{"name": "Untitled 1.ods", "data": b64(raw)}]).get_json()["result"]
+    assert st["tsched"]["n"] == 3 and st["tsched"]["files"] == ["Untitled 1.ods"]
+    bad = call(client, "tmsUpload", [{"name": "x.ods", "data": b64(F.tsched_ods(doctype=True))}]).get_json()
+    assert not bad["ok"] and "ไม่รองรับ" in bad["error"]

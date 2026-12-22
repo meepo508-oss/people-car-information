@@ -4751,7 +4751,7 @@ function tmsRenderHome() {
   if (s.sheetUrl) $('tmsSheet').href = s.sheetUrl;
   if (s.storeUrl) { $('tmsStore').href = s.storeUrl; $('tmsStore').classList.remove('hidden'); }
 }
-const TMS_ACCEPT = '.xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const TMS_ACCEPT = '.xlsx,.xlsm,.ods,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.oasis.opendocument.spreadsheet';
 /** งานปั๊ม 3 ขั้น (Got 2026-12-22 "แบ่งเป็น 3 แถบ อัพงานสถานี(งานปั๊ม) Zoil30"): ① ตารางปั๊ม ② ZOILE30 ③ สร้างงาน */
 const tmsStep = (n, title, state, body) => `<div class="tms-step ${state}"><div class="tms-sh"><span class="tms-sn">${n}</span><b>${title}</b></div>${body}</div>`;
 const tmsStepUp = (want, label) => `<label class="btn primary jfile tms-up">📂 ${label}<input type="file" class="tms-file" data-want="${want}" accept="${TMS_ACCEPT}" multiple></label>`;
@@ -4791,7 +4791,7 @@ function tmsRenderSetup() {
       `<div class="tms-data">${ts ? tmsLine(tsOff ? 'warn' : 'ok', `${tmsN(ts.n)} คัน`, `วันที่โหลด ${(ts.dates || []).map(thDate).join(', ') || '-'}${tsOff ? `<br><b class="tms-bad">ไม่มีวันที่ ${thDate(f.d)} ที่จะสร้าง — จะใช้เวลาที่ตั้งแทน</b>` : ''}<br><span class="muted">${tmsFrom(ts)}</span>`)
         : tmsLine('warn', 'ยังไม่ได้อัพ', 'ไม่บังคับ · ไม่มี = เวลาโหลดใช้ตามที่ตั้ง / เวลาถึงใช้เวลามาตรฐาน')}</div>
        <div class="tms-row">${tmsStepUp('tsched', ts ? 'อัพตารางงานโอนใหม่' : 'อัพไฟล์ตารางงานโอน')}</div>
-       <div class="muted tms-hint">ไฟล์ Excel ตาราง "โหลด … (งานโอน)" · ใช้ ถึงจุดโหลด / ถึงปลายทาง ตามตาราง จับคู่ด้วย คลังปลายทาง + เบอร์รถ · ไม่ตรง / ไม่เจอ = ขึ้นเหลืองให้เช็ค</div>`);
+       <div class="muted tms-hint">ไฟล์ .xlsx หรือ .ods ตาราง "โหลด … (งานโอน)" · ใช้ ถึงจุดโหลด / ถึงปลายทาง ตามตาราง จับคู่ด้วย คลังปลายทาง + เบอร์รถ · ไม่ตรง / ไม่เจอ = ขึ้นเหลืองให้เช็ค</div>`);
     const s3 = tmsStep(4, 'สร้างงาน', R ? (R.sum.bad ? 'warn' : 'ok') : ready ? 'todo' : 'wait',
       `<div class="tms-data">${R ? tmsLine(R.sum.bad ? 'warn' : 'ok', `${thDate(R.date)} รอบ ${esc(R.round)}`, `${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ' · พร้อมใช้'} · ดูผลด้านล่าง`)
         : ready ? tmsLine('ok', 'พร้อมสร้าง', `ครบทั้ง 2 ไฟล์แล้ว · เลือกวันที่ / รอบ${ts ? '' : ' / เวลาโหลด'} แล้วกดสร้าง`) : tmsLine('bad', 'ยังสร้างไม่ได้', `ต้องอัพ${!z12 ? ' ① ZOILE12' : ''}${!z12 && !z30 ? ' และ' : ''}${!z30 ? ' ② ZOILE30' : ''} ก่อน`)}</div>
@@ -4837,8 +4837,8 @@ function tmsReadForm() {
   return f;
 }
 async function tmsUpload(list, want) {
-  const fs = [...(list || [])].filter((f) => /\.xls[xm]$/i.test(f.name));
-  if (!fs.length) { if (list && list.length) toast('รองรับเฉพาะไฟล์ Excel (.xlsx)', true); return; }
+  const fs = [...(list || [])].filter((f) => /\.(xls[xm]|ods)$/i.test(f.name));
+  if (!fs.length) { if (list && list.length) toast('รองรับเฉพาะไฟล์ .xlsx (Excel) หรือ .ods (LibreOffice)', true); return; }
   if (fs.reduce((a, f) => a + f.size, 0) > 3 * 1024 * 1024) return toast('ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์', true);
   if (TMS.busy) return;
   TMS.busy = true; loading(true, 'กำลังอ่านไฟล์…');
