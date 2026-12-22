@@ -5,9 +5,10 @@ Got 2026-12-22 ส่งตารางงานโอนมาเป็น "Unt
 ใช้แค่ไลบรารีมาตรฐาน (zipfile + xml) ไม่ต้องติดตั้งเพิ่ม / กันไฟล์ใหญ่ผิดปกติและ XML ที่มี DOCTYPE"""
 import io
 import re
-import zipfile
 import xml.etree.ElementTree as ET
-from datetime import datetime, time as dtime
+import zipfile
+from datetime import datetime
+from datetime import time as dtime
 
 from .service import AppError
 
@@ -22,7 +23,7 @@ TX = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 
 def is_ods(raw):
     """ไฟล์ .ods = zip ที่ไฟล์แรกชื่อ mimetype และเป็นสเปรดชีต OpenDocument"""
-    if not raw[:2] == b"PK":
+    if raw[:2] != b"PK":
         return False
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -31,28 +32,29 @@ def is_ods(raw):
         return False
 
 
+def _walk(e, out):
+    if e.text:
+        out.append(e.text)
+    for c in e:
+        if c.tag == TX + "s":
+            out.append(" " * int(c.get(TX + "c", "1") or 1))
+        elif c.tag == TX + "tab":
+            out.append("\t")
+        elif c.tag == TX + "line-break":
+            out.append("\n")
+        else:
+            _walk(c, out)
+        if c.tail:
+            out.append(c.tail)
+
+
 def _text(cell):
     """ข้อความในเซลล์ (หลายบรรทัด = ขึ้นบรรทัดใหม่, <text:s/> = เว้นวรรค, <text:tab/> = แท็บ)"""
     lines = []
     for p in cell.iter():
         if p.tag in (TX + "p", TX + "h"):
             out = []
-
-            def walk(e):
-                if e.text:
-                    out.append(e.text)
-                for c in e:
-                    if c.tag == TX + "s":
-                        out.append(" " * int(c.get(TX + "c", "1") or 1))
-                    elif c.tag == TX + "tab":
-                        out.append("\t")
-                    elif c.tag == TX + "line-break":
-                        out.append("\n")
-                    else:
-                        walk(c)
-                    if c.tail:
-                        out.append(c.tail)
-            walk(p)
+            _walk(p, out)
             lines.append("".join(out))
     return "\n".join(lines)
 
