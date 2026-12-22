@@ -623,7 +623,7 @@ def state(user):
     return {"ref": meta("ref"), "z12": meta("z12"), "z30": meta("z30"), "pump": meta("pump"),
             "today": datetime.now(TZ).strftime("%Y-%m-%d"),
             "sheetUrl": f"https://docs.google.com/spreadsheets/d/{config.PLAN_SHEET_ID}/edit",
-            "sa": config.service_account_email(),
+            "sa": config.service_account_email(), "heads": HEADERS,
             "storeUrl": f"https://docs.google.com/spreadsheets/d/{config.TMS_STORE_SHEET_ID}/edit" if config.TMS_STORE_SHEET_ID else ""}
 
 

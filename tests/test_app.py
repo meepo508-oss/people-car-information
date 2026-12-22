@@ -1708,6 +1708,13 @@ def test_tms_archive_uploads(client, monkeypatch):
     assert tms.upload_files("admin", [files[1]])["archive"] is None
     login(client)
     assert b'id="tmsPull"' not in client.get("/").data and not call(client, "tmsPullZoile").get_json()["ok"]
+    # หัวตารางในหน้าเว็บ = หัวตารางไฟล์ Excel (27 คอลัมน์) ทั้งที่ส่งใน tmsState และค่าสำรองใน _app.html
+    import json as _json
+    import re as _re
+    assert call(client, "tmsState").get_json()["result"]["heads"] == tms.HEADERS
+    js = open(os.path.join(os.path.dirname(__file__), "..", "templates", "_app.html"), encoding="utf-8").read()
+    m = _re.search(r"const TMS_HEAD = (\[.*?\]);", js, _re.S)
+    assert _json.loads(m[1].replace("'", '"')) == tms.HEADERS
 
 
 def test_tms_helpers():

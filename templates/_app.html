@@ -4680,6 +4680,12 @@ function bindRoute() {
 const TMS = { st: null, kind: null, res: {}, view: { station: 'rows', b100: 'rows' }, ov: {}, off: {}, only: false, busy: false, opened: false, form: {} };
 const TMS_KIND = { transfer: 'โอนคลัง', station: 'ปั๊ม (สถานี)', b100: 'B100' };
 const TMS_CAT = { transfer: '🚚 งานโอน', station: '⛽ งานปั๊ม', b100: '🌿 งาน B100' };
+const TMS_TYPE = { transfer: 'โอนคลัง', station: 'สถานี', b100: 'B100' };
+// หัวตารางไฟล์งานขนส่ง (ตรงกับ tms.HEADERS ฝั่งเซิร์ฟเวอร์ ซึ่งส่งมาใน tmsState.heads)
+const TMS_HEAD = ['ประเภทงาน', 'รอบงาน', 'Reference No.', 'วันที่เวลาโหลด (Planned)', 'ต้นทาง', 'วันที่เวลาจัดส่ง (Planned)',
+  'ลำดับปลายทาง', 'รหัสปลายทาง', 'ปลายทาง', 'คลังรับผิดชอบ', 'เบอร์รถ', 'ทะเบียนหัว', 'ทะเบียนหาง',
+  'ชื่อพขร. 1', 'ชื่อพขร. 2', 'รหัสพขร. 1', 'รหัสพขร. 2', 'เบอร์โทรพขร. 1', 'เบอร์โทรพขร. 2', 'จำนวนพขร.',
+  'DIESEL', 'DIESEL B20', 'GASOHOL E20', 'GASOHOL 91', 'GASOHOL 95', 'ULG', 'รวมยอดขน'];
 const TMS_FILE = { transfer: 'งานขนส่งโอนคลัง', station: 'งานขนส่งสถานี', b100: 'งานขนส่งB100' };
 const tmsDt = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : '');
 const tmsN = (n) => (n == null || n === '' ? '' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 3 }));
@@ -4731,8 +4737,6 @@ function tmsRenderHome() {
   if (s.storeUrl) { $('tmsStore').href = s.storeUrl; $('tmsStore').classList.remove('hidden'); }
 }
 const TMS_ACCEPT = '.xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const tmsUploader = (label, hint) => `<div class="tms-row"><label class="btn primary jfile tms-up">📂 ${label}<input type="file" class="tms-file" multiple accept="${TMS_ACCEPT}"></label></div>
-  <div class="muted tms-hint">${hint}</div>`;
 /** งานปั๊ม 3 ขั้น (Got 2026-12-22 "แบ่งเป็น 3 แถบ อัพงานสถานี(งานปั๊ม) Zoil30"): ① ตารางปั๊ม ② ZOILE30 ③ สร้างงาน */
 const tmsStep = (n, title, state, body) => `<div class="tms-step ${state}"><div class="tms-sh"><span class="tms-sn">${n}</span><b>${title}</b></div>${body}</div>`;
 const tmsStepUp = (want, label) => `<label class="btn primary jfile tms-up">📂 ${label}<input type="file" class="tms-file" data-want="${want}" accept="${TMS_ACCEPT}"></label>`;
@@ -4753,9 +4757,29 @@ function tmsRenderSetup() {
   };
   let html = '';
   if (k === 'transfer') {
-    const f = tmsForm(k);
-    html = tmsDateRow(f, k) + `<div class="tms-data">${z12 ? tmsLine(z12.n ? 'ok' : 'warn', 'ZOILE12', `${tmsN(z12.n)} แถว · ${tmsN(z12.ships)} Shipment · ${tmsFrom(z12)}`) : tmsLine('bad', 'ZOILE12', 'ยังไม่มี')}${z30line(f.d)}</div>`
-      + tmsUploader('อัพไฟล์ ZOILE12 / ZOILE30', 'เลือกได้ 2 ไฟล์พร้อมกัน / ลากไฟล์มาวางตรงนี้ · ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน · <b>อัพใหม่ = แทนของเดิม</b> (ยอดไม่เบิ้ล) · ข้อมูลทั้งไฟล์เก็บลงชีตเก็บไฟล์ให้ทุกครั้ง');
+    // งานโอน 3 ขั้น (Got 2026-12-22 "งานโอนด้วยนะ"): ① ZOILE12 ② ZOILE30 ③ วันที่ / รอบ / เวลาโหลด แล้วสร้างงาน
+    const f = tmsForm(k), R = TMS.res.transfer, ready = !!(z12 && z30);
+    const off = z30 && f.d && z30.dates && z30.dates.length && (f.d < z30.dates[0] || f.d > z30.dates[1]);
+    const s1 = tmsStep(1, 'อัพ ZOILE12', z12 ? (z12.n ? 'ok' : 'warn') : 'todo',
+      `<div class="tms-data">${z12 ? tmsLine(z12.n ? 'ok' : 'warn', `${tmsN(z12.ships)} Shipment`, `${tmsN(z12.n)} แถว<br><span class="muted">${tmsFrom(z12)}</span>`) : tmsLine('bad', 'ยังไม่ได้อัพ', '')}</div>
+       <div class="tms-row">${tmsStepUp('z12', z12 ? 'อัพ ZOILE12 ใหม่' : 'อัพไฟล์ ZOILE12')}</div>
+       <div class="muted tms-hint">ไฟล์ PO / Shipment จาก SAP · ใช้หารถ (Vehicle Name) ของแต่ละ Shipment · อัพใหม่ = แทนของเดิม</div>`);
+    const s2 = tmsStep(2, 'อัพ ZOILE30', z30 ? (off || !z30.n ? 'warn' : 'ok') : 'todo',
+      `<div class="tms-data">${z30 ? tmsLine(!z30.n || off ? 'warn' : 'ok', `${tmsN(z30.refs)} Reference`,
+        `${tmsN(z30.n)} แถว${dts(z30) ? ' · วันที่โหลดในไฟล์ ' + dts(z30) : ''}${off ? `<br><b class="tms-bad">ไม่ตรงกับวันที่โหลด ${thDate(f.d)} ในขั้นที่ 3</b>` : ''}<br><span class="muted">${tmsFrom(z30)}</span>`)
+        : tmsLine('bad', 'ยังไม่ได้อัพ', '')}</div>
+       <div class="tms-row">${tmsStepUp('z30', z30 ? 'อัพ ZOILE30 ใหม่' : 'อัพไฟล์ ZOILE30')}</div>
+       <div class="muted tms-hint">ไฟล์ Delivery จาก SAP · ใช้หา Reference No. / ต้นทาง / ยอดขน · อัพใหม่ = แทนของเดิม (ยอดไม่เบิ้ล)</div>`);
+    const s3 = tmsStep(3, 'สร้างงาน', R ? (R.sum.bad ? 'warn' : 'ok') : ready ? 'todo' : 'wait',
+      `<div class="tms-data">${R ? tmsLine(R.sum.bad ? 'warn' : 'ok', `${thDate(R.date)} รอบ ${esc(R.round)}`, `${tmsN(R.sum.trips)} เที่ยว${R.sum.bad ? ` · <span class="tms-bad">${R.sum.bad} แถวต้องแก้</span>` : ' · พร้อมใช้'} · ดูผลด้านล่าง`)
+        : ready ? tmsLine('ok', 'พร้อมสร้าง', 'ครบทั้ง 2 ไฟล์แล้ว · เลือกวันที่ / รอบ / เวลาโหลด แล้วกดสร้าง') : tmsLine('bad', 'ยังสร้างไม่ได้', `ต้องอัพ${!z12 ? ' ① ZOILE12' : ''}${!z12 && !z30 ? ' และ' : ''}${!z30 ? ' ② ZOILE30' : ''} ก่อน`)}</div>
+       <div class="tms-row tms-form tms-f3">
+         <label>วันที่โหลด <input type="date" id="tmsDate" value="${esc(f.d)}"></label>
+         <button type="button" class="btn sm" data-tmsday="0">วันนี้</button><button type="button" class="btn sm" data-tmsday="1">พรุ่งนี้</button></div>
+       <div class="tms-row tms-form tms-f3"><span class="muted">รอบงาน</span><div class="rt-seg" id="tmsRound">${['1', '2'].map((r) => `<button type="button" data-r="${r}"${f.r === r ? ' class="on"' : ''}>รอบ ${r}</button>`).join('')}</div>
+         <label>เวลาโหลด <input type="time" id="tmsTime" value="${esc(f.t)}"></label></div>
+       <div class="tms-row"><button type="button" class="btn primary tms-up" id="tmsBuild"${ready ? '' : ' disabled'}>⚙️ ${R ? 'สร้างงานโอนใหม่' : 'สร้างงานโอน'}</button></div>`);
+    html = `<div class="tms-steps">${s1}${s2}${s3}</div><div class="muted tms-hint">ลากไฟล์มาวางตรงไหนก็ได้ในกล่องนี้ (ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน เลือก 2 ไฟล์พร้อมกันได้) · ข้อมูลทั้งไฟล์เก็บลงชีตเก็บไฟล์ให้ทุกครั้ง</div>`;
   } else if (k === 'station') {
     const off = p && z30 && z30.dates && z30.dates.length && (p.date < z30.dates[0] || p.date > z30.dates[1]);
     const R = TMS.res.station, ready = !!(p && z30);
@@ -4877,32 +4901,39 @@ function tmsKindHtml(k) {
   const st = k === 'station';
   const nInc = rows.filter((r) => !TMS.off[r.trip]).length;
   const show = TMS.only ? rows.filter((r) => tmsLevel(r)) : rows;
+  // หัวตาราง = 27 คอลัมน์เดียวกับไฟล์ Excel / แท็บ Upload ของชีต Planning ทุกหมวด (Got 2026-12-22 "หัวตาราง หัวข้อแต่ละอย่าง ให้ตรงกัน")
+  const heads = (TMS.st && TMS.st.heads) || TMS_HEAD;
+  const qn = (v) => (v ? tmsN(v) : '');
   let lastTrip = null;
   const body = show.map((r) => {
     const off = !!TMS.off[r.trip], first = r.trip !== lastTrip; lastTrip = r.trip;
-    const lv = tmsLevel(r);
+    const lv = tmsLevel(r), q = (r.q || []).concat([0, 0, 0, 0, 0, 0]).slice(0, 6);
     const msgs = Object.values(r.iss || {}).map((x) => `<div class="${x[0] === 'bad' ? 'tms-bad' : 'tms-warn'}">${x[0] === 'bad' ? '✕' : '!'} ${esc(x[1])}</div>`).join('');
     const code = st && r.okey ? `<input class="tms-code" data-okey="${esc(r.okey)}" value="${esc(r.code)}" placeholder="รหัส" aria-label="รหัสปลายทาง ${esc(r.pname || '')}">` : esc(r.code);
+    const pump = st && (r.pname || r.pump) ? `<div class="tms-pn">ตารางปั๊ม: ${esc(r.pump || '')}${r.pname ? ' · ' + esc(r.pname) : ''}</div>` : '';
     return `<tr class="${first ? 'tg ' : ''}${off ? 'off ' : ''}${lv ? 'l' + lv : ''}">
       <td class="ck">${first ? `<input type="checkbox" data-trip="${esc(r.trip)}"${off ? '' : ' checked'} title="รวมเที่ยวนี้ในไฟล์ / TMS">` : ''}</td>
       <td class="num">${first ? r.tripNo : ''}</td>
-      ${tmsCell(r, 'ref', esc(r.ref) || (st ? '<span class="muted">-</span>' : ''))}
-      ${st ? `<td class="muted">${first ? esc(r.pump || '') : ''}${r.pname ? `<div class="tms-pn">${esc(r.pname)}</div>` : ''}</td>` : ''}
-      ${tmsCell(r, 'origin', esc(r.origin))}
+      <td>${esc(r.type || TMS_TYPE[k])}</td><td class="num">${esc(r.round || R.round)}</td>
+      ${tmsCell(r, 'ref', esc(r.ref) || '<span class="muted">-</span>')}
       ${tmsCell(r, 'load', tmsDt(r.load))}
+      ${tmsCell(r, 'origin', esc(r.origin))}
       ${tmsCell(r, 'deliver', tmsDt(r.deliver) + (r.dsrc && r.dsrc !== '+2:45' ? `<div class="tms-pn">${esc(r.dsrc)}</div>` : ''))}
       <td class="num">${r.seq}</td>
       ${tmsCell(r, 'code', code)}
-      ${tmsCell(r, 'dest', esc(r.dest))}
+      ${tmsCell(r, 'dest', esc(r.dest) + pump)}
       <td>${esc(r.depot)}</td>
       ${tmsCell(r, 'vno', esc(r.vno), 'num')}
-      ${tmsCell(r, 'head', `${esc(r.head)}${r.tail ? ' / ' + esc(r.tail) : ''}`)}
-      ${tmsCell(r, 'n1', `${esc(r.n1)}${r.c1 ? ` <span class="muted">${esc(r.c1)}</span>` : ''}`)}
-      ${tmsCell(r, 'n2', `${esc(r.n2)}${r.c2 ? ` <span class="muted">${esc(r.c2)}</span>` : ''}`)}
+      ${tmsCell(r, 'head', esc(r.head))}<td>${esc(r.tail || '')}</td>
+      ${tmsCell(r, 'n1', esc(r.n1))}${tmsCell(r, 'n2', esc(r.n2))}
+      <td>${esc(r.c1 || '')}</td><td>${esc(r.c2 || '')}</td><td>${esc(r.p1 || '')}</td><td>${esc(r.p2 || '')}</td>
+      <td class="num">${r.nd === '' || r.nd == null ? '' : esc(r.nd)}</td>
+      ${q.map((x) => `<td class="num">${qn(x)}</td>`).join('')}
       ${tmsCell(r, 'total', tmsN(r.total), 'num')}
       <td class="tms-msg">${msgs}</td></tr>`;
   }).join('');
   const nBad = rows.filter((r) => tmsLevel(r) === 'bad').length, nWarn = rows.filter((r) => tmsLevel(r) === 'warn').length;
+  const numH = new Set([1, 6, 10, 19, 20, 21, 22, 23, 24, 25, 26]);
   return `<div class="tms-bar">
       <button type="button" class="btn primary" data-tsend="${k}"${nInc ? '' : ' disabled'} title="สร้างไฟล์แล้วเปิดแท็บอัพงาน เติมสถานะรถ/คนให้ (กดบันทึกในแท็บนั้นอีกครั้ง)">📤 อัพงานเข้าแท็บอัพงาน</button>
       <button type="button" class="btn" data-txls="${k}"${nInc ? '' : ' disabled'}>⬇ ดาวน์โหลด Excel</button>
@@ -4910,10 +4941,10 @@ function tmsKindHtml(k) {
       <span class="grow"></span>
       ${nBad + nWarn ? `<label class="tms-only"><input type="checkbox" id="tmsOnly"${TMS.only ? ' checked' : ''}> เฉพาะแถวที่ต้องเช็ค (${nBad + nWarn})</label>` : ''}
     </div>
-    ${st ? '<div class="muted tms-hint">รหัสปั๊มหาจากชื่อในตารางปั๊ม (แท็บ List คอลัมน์ O) · <b>แก้รหัสในช่องได้</b> แล้วระบบหา Reference / ยอดขน / เวลาใหม่ให้ · เวลาส่งจุดแรก = "เวลาถึงปั๊ม" ในตาราง จุดถัดไป +2:45</div>' : ''}
+    <div class="muted tms-hint">หัวตารางเรียงเหมือนไฟล์ Excel ที่ดาวน์โหลด (27 คอลัมน์)${st ? ' · รหัสปั๊มหาจากชื่อในตารางปั๊ม (แท็บ List คอลัมน์ O) · <b>แก้รหัสในช่องได้</b> แล้วระบบหา Reference / ยอดขน / เวลาใหม่ให้ · เวลาส่งจุดแรก = "เวลาถึงปั๊ม" ในตาราง จุดถัดไป +2:45' : ''}</div>
     <div class="tscroll tms-tw"><table class="t tms-t"><thead><tr>
-      <th class="ck"><input type="checkbox" id="tmsAll"${nInc === rows.length ? ' checked' : ''} title="เลือก/ไม่เลือกทั้งหมด"></th><th class="num">เที่ยว</th><th>Reference No.</th>${st ? '<th>ตารางปั๊ม</th>' : ''}<th>ต้นทาง</th><th>โหลด</th><th>ส่ง</th><th class="num">ลำดับ</th><th>รหัส</th><th>ปลายทาง</th><th>คลัง</th><th class="num">เบอร์รถ</th><th>ทะเบียนหัว / หาง</th><th>พขร. 1</th><th>พขร. 2</th><th class="num">ยอดรวม</th><th>ต้องเช็ค</th>
-    </tr></thead><tbody>${body || '<tr><td colspan="17" class="muted">ไม่มีแถวที่ต้องเช็ค 🎉</td></tr>'}</tbody></table></div>`;
+      <th class="ck"><input type="checkbox" id="tmsAll"${nInc === rows.length ? ' checked' : ''} title="เลือก/ไม่เลือกทั้งหมด"></th><th class="num">เที่ยว</th>${heads.map((h, i) => `<th class="${numH.has(i) ? 'num' : ''}">${esc(h)}</th>`).join('')}<th>ต้องเช็ค</th>
+    </tr></thead><tbody>${body || `<tr><td colspan="${heads.length + 3}" class="muted">ไม่มีแถวที่ต้องเช็ค 🎉</td></tr>`}</tbody></table></div>`;
 }
 function tmsTmsHtml(rows) {
   const R = TMS.res[TMS.kind];
@@ -4930,7 +4961,7 @@ function tmsTmsHtml(rows) {
       <span class="muted tms-fn">ไฟล์ Depot_วัน-เดือน-ปี_เวลา.xlsx · 10 คอลัมน์ เป็นข้อความ · ${tmsN(rows.length)} จุด</span></div>
     <div class="muted tms-hint">1 Reference = 1 Trip · ลานจอด + โรงจ่ายต้นทาง (กฎใน List AN:AQ) → ปลายทาง (ปั๊ม = อยู่ 60 นาที / B100 = ลานจอด + จุดดัน) → จุดจบงาน · DIP = นาทีจากจุดก่อนหน้า · STAY = นาทีที่อยู่ในจุด</div>
     ${sk.length ? `<div class="tms-notes">${sk.map((s) => `<div>⚠️ ข้าม Trip ${esc(s[0])}: ${esc(s[2])}</div>`).join('')}</div>` : ''}
-    <div class="tscroll tms-tw"><table class="t tms-t"><thead><tr><th>TripName</th><th>LicenseNo</th><th class="num">Seq</th><th>WaypointName</th><th>ถึง</th><th>ออก</th><th class="num">DIP</th><th class="num">STAY</th></tr></thead>
+    <div class="tscroll tms-tw"><table class="t tms-t"><thead><tr><th>TripName</th><th>LicenseNo</th><th class="num">Sequence</th><th>WaypointName</th><th>PlanArrival (ถึง)</th><th>PlanDeparture (ออก)</th><th class="num">DIP_Min</th><th class="num">STAY_Min</th></tr></thead>
     <tbody>${body || '<tr><td colspan="8" class="muted">ไม่มี Trip (ต้องมี Reference No.)</td></tr>'}</tbody></table></div>`;
 }
 const tmsName = (k) => { const R = TMS.res[k]; return `${R.date}_${TMS_FILE[k]}_รอบ${R.round}.xlsx`; };
