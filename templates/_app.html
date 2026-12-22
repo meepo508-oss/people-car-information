@@ -4754,7 +4754,7 @@ function tmsRenderHome() {
 const TMS_ACCEPT = '.xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 /** งานปั๊ม 3 ขั้น (Got 2026-12-22 "แบ่งเป็น 3 แถบ อัพงานสถานี(งานปั๊ม) Zoil30"): ① ตารางปั๊ม ② ZOILE30 ③ สร้างงาน */
 const tmsStep = (n, title, state, body) => `<div class="tms-step ${state}"><div class="tms-sh"><span class="tms-sn">${n}</span><b>${title}</b></div>${body}</div>`;
-const tmsStepUp = (want, label) => `<label class="btn primary jfile tms-up">📂 ${label}<input type="file" class="tms-file" data-want="${want}" accept="${TMS_ACCEPT}"></label>`;
+const tmsStepUp = (want, label) => `<label class="btn primary jfile tms-up">📂 ${label}<input type="file" class="tms-file" data-want="${want}" accept="${TMS_ACCEPT}" multiple></label>`;
 const tmsDateRow = (f, k) => `<div class="tms-row tms-form">
     <label>วันที่โหลด <input type="date" id="tmsDate" value="${esc(f.d)}"></label>
     <button type="button" class="btn sm" data-tmsday="0">วันนี้</button><button type="button" class="btn sm" data-tmsday="1">พรุ่งนี้</button>

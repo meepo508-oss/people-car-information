@@ -1565,8 +1565,19 @@ def test_tms_build(client, monkeypatch):
     p = st["pump"]
     assert (p["date"], p["round"], p["trips"], p["drops"], p["vehicles"], p["nodest"], p["sheet"]) == (
         F.D, "1", 3, 6, 3, ["205", "163"], "PTC")
+    # Got 2026-12-22: เลือกตารางปั๊มได้หลายไฟล์ -> วัน+รอบเดียวกัน = รวมเป็นชุดเดียว (เที่ยวไม่ชนกันแม้ลำดับซ้ำ) / คนละวันหรือรอบ = ไม่รับ
     two = call(client, "tmsUpload", [{"name": "a.xlsx", "data": b64(F.pump_xlsx())}, {"name": "b.xlsx", "data": b64(F.pump_xlsx())}]).get_json()
-    assert not two["ok"] and "ทีละ 1 ไฟล์" in two["error"]
+    assert two["ok"], two
+    p2 = two["result"]["pump"]
+    assert (p2["trips"], p2["drops"], p2["files"], p2["name"]) == (6, 12, ["a.xlsx", "b.xlsx"], "a.xlsx + b.xlsx")
+    R2 = call(client, "tmsBuild", "station").get_json()["result"]["rows"]
+    assert len(R2) == 12 and len({x["okey"] for x in R2}) == 12 and len({x["trip"] for x in R2}) == 6
+    assert R2[6]["pump"] == "SR 1 (ไฟล์ 2)" and R2[0]["pump"] == "SR 1"
+    for bad2 in ([F.pump_xlsx(), F.pump_xlsx(title_date="23/12/2026")], [F.pump_xlsx(), F.pump_xlsx(rnd="2")]):
+        r2 = call(client, "tmsUpload", [{"name": f"{i}.xlsx", "data": b64(x)} for i, x in enumerate(bad2)]).get_json()
+        assert not r2["ok"] and "วันที่และรอบเดียวกัน" in r2["error"]
+    assert call(client, "tmsState").get_json()["result"]["pump"]["files"] == ["a.xlsx", "b.xlsx"]   # ไม่รับ = ของเดิมยังอยู่
+    call(client, "tmsUpload", [{"name": "ตารางปั๊ม.xlsx", "data": b64(F.pump_xlsx())}])
 
     r = call(client, "tmsBuild", "transfer", F.D, "1", "08:00").get_json()
     assert r["ok"], r

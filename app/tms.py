@@ -459,7 +459,7 @@ def upload_files(user, files, sh=None):
     _guard(user)
     if not isinstance(files, list) or not files:
         raise AppError("ยังไม่ได้เลือกไฟล์")
-    found, names, total, pump, raws = {}, {}, 0, None, {}
+    found, names, total, pumps, raws = {}, {}, 0, [], {}
     for f in files[:10]:
         name, raw = _decode(f)
         total += len(raw)
@@ -475,12 +475,11 @@ def upload_files(user, files, sh=None):
         if info is None:
             raise AppError(f'ไฟล์ "{name}" ไม่ใช่ ZOILE12 / ZOILE30 / ตารางจัดส่งงานปั๊ม '
                            "(ไม่พบหัวตาราง Shipment No. + Reference หรือ ลำดับ + เวลาถึงปั๊ม + ปลายทาง + เบอร์รถ)")
-        if pump:
-            raise AppError("อัพตารางงานปั๊มได้ทีละ 1 ไฟล์ (1 วัน 1 รอบ)")
         if not trips:
             raise AppError(f'ไฟล์ "{name}" ไม่มีแถวงานที่มีปลายทาง')
-        pump = (info, trips)
-        raws["pump"] = [(name, full)]
+        pumps.append((info, trips))
+        raws.setdefault("pump", []).append((name, full))
+    pump = _merge_pumps(pumps) if pumps else None
     _store_zoile(user, found, names, "ไฟล์")
     if pump:
         _save("pump", pump[1], pump[0], user)
@@ -490,6 +489,27 @@ def upload_files(user, files, sh=None):
 
 
 upload_zoile = upload_files
+
+
+def _merge_pumps(pumps):
+    """ตารางปั๊มหลายไฟล์ (Got 2026-12-22 "เลือกไฟล์ได้หลายไฟล์") = งานชุดเดียวกัน ต้องเป็นวันที่ + รอบเดียวกัน
+    เช่น แยกไฟล์ตามคลัง / จุดรับงาน -> รวมเที่ยวต่อกันตามลำดับไฟล์ / คนละวันหรือคนละรอบ = แจ้งให้อัพแยกครั้ง"""
+    if len(pumps) == 1:
+        return pumps[0]
+    keys = {(i["date"], i["round"]) for i, _ in pumps}
+    if len(keys) > 1:
+        lst = " / ".join(f'"{i["name"]}" = {thai_date(i["date"])} รอบ {i["round"]}' for i, _ in pumps)
+        raise AppError("ตารางปั๊มที่เลือกพร้อมกันต้องเป็นวันที่และรอบเดียวกัน (สร้างงานได้ครั้งละ 1 วัน 1 รอบ): " + lst)
+    info = dict(pumps[0][0])
+    trips = []
+    for n, (i, ts) in enumerate(pumps):
+        trips.extend({**t, "f": n + 1} if n else t for t in ts)
+    info.update(name=" + ".join(i["name"] for i, _ in pumps), files=[i["name"] for i, _ in pumps],
+                roundFound=any(i["roundFound"] for i, _ in pumps), trips=len(trips),
+                drops=sum(len(t["dests"]) for t in trips), vehicles=len({t["vno"] for t in trips if t["vno"]}),
+                nodest=[v for i, _ in pumps for v in i["nodest"]][:200],
+                sheet=", ".join(dict.fromkeys(i["sheet"] for i, _ in pumps)))
+    return info, trips
 
 
 # ===================== เก็บไฟล์ที่อัพลงชีต =====================
@@ -569,7 +589,7 @@ def archive_uploads(user, raws, found, pump, sh=None):
                 t, tw = _table(full)
                 if table:              # ไฟล์ชนิดเดียวกันหลายไฟล์: ต่อกัน ข้ามหัวกระดาษ + หัวตารางของไฟล์ถัดไป
                     hi = next((i for i, r in enumerate(t[:15]) if "SHIPMENTNO" in {_hnorm(x) for x in r}), None)
-                    t = t[hi + 1:] if hi is not None else t
+                    t = t[hi + 1:] if hi is not None else [[]] + t     # ตารางปั๊ม: ทั้งไฟล์ เว้น 1 แถวคั่น
                 table.extend(t)
                 w = max(w, tw)
             table = [(r + [""] * w)[:w] for r in table]
@@ -579,7 +599,8 @@ def archive_uploads(user, raws, found, pump, sh=None):
             tabs.append(title)
             if kind == "pump":
                 info = pump[0]
-                log.append([at, user, "ตารางจัดส่งงานปั๊ม", info["name"], info["trips"], info["date"], info["round"], title])
+                for name, _ in raws[kind]:
+                    log.append([at, user, "ตารางจัดส่งงานปั๊ม", name, info["trips"], info["date"], info["round"], title])
             else:
                 rows = found.get(kind) or []
                 ds = sorted({r[ZI["pdate"]] for r in rows if r[ZI["pdate"]]}) if kind == "z30" else []
@@ -990,6 +1011,11 @@ def _guess_by_vehicle(ref, idx, vno, claimed):
     return b.upper()
 
 
+def _pk(p):
+    """คีย์ของ 1 แถวในตารางปั๊ม = คลัง|ลำดับ (อัพหลายไฟล์พร้อมกัน: ไฟล์ที่ 2 ขึ้นไปต่อท้าย #ลำดับไฟล์ กันลำดับซ้ำกัน)"""
+    return f"{p['depot']}|{p['seq']}" + (f"#{p['f']}" if p.get("f") else "")
+
+
 def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
     """งานปั๊ม (สถานี): 1 แถวในตารางงานปั๊ม = 1 เที่ยว, ปลายทางคั่น + = จุดส่งตามลำดับ (loadStationData)"""
     overrides = overrides or {}
@@ -1001,11 +1027,11 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
     for p in pump:
         src = {}
         pump2.append({**p, "dests": split_dests(ref, p["dests"], p["depot"], src)})
-        splits.update({f"{p['depot']}|{p['seq']}|{i + 1}": t for i, t in src.items()})
+        splits.update({f"{_pk(p)}|{i + 1}": t for i, t in src.items()})
     pump = pump2
     for p in pump:
         for h, name in enumerate(p["dests"], 1):
-            okey = f"{p['depot']}|{p['seq']}|{h}"
+            okey = f"{_pk(p)}|{h}"
             ov = str_(overrides.get(okey)).upper()
             found[okey] = (ov, "พิมพ์เอง") if ov else station_code(ref, name, p["depot"])
             if found[okey][0]:
@@ -1015,18 +1041,18 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
         load = parse_when(p["tload"], d) or default_load
         first_dlv = parse_when(p["tpump"], d, after=load)
         if not p["dests"]:
-            row = _row("station", rnd, f"S:{p['depot']}|{p['seq']}")
-            row.update(load=_fmt(load), vno=p["vno"], n1=p["n1"], n2=p["n2"], pump=f"{p['depot']} {p['seq']}", prow=p["row"])
+            row = _row("station", rnd, f"S:{_pk(p)}")
+            row.update(load=_fmt(load), vno=p["vno"], n1=p["n1"], n2=p["n2"], pump=f"{p['depot']} {p['seq']}" + (f" (ไฟล์ {p['f']})" if p.get("f") else ""), prow=p["row"])
             _iss(row, "dest", "ไม่มีปลายทางในตารางงานปั๊ม")
             _fill_vp(ref, row)
             rows.append(row)
             continue
         prev = None
         for h, name in enumerate(p["dests"], 1):
-            okey = f"{p['depot']}|{p['seq']}|{h}"
-            row = _row("station", rnd, f"S:{p['depot']}|{p['seq']}")
+            okey = f"{_pk(p)}|{h}"
+            row = _row("station", rnd, f"S:{_pk(p)}")
             row.update(seq=h, vno=p["vno"], n1=p["n1"], n2=p["n2"], load=_fmt(load), okey=okey, pname=name,
-                       pump=f"{p['depot']} {p['seq']}", prow=p["row"])
+                       pump=f"{p['depot']} {p['seq']}" + (f" (ไฟล์ {p['f']})" if p.get("f") else ""), prow=p["row"])
             code, how = found[okey]
             if not code:
                 code = _guess_by_vehicle(ref, idx, p["vno"], claimed.get(_k(p["vno"]), set()))
