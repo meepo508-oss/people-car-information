@@ -1833,10 +1833,14 @@ def test_tms_transfer_schedule(client, monkeypatch):
     assert (t2[0]["load"], t2[0]["deliver"], t2[1]["load"], t2[1]["deliver"]) == (
         "2026-12-22 10:00", "2026-12-22 23:30", "2026-12-22 10:00", "2026-12-23 02:15")
     assert t2[0]["iss"]["load"][0] == "warn" and "ไม่ตรงกับ ZOILE" in t2[0]["iss"]["load"][1]
-    assert any("ไม่รวม 1 เที่ยวของรอบ 1" in n for n in r2r["notes"]) and not any("155 PL" in n for n in r2r["notes"])
+    assert r2r["other"] == {"1": 1} and not any("155 PL" in n for n in r2r["notes"])
     assert any("155 PL" in n for n in r["notes"])                                   # มีในตาราง ไม่มีใน ZOILE
     assert (r["round"], r["time"]) == ("1", "") and [x["vno"] for x in tr] == ["639"]   # รอบ 1: รถ 130 เป็นรอบ 2 ในตาราง
-    assert any("ไม่รวม 1 เที่ยวของรอบ 2" in n for n in r["notes"])
+    assert r["other"] == {"2": 1} and not r["merged"]
+    # Got 2026-12-22: เลือกได้ว่าจะรวมเที่ยวรอบอื่นไว้ในรอบที่สร้างไหม (merge) -> ทุกเที่ยวเป็นรอบ 1 เวลาตามตารางเหมือนเดิม
+    rm = call(client, "tmsBuild", "transfer", F.D, "1", "", {}, True).get_json()["result"]
+    assert rm["merged"] and [x["vno"] for x in rm["rows"]] == ["639", "130", "130"] and {x["round"] for x in rm["rows"]} == {"1"}
+    assert rm["rows"][1]["load"] == "2026-12-22 10:00"
     # วันอื่นที่ไม่มีในตาราง = ใช้เวลาที่ตั้ง + แจ้ง
     r2 = call(client, "tmsBuild", "transfer", "2026-12-23", "1", "08:00").get_json()["result"]
     assert any("ไม่มีงานวันที่โหลด" in n and "ตารางงานโอน" in n for n in r2["notes"])

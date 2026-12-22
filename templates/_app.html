@@ -4878,7 +4878,9 @@ async function tmsBuild(keep) {
   if (k !== 'station') {
     const f = tmsReadForm();
     if (!f.d) return toast('กรุณาเลือกวันที่โหลด', true);
-    args = k === 'b100' ? [k, f.d, f.r, f.t] : [k, f.d, f.r];
+    // งานโอน: merge = รวมเที่ยวของรอบอื่น (ตามตารางงานโอน) ไว้ในรอบที่เลือก — ปุ่มในกล่องเตือนของผล / กดสร้างใหม่ = ไม่รวม
+    if (k === 'transfer' && !keep) TMS.merge = false;
+    args = k === 'b100' ? [k, f.d, f.r, f.t] : [k, f.d, f.r, '', {}, !!TMS.merge];
   } else args = [k, '', '', '', TMS.ov];
   const y = window.scrollY;
   TMS.busy = true; loading(true, { transfer: 'กำลังสร้างงานโอน…', station: 'กำลังสร้างงานปั๊มจากตาราง…', b100: 'กำลังอ่านงาน B100 จากชีต…' }[k]);
@@ -4909,7 +4911,12 @@ function tmsRender() {
   const chips = [chip(tmsN(new Set(inc.map((r) => r.trip)).size), 'เที่ยว'), chip(tmsN(new Set(inc.map((r) => r.vno).filter(Boolean)).size), 'คัน'),
     chip(tmsN(inc.length), 'จุดส่ง'), chip(tmsN(inc.reduce((a, r) => a + (r.total || 0), 0)), 'ลิตร'),
     s.bad ? chip(s.bad, 'แถวต้องแก้ (ข้อมูลไม่ครบ)', 'bad') : '', s.warn ? chip(s.warn, 'แถวควรเช็ค (ระบบเดาให้)', 'warn') : '', !s.bad && !s.warn && s.rows ? chip('✓', 'ครบทุกแถว', 'ok') : ''].join('');
-  const notes = R.notes.length ? `<div class="tms-notes">${R.notes.map((n) => `<div>⚠️ ${esc(n)}</div>`).join('')}</div>` : '';
+  // งานโอน (Got 2026-12-22 "ทำให้เลือกด้วยจะเอาลงมาลง รอบ1 เลย หรือ ไม่"): เที่ยวของรอบอื่นในตารางงานโอน -> เลือกรวม / ไม่รวม
+  const oth = Object.entries(R.other || {}), othTxt = oth.map(([x, n]) => `${n} เที่ยวของรอบ ${esc(x)}`).join(' / ');
+  const merge = oth.length ? `<div class="tms-merge${R.merged ? ' on' : ''}">${R.merged
+    ? `<span>✅ รวม ${othTxt} ไว้ใน <b>รอบ ${esc(R.round)}</b> แล้ว (ในไฟล์จะเป็นรอบ ${esc(R.round)} ทั้งหมด)</span><button type="button" class="btn sm" data-tmerge="0">↩ ไม่รวม</button>`
+    : `<span>⚠️ ไม่รวม ${othTxt} ตามตารางงานโอน (เที่ยวที่ไม่มีในตารางนับเป็นรอบ 1)</span><button type="button" class="btn sm primary" data-tmerge="1">➕ รวมไว้ในรอบ ${esc(R.round)} ด้วย</button>`}</div>` : '';
+  const notes = (R.notes.length ? `<div class="tms-notes">${R.notes.map((n) => `<div>⚠️ ${esc(n)}</div>`).join('')}</div>` : '') + merge;
   const hasTms = !!R.tms, v = hasTms ? TMS.view[k] : 'rows';
   const nw = hasTms ? R.tms.rows.filter((w) => !TMS.off[w.tkey]) : [];
   const seg = hasTms ? `<div class="rt-seg tms-view"><button type="button" data-tview="rows"${v === 'rows' ? ' class="on"' : ''}>📋 ตารางงาน (${tmsN(R.rows.length)} แถว)</button><button type="button" data-tview="tms"${v === 'tms' ? ' class="on"' : ''}>🗺️ แผน TMS (${tmsN(new Set(nw.map((w) => w.trip)).size)} Trip)</button></div>` : '';
@@ -5064,6 +5071,8 @@ function bindTms() {
   setup.addEventListener('drop', (e) => { if (TMS.kind !== 'b100') tmsUpload(e.dataTransfer && e.dataTransfer.files); });
   const out = $('tmsOut');
   out.addEventListener('click', async (e) => {
+    const mg = e.target.closest('[data-tmerge]');
+    if (mg) { TMS.merge = mg.dataset.tmerge === '1'; tmsBuild(true); return; }
     const tv = e.target.closest('[data-tview]');
     if (tv) { TMS.view[TMS.kind] = tv.dataset.tview; TMS.only = false; tmsRender(); return; }
     const x = e.target.closest('[data-txls]');

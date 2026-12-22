@@ -714,7 +714,7 @@ def _number_trips(rows):
         r["tripNo"] = n
 
 
-def build_transfer(ref, z12, z30, d, rnd, hm, sched=None, notes=None):
+def build_transfer(ref, z12, z30, d, rnd, hm, sched=None, notes=None, merge=False, extra=None):
     """งานโอนคลัง: แท็บซ่อน "โอนคลัง" (ZOILE12 + ZOILE30) + loadTransferData
     sched = ตารางงานโอนที่อัพไว้: เวลาโหลด / เวลาถึงปลายทาง ตามตาราง (จับคู่ คลังปลายทาง + เบอร์รถ)"""
     load = _combine(d, hm)
@@ -784,10 +784,11 @@ def build_transfer(ref, z12, z30, d, rnd, hm, sched=None, notes=None):
         for t, x in tr_round.items():
             if x != rnd:
                 other[x] = other.get(x, 0) + 1
-        rows = [r for r in rows if tr_round[r["trip"]] == rnd]
-        if other:
-            notes.append("ไม่รวม " + " / ".join(f"{n} เที่ยวของรอบ {x}" for x, n in sorted(other.items()))
-                         + " ตามตารางงานโอน — เลือกรอบนั้นแล้วกดสร้างอีกครั้ง (เที่ยวที่ไม่มีในตารางนับเป็นรอบ 1)")
+        if extra is not None:
+            extra["other"] = dict(sorted(other.items()))
+        # Got 2026-12-22 "ทำให้เลือกด้วยจะเอาลงมาลง รอบ1 เลย หรือ ไม่": merge = รวมเที่ยวรอบอื่นไว้ในรอบที่เลือก (นับเป็นรอบนี้)
+        if not merge:
+            rows = [r for r in rows if tr_round[r["trip"]] == rnd]
     st = st or {}
     for row in rows:
         if st.get(row["trip"]) and st[row["trip"]][0]:
@@ -1549,7 +1550,7 @@ def thai_date(d):
     return f"{x.day}/{x.month}/{x.year + 543}"
 
 
-def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
+def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None, merge=False):
     """สร้างแผนทีละประเภท
     - transfer: ZOILE12 + ZOILE30 ตามวันที่ d รอบ rnd เวลาโหลด hm
     - station: ตารางงานปั๊มที่อัพไว้ (วันที่ / รอบ / เวลา ตามไฟล์) + ZOILE30 (Reference / ยอดขน) + แผน TMS
@@ -1604,7 +1605,9 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None):
         if not sched:
             notes.append(f"ยังไม่ได้อัพตารางงานโอน — เวลาโหลดทุกเที่ยวใช้ {DEFAULT_TIME} น. และเวลาถึงใช้เวลามาตรฐาน "
                          "(อัพตารางงานโอนในขั้นที่ ③ ถ้าต้องการเวลา / รอบตามตาราง)")
-        rows = build_transfer(ref, z12, z30, d, rnd, hm, sched or None, notes)
+        extra = {}
+        rows = build_transfer(ref, z12, z30, d, rnd, hm, sched or None, notes, bool(merge), extra)
+        out["other"], out["merged"] = extra.get("other") or {}, bool(merge and extra.get("other"))
     elif kind == "station":
         rows = build_station(ref, pump, z30, d, rnd, None, overrides)
     else:
