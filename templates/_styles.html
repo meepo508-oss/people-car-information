@@ -964,6 +964,17 @@ table.tms-t td.tms-msg{white-space:normal;min-width:220px;max-width:380px;font-s
 .tms-go{margin-left:auto;font-size:16px;padding:10px 18px}
 .tms-up{font-size:16px;padding:10px 16px}
 .tms-view{margin-left:auto}
+.tms-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tms-step{display:flex;flex-direction:column;gap:10px;border:1px solid var(--line-strong);border-radius:14px;padding:14px;background:var(--surface)}
+.tms-step.ok{border-color:var(--ok);box-shadow:inset 4px 0 0 var(--ok)}
+.tms-step.warn{border-color:var(--warn);box-shadow:inset 4px 0 0 var(--warn)}
+.tms-step.todo{box-shadow:inset 4px 0 0 var(--accent)}
+.tms-step.wait{opacity:.75}
+.tms-step .tms-hint{margin-top:auto}
+.tms-sh{display:flex;align-items:center;gap:8px;font-size:16px}
+.tms-sn{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;font-weight:800;font-size:15px;flex:none}
+.tms-step.ok .tms-sn{background:var(--ok)} .tms-step.warn .tms-sn{background:var(--warn);color:#111} .tms-step.wait .tms-sn{background:var(--line-strong)}
+.tms-step .btn[disabled]{opacity:.5;cursor:not-allowed}
 .tms-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .tms-chip{display:flex;align-items:baseline;gap:6px;border:1px solid var(--line-strong);border-radius:10px;padding:6px 12px;background:var(--surface)}
 .tms-chip b{font-size:20px;font-variant-numeric:tabular-nums}
@@ -971,5 +982,5 @@ table.tms-t td.tms-msg{white-space:normal;min-width:220px;max-width:380px;font-s
 .tms-chip.bad{border-color:var(--bad);background:var(--bad-bg)} .tms-chip.bad b{color:var(--bad)}
 .tms-chip.warn{border-color:var(--warn);background:var(--warn-bg)}
 .tms-chip.ok{border-color:var(--ok)} .tms-chip.ok b{color:var(--ok)}
-@media (max-width:800px){.tms-cats{grid-template-columns:1fr}.tms-cat{min-height:0}.tms-go{margin-left:0;width:100%}.tms-view{margin-left:0}}
+@media (max-width:800px){.tms-cats,.tms-steps{grid-template-columns:1fr}.tms-cat{min-height:0}.tms-go{margin-left:0;width:100%}.tms-view{margin-left:0}}
 </style>
