@@ -862,15 +862,65 @@ def station_code(ref, name, depot):
     c = ref["byname"].get(_k(name))
     if c:
         return pick(c), ""
-    c = ref["byname2"].get(re.sub(r"\s+", "", _k(name)))
+    c = ref["byname2"].get(re.sub(r"\s+", "", _k(name))) or _bynn(ref).get(_nn(name))
     if c:
-        return pick(c), "เทียบชื่อแบบไม่สนช่องว่าง"
+        return pick(c), ""          # เว้นวรรค / จุด ต่างกันเป็นเรื่องปกติของตาราง ไม่ต้องเตือน
     base = re.sub(r"\(.*?\)|\?", "", name).strip()
     if base and base != name:
-        c = ref["byname"].get(_k(base)) or ref["byname2"].get(re.sub(r"\s+", "", _k(base)))
+        c = ref["byname"].get(_k(base)) or _bynn(ref).get(_nn(base))
         if c:
             return pick(c), f"ตัดวงเล็บออก ({base})"
     return "", ""
+
+
+def _nn(name):
+    """ชื่อปั๊มแบบไม่สนช่องว่าง / จุด / ตัวเล็กใหญ่ (Got 2026-12-22: "สันป่าตอง 3" = "สันป่าตอง3" = "สันป่าตอง.3")"""
+    return re.sub(r"[\s.]+", "", _k(name))
+
+
+def _bynn(ref):
+    """ดัชนีชื่อ List O แบบ _nn (สร้างจาก byname ทุกครั้งที่ใช้ ไม่ต้องดึงข้อมูลอ้างอิงใหม่)"""
+    if "_bynn" not in ref:
+        idx = {}
+        for name, c in ref["byname"].items():
+            idx.setdefault(_nn(name), []).extend(c)
+        ref["_bynn"] = idx
+    return ref["_bynn"]
+
+
+SPLIT_MAX_TOKENS = 16
+
+
+def split_dests(ref, dests, depot, src=None):
+    """ปลายทางที่ทีมพิมพ์คั่นด้วย + แล้ว แต่บางช่องคั่นด้วยเว้นวรรค / จุด แทน เช่น "สันป่าตอง 3 สันป่าตอง 5"
+    -> ช่องที่หาชื่อทั้งก้อนใน List ไม่เจอ: ตัดเป็นคำ (เว้นวรรค / จุด) แล้วหาวิธีแบ่งที่ทุกส่วนเป็นชื่อปั๊มใน List
+    (แบ่งน้อยส่วนที่สุด = ชื่อยาวที่สุด) / แบ่งไม่ได้ครบทุกส่วน = คงข้อความเดิม (แจ้งให้พิมพ์รหัสเอง)"""
+    out = []
+    for name in dests:
+        if station_code(ref, name, depot)[0]:
+            out.append(name)
+            continue
+        toks = [t for t in re.split(r"[\s.]+", name) if t]
+        n = len(toks)
+        if n < 2 or n > SPLIT_MAX_TOKENS:
+            out.append(name)
+            continue
+        best = [None] * (n + 1)     # best[i] = วิธีแบ่ง toks[:i] ที่มีจำนวนส่วนน้อยสุด
+        best[0] = []
+        for j in range(1, n + 1):
+            for i in range(j):
+                if best[i] is None or (best[j] is not None and len(best[i]) + 1 >= len(best[j])):
+                    continue
+                part = " ".join(toks[i:j])
+                if station_code(ref, part, depot)[0]:
+                    best[j] = best[i] + [part]
+        if best[n] and len(best[n]) > 1:
+            out.extend(best[n])
+            if src is not None:
+                src.update({len(out) - len(best[n]) + i: name for i in range(len(best[n]))})
+        else:
+            out.append(name)
+    return out
 
 
 def _nz(code):
@@ -945,6 +995,13 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
     default_load = _combine(d, hm) if hm else None     # ไฟล์ตารางปั๊ม: ไม่มีเวลาโหลด = แจ้ง ไม่เดาเวลา
     idx, by_ref = _z30_index(ref, z30)
     found, claimed = {}, {}         # รหัสที่หาได้ของทุกจุดก่อน -> ใช้เดารหัสของชื่อที่ไม่อยู่ใน List
+    splits = {}                     # (คลัง|ลำดับ, ลำดับปลายทาง) -> ข้อความเดิมที่ถูกแยก
+    pump2 = []
+    for p in pump:
+        src = {}
+        pump2.append({**p, "dests": split_dests(ref, p["dests"], p["depot"], src)})
+        splits.update({f"{p['depot']}|{p['seq']}|{i + 1}": t for i, t in src.items()})
+    pump = pump2
     for p in pump:
         for h, name in enumerate(p["dests"], 1):
             okey = f"{p['depot']}|{p['seq']}|{h}"
@@ -982,6 +1039,8 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
                 _iss(row, "code", f"ไม่พบชื่อปั๊ม \"{name}\" ในแท็บ List (คอลัมน์ O) — พิมพ์รหัสเอง")
             elif how and how != "พิมพ์เอง":
                 _iss(row, "code", how, "warn")
+            elif okey in splits and how != "พิมพ์เอง":
+                _iss(row, "dest", f"แยกปลายทางจาก \"{splits[okey]}\" (ในตารางคั่นด้วยเว้นวรรค / จุด ไม่ใช่ +) — เช็คอีกที", "warn")
             dst = ref["dest"].get(_k(code)) if code else None
             if dst:
                 row["dest"], row["depot"] = dst
