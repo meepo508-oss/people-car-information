@@ -3,8 +3,9 @@
 ทำตามลอจิกเดิมของชีต (อ่านจากสูตร/สคริปต์จริง 2026-12-21 สรุปไว้ใน project-files/planning-upload-template/logic.md)
 1. ข้อมูลอ้างอิง = แท็บ List / STD.Time:โอนคลัง / STD.Time:สถานี / STD.Time:B100 ของชีต Planning
    ดึงมาเก็บในตาราง tms_store (เก่าเกิน 12 ชม. ดึงใหม่ให้เอง หรือกด ↻)
-2. ZOILE12 / ZOILE30 (ไฟล์จาก SAP): อัพในเว็บ = แทนของเดิมทุกครั้ง (ชีตเดิมวางต่อท้าย ลืมล้างแล้วยอดเบิ้ล)
-   หรือดึงจากแท็บ ZOILE12 / ZOILE30 ในชีต Planning
+2. ZOILE12 / ZOILE30 (ไฟล์จาก SAP) + ตารางจัดส่งงานปั๊ม: อัพไฟล์ในเว็บเท่านั้น = แทนของเดิมทุกครั้ง
+   (ชีตเดิมวางต่อท้าย ลืมล้างแล้วยอดเบิ้ล) / Got 2026-12-22: ไม่ดึง ZOILE จากชีต Planning แล้ว
+   ทุกครั้งที่อัพ เก็บข้อมูลทั้งไฟล์ลงชีต TMS_STORE_SHEET_ID (แท็บละชนิดไฟล์ + แท็บประวัติอัพไฟล์)
 3. สร้างแผน
    - โอนคลัง = ZOILE12 + ZOILE30 (แท็บซ่อน "โอนคลัง" + loadTransferData)
    - ปั๊ม (สถานี) = ตารางงานปั๊ม: แยกปลายทางที่คั่นด้วย + เป็นจุดส่ง แล้วหารหัสสถานีจาก List ให้เอง
@@ -406,6 +407,7 @@ def parse_zoile_rows(rows):
 
 
 def parse_zoile_xlsx(raw):
+    """-> (ชนิด, แถวย่อ, แถวทั้งหมดของแผ่นงานนั้นตามไฟล์ ไว้เก็บลงชีต)"""
     from openpyxl import load_workbook
     try:
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
@@ -413,10 +415,11 @@ def parse_zoile_xlsx(raw):
         raise AppError("ไม่ใช่ไฟล์ Excel (.xlsx) หรือไฟล์เสีย")
     try:
         for ws in wb.worksheets:
-            kind, rows = parse_zoile_rows([list(r) for r in ws.iter_rows(values_only=True)])
+            full = [list(r) for r in ws.iter_rows(values_only=True)]
+            kind, rows = parse_zoile_rows(full)
             if kind:
-                return kind, rows
-        return None, None
+                return kind, rows, full
+        return None, None, None
     finally:
         wb.close()
 
@@ -449,24 +452,25 @@ def _store_zoile(user, found, names, src):
             _save(kind, rows, _zinfo(kind, rows, names.get(kind, []), src), user)
 
 
-def upload_files(user, files):
+def upload_files(user, files, sh=None):
     """อัพไฟล์ ZOILE12 / ZOILE30 / ตารางจัดส่งงานปั๊ม (หลายไฟล์พร้อมกันได้ ระบบดูหัวตารางเองว่าเป็นไฟล์อะไร)
-    -> แทนข้อมูลเดิมของชนิดนั้นทั้งหมด (ไม่วางต่อท้ายแบบชีตเดิม)"""
+    -> แทนข้อมูลเดิมของชนิดนั้นทั้งหมด (ไม่วางต่อท้ายแบบชีตเดิม) แล้วเก็บข้อมูลทั้งไฟล์ลงชีตเก็บข้อมูล"""
     _guard(user)
     if not isinstance(files, list) or not files:
         raise AppError("ยังไม่ได้เลือกไฟล์")
-    found, names, total, pump = {}, {}, 0, None
+    found, names, total, pump, raws = {}, {}, 0, None, {}
     for f in files[:10]:
         name, raw = _decode(f)
         total += len(raw)
         if total > MAX_UPLOAD:
-            raise AppError("ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์ หรือใช้ปุ่ม \"ดึงจากชีต Planning\"")
-        kind, rows = parse_zoile_xlsx(raw)
+            raise AppError("ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์")
+        kind, rows, full = parse_zoile_xlsx(raw)
         if kind:
             found.setdefault(kind, []).extend(rows)
             names.setdefault(kind, []).append(name)
+            raws.setdefault(kind, []).append((name, full))
             continue
-        info, trips = parse_pump_xlsx(raw, name)
+        info, trips, full = parse_pump_xlsx(raw, name)
         if info is None:
             raise AppError(f'ไฟล์ "{name}" ไม่ใช่ ZOILE12 / ZOILE30 / ตารางจัดส่งงานปั๊ม '
                            "(ไม่พบหัวตาราง Shipment No. + Reference หรือ ลำดับ + เวลาถึงปั๊ม + ปลายทาง + เบอร์รถ)")
@@ -475,17 +479,125 @@ def upload_files(user, files):
         if not trips:
             raise AppError(f'ไฟล์ "{name}" ไม่มีแถวงานที่มีปลายทาง')
         pump = (info, trips)
+        raws["pump"] = [(name, full)]
     _store_zoile(user, found, names, "ไฟล์")
     if pump:
         _save("pump", pump[1], pump[0], user)
-    return state(user)
+    st = state(user)
+    st["archive"] = archive_uploads(user, raws, found, pump, sh)
+    return st
 
 
 upload_zoile = upload_files
 
 
+# ===================== เก็บไฟล์ที่อัพลงชีต =====================
+ARCHIVE_TAB = {"z12": "ZOILE12", "z30": "ZOILE30", "pump": "ตารางปั๊ม"}
+ARCHIVE_LOG = "ประวัติอัพไฟล์"
+ARCHIVE_LOG_HEAD = ["เวลาอัพ", "ผู้อัพ", "ชนิดไฟล์", "ชื่อไฟล์", "จำนวนแถว", "วันที่โหลด", "รอบ", "แท็บที่เก็บ"]
+ARCHIVE_CHUNK_CELLS = 40_000
+ARCHIVE_MAX_CELLS = 400_000          # ชีตหนึ่งไฟล์รับได้ 10 ล้านช่อง / ไฟล์ ZOILE30 ปกติ ~2,500 แถว × 50 คอลัมน์
+
+
+def _cellv(v):
+    """ค่าจาก Excel -> ค่าที่เขียนลงชีต (RAW: ข้อความคงรูปเดิม เช่น 0000001122 ไม่หายเลข 0)"""
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        return v.strftime("%d/%m/%Y %H:%M:%S") if (v.hour, v.minute, v.second) != (0, 0, 0) else v.strftime("%d/%m/%Y")
+    if isinstance(v, date):
+        return v.strftime("%d/%m/%Y")
+    if isinstance(v, dtime):
+        return v.strftime("%H:%M:%S")
+    if isinstance(v, timedelta):
+        m = int(v.total_seconds() // 60)
+        return f"{m // 60:02d}:{m % 60:02d}"
+    if isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, (int, float)):
+        return v
+    return str(v)
+
+
+def _table(full):
+    """แถวทั้งไฟล์ -> ตารางสี่เหลี่ยม (ตัดแถว/คอลัมน์ว่างท้ายตาราง)"""
+    rows = [[_cellv(v) for v in r] for r in full]
+    while rows and not any(x != "" for x in rows[-1]):
+        rows.pop()
+    w = max((max((j + 1 for j, x in enumerate(r) if x != ""), default=0) for r in rows), default=0)
+    return [(r + [""] * w)[:w] for r in rows], w
+
+
+def _write_tab(sh, title, rows, w):
+    """แทนข้อมูลทั้งแท็บ (ไม่มีแท็บ = สร้างใหม่) ขนาดตารางพอดีข้อมูล"""
+    from .sheets import col_letter
+    n, w = max(len(rows), 1), max(w, 1)
+    p = sh.sheet_by_name(title)
+    grid = {"rowCount": n + 1, "columnCount": w, "frozenRowCount": 0}
+    if p is None:
+        sh.batch_update([{"addSheet": {"properties": {"title": title, "gridProperties": grid}}}])
+    else:
+        g = p.get("gridProperties") or {}
+        sh.clear(title, f"A1:{col_letter(max(g.get('columnCount') or 26, 1))}{max(g.get('rowCount') or 1000, 1)}")
+        sh.batch_update([{"updateSheetProperties": {"properties": {"sheetId": p["sheetId"], "gridProperties": grid},
+                                                    "fields": "gridProperties(rowCount,columnCount)"}}])
+    sh.meta(refresh=True)
+    step = max(1, ARCHIVE_CHUNK_CELLS // w)          # ส่งทีละก้อน (คำขอเดียวใหญ่เกินไป Google ตอบช้า/ปฏิเสธ)
+    for i in range(0, len(rows), step):
+        part = rows[i:i + step]
+        sh.update_values([(Sheets.a1(title, f"A{i + 1}:{col_letter(w)}{i + len(part)}"), part)])
+
+
+def archive_uploads(user, raws, found, pump, sh=None):
+    """เก็บข้อมูลทั้งไฟล์ที่อัพลงชีตเก็บข้อมูล: แท็บ ZOILE12 / ZOILE30 / ตารางปั๊ม (อัพใหม่ = แทนของเดิม เหมือนในเว็บ)
+    + ต่อท้ายแท็บ "ประวัติอัพไฟล์" / เขียนไม่ได้ = อัพในเว็บยังใช้ได้ แค่แจ้งเตือน"""
+    sid = config.TMS_STORE_SHEET_ID
+    if not raws or not sid:
+        return None
+    url = f"https://docs.google.com/spreadsheets/d/{sid}/edit"
+    at = datetime.now(TZ).strftime("%d/%m/%Y %H:%M:%S")
+    try:
+        sh = sh or Sheets(sid)
+        log, tabs = [], []
+        for kind in ("z12", "z30", "pump"):
+            if kind not in raws:
+                continue
+            title = ARCHIVE_TAB[kind]
+            table, w = [], 0
+            for name, full in raws[kind]:
+                t, tw = _table(full)
+                if table:              # ไฟล์ชนิดเดียวกันหลายไฟล์: ต่อกัน ข้ามหัวกระดาษ + หัวตารางของไฟล์ถัดไป
+                    hi = next((i for i, r in enumerate(t[:15]) if "SHIPMENTNO" in {_hnorm(x) for x in r}), None)
+                    t = t[hi + 1:] if hi is not None else t
+                table.extend(t)
+                w = max(w, tw)
+            table = [(r + [""] * w)[:w] for r in table]
+            if len(table) * max(w, 1) > ARCHIVE_MAX_CELLS:
+                raise SheetsError(f"ไฟล์ {title} ใหญ่เกิน {ARCHIVE_MAX_CELLS:,} ช่อง")
+            _write_tab(sh, title, table, w)
+            tabs.append(title)
+            if kind == "pump":
+                info = pump[0]
+                log.append([at, user, "ตารางจัดส่งงานปั๊ม", info["name"], info["trips"], info["date"], info["round"], title])
+            else:
+                rows = found.get(kind) or []
+                ds = sorted({r[ZI["pdate"]] for r in rows if r[ZI["pdate"]]}) if kind == "z30" else []
+                d = (ds[0] if ds[0] == ds[-1] else f"{ds[0]} ถึง {ds[-1]}") if ds else ""
+                for name, _ in raws[kind]:
+                    log.append([at, user, title, name, len(rows), d, "", title])
+        sh.ensure_sheet(ARCHIVE_LOG, ARCHIVE_LOG_HEAD)
+        sh.append(ARCHIVE_LOG, log)
+        return {"ok": True, "tabs": tabs, "url": url}
+    except (SheetsError, AppError) as e:
+        msg = str(e)
+        if "(403)" in msg or "(404)" in msg:
+            msg = (f"บัญชีบริการยังไม่มีสิทธิ์แก้ไขชีตเก็บข้อมูล — เปิดชีต > แชร์ > ใส่อีเมล "
+                   f"{config.service_account_email() or 'ของบัญชีบริการ'} แล้วเลือก \"เอดิเตอร์\" (Editor)")
+        return {"ok": False, "msg": msg, "url": url}
+
+
 def pull_zoile(user, sh=None):
-    """ดึงแท็บ ZOILE12 / ZOILE30 จากชีต Planning (กรณีทีมยังนำเข้าในชีตเหมือนเดิม)"""
+    """(ไม่มีปุ่มในหน้าเว็บแล้ว Got 2026-12-22) ดึงแท็บ ZOILE12 / ZOILE30 จากชีต Planning"""
     _guard(user)
     sh = _plan_sheet(sh)
     try:
@@ -511,7 +623,8 @@ def state(user):
     return {"ref": meta("ref"), "z12": meta("z12"), "z30": meta("z30"), "pump": meta("pump"),
             "today": datetime.now(TZ).strftime("%Y-%m-%d"),
             "sheetUrl": f"https://docs.google.com/spreadsheets/d/{config.PLAN_SHEET_ID}/edit",
-            "sa": config.service_account_email()}
+            "sa": config.service_account_email(),
+            "storeUrl": f"https://docs.google.com/spreadsheets/d/{config.TMS_STORE_SHEET_ID}/edit" if config.TMS_STORE_SHEET_ID else ""}
 
 
 # ===================== สร้างแผน =====================
@@ -732,8 +845,8 @@ def parse_pump_xlsx(raw, name):
             title = " ".join(_t(x) for x in top)[:200]
             return {"name": name, "sheet": ws.title, "date": d, "round": rnd or "1", "roundFound": bool(rnd),
                     "title": title, "trips": len(trips), "drops": sum(len(t["dests"]) for t in trips),
-                    "vehicles": len({t["vno"] for t in trips if t["vno"]}), "nodest": nodest[:200]}, trips
-        return None, None
+                    "vehicles": len({t["vno"] for t in trips if t["vno"]}), "nodest": nodest[:200]}, trips, rows
+        return None, None, None
     finally:
         wb.close()
 

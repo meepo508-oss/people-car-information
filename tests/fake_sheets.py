@@ -196,6 +196,15 @@ class FakeSheets(Sheets):
             if kind == "repeatCell":
                 replies.append({})
                 continue
+            if kind == "updateSheetProperties":
+                p = body["properties"]
+                sh = self._by_sid(p["sheetId"])
+                g = p.get("gridProperties") or {}
+                sh.row_count = g.get("rowCount", sh.row_count)
+                sh.cols = g.get("columnCount", sh.cols)
+                del sh.rows[sh.row_count:]
+                replies.append({})
+                continue
             rng = body.get("range") or body.get("destination")
             sh = self._by_sid(rng["sheetId"] if rng else body["sheetId"])
             if kind == "insertDimension":

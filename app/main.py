@@ -133,7 +133,6 @@ API = {
     "tmsState": lambda: tms.state(_u()),
     "tmsReloadRef": lambda: tms.reload_ref(_u()),
     "tmsUpload": lambda files: tms.upload_files(_u(), files),
-    "tmsPullZoile": lambda: tms.pull_zoile(_u()),
     "tmsBuild": lambda kind, d="", rnd="", hm="", ov=None: tms.build(_u(), kind, d, rnd, hm, ov or {}),
 }
 

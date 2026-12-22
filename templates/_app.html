@@ -4555,9 +4555,9 @@ function tmsRenderHome() {
   $('tmsRefLine').innerHTML = r ? `ข้อมูลอ้างอิง (List / STD.Time) ดึงเมื่อ ${esc(atTxt(r.at))} (${tmsAgo(r.ageMin)}) · ปลายทาง ${tmsN(r.dest)} · พขร. ${tmsN(r.people)} · กฎ TMS ${tmsN(r.rules)}`
     : 'ข้อมูลอ้างอิง (List / STD.Time) ยังไม่ได้ดึง — ระบบดึงให้ตอนกดสร้าง';
   if (s.sheetUrl) $('tmsSheet').href = s.sheetUrl;
+  if (s.storeUrl) { $('tmsStore').href = s.storeUrl; $('tmsStore').classList.remove('hidden'); }
 }
-const tmsUploader = (label, hint) => `<div class="tms-row"><label class="btn primary jfile tms-up">📂 ${label}<input type="file" id="tmsFiles" multiple accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
-  <button type="button" class="btn" id="tmsPull" title="ใช้ข้อมูลในแท็บ ZOILE12 / ZOILE30 ของชีต Planning (กรณีนำเข้าในชีตไว้แล้ว)">⬇ ดึง ZOILE จากชีต Planning</button></div>
+const tmsUploader = (label, hint) => `<div class="tms-row"><label class="btn primary jfile tms-up">📂 ${label}<input type="file" id="tmsFiles" multiple accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label></div>
   <div class="muted tms-hint">${hint}</div>`;
 const tmsDateRow = (f, k) => `<div class="tms-row tms-form">
     <label>วันที่โหลด <input type="date" id="tmsDate" value="${esc(f.d)}"></label>
@@ -4578,12 +4578,12 @@ function tmsRenderSetup() {
   if (k === 'transfer') {
     const f = tmsForm(k);
     html = tmsDateRow(f, k) + `<div class="tms-data">${z12 ? tmsLine(z12.n ? 'ok' : 'warn', 'ZOILE12', `${tmsN(z12.n)} แถว · ${tmsN(z12.ships)} Shipment · ${tmsFrom(z12)}`) : tmsLine('bad', 'ZOILE12', 'ยังไม่มี')}${z30line(f.d)}</div>`
-      + tmsUploader('อัพไฟล์ ZOILE12 / ZOILE30', 'เลือกได้ 2 ไฟล์พร้อมกัน / ลากไฟล์มาวางตรงนี้ · ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน · <b>อัพใหม่ = แทนของเดิม</b> (ยอดไม่เบิ้ล)');
+      + tmsUploader('อัพไฟล์ ZOILE12 / ZOILE30', 'เลือกได้ 2 ไฟล์พร้อมกัน / ลากไฟล์มาวางตรงนี้ · ระบบดูหัวตารางเองว่าเป็นไฟล์ไหน · <b>อัพใหม่ = แทนของเดิม</b> (ยอดไม่เบิ้ล) · ข้อมูลทั้งไฟล์เก็บลงชีตเก็บไฟล์ให้ทุกครั้ง');
   } else if (k === 'station') {
     html = `<div class="tms-data">${p ? tmsLine(p.nodest && p.nodest.length ? 'warn' : 'ok', 'ตารางจัดส่งงานปั๊ม',
       `<b>${thDate(p.date)} (${TH_DOW[dow(p.date)]}) · รอบ ${esc(p.round)}</b>${p.roundFound ? '' : ' (ไม่พบรอบในไฟล์)'} · ${tmsN(p.trips)} เที่ยว · ${tmsN(p.vehicles)} คัน · ${tmsN(p.drops)} จุดส่ง${p.nodest && p.nodest.length ? ` · ยังไม่มีปลายทาง ${p.nodest.length} คัน` : ''} · ไฟล์ ${esc(p.name)} · ${esc(atTxt(p.at))} (${tmsAgo(p.ageMin)}) โดย ${esc(p.by)}`)
       : tmsLine('bad', 'ตารางจัดส่งงานปั๊ม', 'ยังไม่ได้อัพ')}${z30line(p && p.date)}</div>`
-      + tmsUploader('อัพไฟล์ตารางจัดส่งงานปั๊ม', 'วันที่ รอบงาน เวลาถึงจุดโหลด และเวลาถึงปั๊ม <b>ใช้ตามไฟล์</b> · Reference No. / ยอดขน มาจาก ZOILE30 (เลือกไฟล์ตารางปั๊มกับ ZOILE30 พร้อมกันได้) · ลากไฟล์มาวางตรงนี้ได้')
+      + tmsUploader('อัพไฟล์ตารางจัดส่งงานปั๊ม', 'วันที่ รอบงาน เวลาถึงจุดโหลด และเวลาถึงปั๊ม <b>ใช้ตามไฟล์</b> · Reference No. / ยอดขน มาจาก ZOILE30 (เลือกไฟล์ตารางปั๊มกับ ZOILE30 พร้อมกันได้) · ลากไฟล์มาวางตรงนี้ได้ · ข้อมูลทั้งไฟล์เก็บลงชีตเก็บไฟล์ให้ทุกครั้ง')
       + (p ? '<div class="tms-row"><button type="button" class="btn" id="tmsBuild">↻ สร้างใหม่จากไฟล์ล่าสุด</button></div>' : '');
   } else if (k === 'b100') {
     html = tmsDateRow(tmsForm(k), k) + '<div class="muted tms-hint">อ่านงาน B100 จากชีต Data_All ตามวันที่โหลด (ล่าสุดทุกครั้งที่กด) · เวลาส่ง = เวลาโหลด + เวลามาตรฐานในแท็บ STD.Time:B100</div>';
@@ -4601,15 +4601,18 @@ function tmsReadForm() {
 async function tmsUpload(list) {
   const fs = [...(list || [])].filter((f) => /\.xls[xm]$/i.test(f.name));
   if (!fs.length) { if (list && list.length) toast('รองรับเฉพาะไฟล์ Excel (.xlsx)', true); return; }
-  if (fs.reduce((a, f) => a + f.size, 0) > 3 * 1024 * 1024) return toast('ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์ หรือใช้ปุ่ม "ดึง ZOILE จากชีต Planning"', true);
+  if (fs.reduce((a, f) => a + f.size, 0) > 3 * 1024 * 1024) return toast('ไฟล์รวมกันใหญ่เกิน 3 MB — อัพทีละไฟล์', true);
   if (TMS.busy) return;
   TMS.busy = true; loading(true, 'กำลังอ่านไฟล์…');
   let ok = false;
   try {
     const files = await Promise.all(fs.slice(0, 10).map(async (f) => ({ name: f.name, data: await readAsB64(f) })));
     const before = TMS.st && TMS.st.pump && TMS.st.pump.at;
-    await tmsState(call('tmsUpload', files));
-    toast('อัพไฟล์แล้ว: ' + fs.map((f) => f.name).join(', '));
+    const st = await call('tmsUpload', files);    // พลาด = แจ้งข้อผิดพลาด ไม่ขึ้นว่าอัพแล้ว
+    await tmsState(Promise.resolve(st));
+    const ar = TMS.st && TMS.st.archive;
+    if (ar && !ar.ok) toast('อัพไฟล์แล้ว แต่เก็บลงชีตไม่ได้: ' + ar.msg, true);
+    else toast('อัพไฟล์แล้ว: ' + fs.map((f) => f.name).join(', ') + (ar ? ' · เก็บลงชีตแล้ว (แท็บ ' + ar.tabs.join(', ') + ')' : ''));
     ok = TMS.kind === 'station' && TMS.st.pump && (TMS.st.pump.at !== before || TMS.res.station);
   } catch (e) { toast(errMsg(e), true); }
   finally { TMS.busy = false; loading(false); }
@@ -4794,7 +4797,6 @@ function bindTms() {
     const rb = e.target.closest('#tmsRound button[data-r]');
     if (rb) { document.querySelectorAll('#tmsRound button').forEach((x) => x.classList.toggle('on', x === rb)); tmsReadForm(); return; }
     if (e.target.closest('#tmsBuild')) return tmsBuild(false);
-    if (e.target.closest('#tmsPull')) return tmsAct('tmsPullZoile', 'กำลังดึง ZOILE12 / ZOILE30 จากชีต Planning…', 'ดึง ZOILE จากชีตแล้ว');
   });
   setup.addEventListener('change', (e) => {
     if (e.target.id === 'tmsFiles') { tmsUpload(e.target.files); e.target.value = ''; return; }

@@ -1507,7 +1507,7 @@ def test_convert_formulas_to_values(fake2):
 
 
 # ---------------------------------------------------------------- แท็บ TMS (ชีต Planning Upload Template)
-def tms_patch(monkeypatch, plan, b100=None):
+def tms_patch(monkeypatch, plan, b100=None, store=None):
     from app import tms
     from app.sheets import Sheets, SheetsError
 
@@ -1517,6 +1517,8 @@ def tms_patch(monkeypatch, plan, b100=None):
                 return plan
             if sid == config.B100_SHEET_ID and b100 is not None:
                 return b100
+            if sid == config.TMS_STORE_SHEET_ID and store is not None:
+                return store
             raise SheetsError("Google Sheets ตอบกลับผิดพลาด (403): The caller does not have permission")
     monkeypatch.setattr(tms, "Sheets", P)
 
@@ -1663,6 +1665,49 @@ def test_tms_sheet_fallbacks(client, monkeypatch):
             raise SheetsError("Google Sheets ตอบกลับผิดพลาด (403): no")
     with pytest.raises(service.AppError, match="Viewer"):
         tms.reload_ref("admin", sh=NoAccess([]))
+
+
+def test_tms_archive_uploads(client, monkeypatch):
+    """Got 2026-12-22: ทุกครั้งที่อัพไฟล์ เก็บข้อมูลทั้งไฟล์ลงชีตเก็บข้อมูล (แท็บละชนิด แทนของเดิม) + ประวัติอัพไฟล์
+    / ชีตยังไม่แชร์ = อัพในเว็บยังใช้ได้ แจ้งวิธีแชร์ / ไม่มีปุ่มดึง ZOILE จากชีตแล้ว"""
+    import base64
+    from app import tms
+    from tests import tms_fixture as F
+    monkeypatch.setenv("TMS_USERS", "admin")
+    old = [["เก่า"] * 26 for _ in range(40)]                      # ข้อมูลเก่าในแท็บ ZOILE30 ต้องหายหมด
+    store = FakeSheets([FakeSheet(154053079, "ZOILE30", old)])
+    tms_patch(monkeypatch, F.plan_book(), F.b100_book(), store)
+    b64 = lambda raw: base64.b64encode(raw).decode()  # noqa: E731
+    z30 = F.z30_rows()
+    files = [{"name": "z12.xlsx", "data": b64(F.xlsx(F.Z12_HEAD, F.z12_rows()))},
+             {"name": "z30.xlsx", "data": b64(F.xlsx(F.Z30_HEAD, z30))},
+             {"name": "ตารางปั๊ม 22-12.xlsx", "data": b64(F.pump_xlsx())}]
+    st = tms.upload_files("admin", files)
+    assert st["archive"]["ok"] and st["archive"]["tabs"] == ["ZOILE12", "ZOILE30", "ตารางปั๊ม"], st["archive"]
+    assert st["storeUrl"].endswith(config.TMS_STORE_SHEET_ID + "/edit") and st["pump"]["trips"] == 3
+    zt = store.get("ZOILE30", "A1:AZ")
+    assert zt[0] == F.Z30_HEAD and len(zt) == 1 + len(z30) and not any("เก่า" in r for r in zt)
+    assert store.book["ZOILE30"].sid == 154053079 and store.book["ZOILE30"].row_count == len(zt) + 1
+    assert store.get("ZOILE12", "A1:AZ")[0] == F.Z12_HEAD
+    pt = store.get("ตารางปั๊ม", "A1:Z")
+    assert pt[0] == ["ตารางจัดส่ง งานปั๊ม"] and pt[2][:4] == ["คลัง", "ลำดับ", "จุดรับงาน", "เวลาถึงจุดโหลด"]
+    assert pt[5][3:5] == ["22/12/2026 15:00", "22/12/2026 18:30:00"] and pt[5][7] == "651"
+    log = store.get("ประวัติอัพไฟล์", "A1:H")
+    assert log[0] == tms.ARCHIVE_LOG_HEAD and [r[2] for r in log[1:]] == ["ZOILE12", "ZOILE30", "ตารางจัดส่งงานปั๊ม"]
+    assert log[2][3:6] == ["z30.xlsx", str(len(z30)), "2026-12-22"] and log[3][3:7] == ["ตารางปั๊ม 22-12.xlsx", "3", F.D, "1"]
+    # อัพ ZOILE30 อย่างเดียวซ้ำ 2 ไฟล์ = ต่อกัน ไม่มีหัวตารางซ้ำ / แท็บอื่นไม่ถูกแตะ / ประวัติต่อท้าย
+    st = tms.upload_files("admin", [files[1], files[1]])
+    zt2 = store.get("ZOILE30", "A1:AZ")
+    assert st["archive"]["tabs"] == ["ZOILE30"] and zt2[0] == F.Z30_HEAD and len(zt2) == 1 + 2 * len(z30)
+    assert len(store.get("ประวัติอัพไฟล์", "A1:H")) == 6 and store.get("ตารางปั๊ม", "A1:A1") == [["ตารางจัดส่ง งานปั๊ม"]]
+    # ยังไม่แชร์ชีต = อัพได้ปกติ แต่แจ้งให้แชร์เป็น Editor
+    tms_patch(monkeypatch, F.plan_book(), F.b100_book())
+    st = tms.upload_files("admin", [files[1]])
+    assert st["z30"]["n"] == len(z30) and not st["archive"]["ok"] and "Editor" in st["archive"]["msg"]
+    monkeypatch.setattr(config, "TMS_STORE_SHEET_ID", "")
+    assert tms.upload_files("admin", [files[1]])["archive"] is None
+    login(client)
+    assert b'id="tmsPull"' not in client.get("/").data and not call(client, "tmsPullZoile").get_json()["ok"]
 
 
 def test_tms_helpers():
