@@ -851,13 +851,13 @@ def _std_days(ref, row):
     งานปั๊ม: STD.Time:สถานี รหัสปั๊ม (B) -> คอลัมน์ของต้นทาง TOP / NK / LLK (AT:AV)"""
     if row["kind"] == "transfer":
         short = ref["short"].get(_k(row["dest"]))
-        nd = row.get("nd")
+        nd = row.get("snd") or row.get("nd")         # ตารางงานโอน ("+" = 2 คน / "ชื่อ 1" = 1 คน) ก่อน แล้วค่อยนับชื่อใน ZOILE30
         if not short:
             return None, "", f"ไม่พบชื่อคลัง {row['dest'] or '-'} ในแท็บ List (คอลัมน์ AG) จึงหาเวลามาตรฐานไม่ได้"
         if not nd or not row.get("origin"):
             return None, "", ("ไม่มีจำนวน พขร." if not nd else "ไม่มีต้นทาง") + " จึงหาเวลามาตรฐานในแท็บ STD.Time:โอนคลัง ไม่ได้"
         days = ref["stdT"].get(_std_tkey(nd, row["origin"], short))
-        what = f"ขับ {nd} คน · {row['origin']} → {short}"
+        what = f"ขับ {nd} คน{' (ตามตาราง)' if row.get('snd') else ''} · {row['origin']} → {short}"
         return days, what, "" if days is not None else \
             f"ไม่พบเวลามาตรฐานในแท็บ STD.Time:โอนคลัง (คนขับ {nd} · ต้นทาง {row['origin']} · ปลายทาง {short})"
     code, org = row.get("code"), row.get("origin")
@@ -1318,8 +1318,13 @@ def apply_tsched(rows, items, d, ref, notes, rnd="1"):
         used.add(pick)
         x = day[pick]
         out[trip] = (_pdt(x["tload"]), _pdt(x["tdest"]), _tround(x))
+        snd = sched_nd(x)
         for r in rs:
             r["sched"] = _tsrc(x)
+            r["snd"] = snd or ""
+        if snd and first["nd"] and snd != first["nd"]:
+            _iss(first, "n2", f"ตารางงานโอนเป็นขับ {snd} คน (\"{x['names']}\") แต่ ZOILE30 มีชื่อ พขร. {first['nd']} คน "
+                 f"— เวลา STD ใช้ขับ {snd} คนตามตาราง เช็คว่าใครขับจริง", "warn")
         if warn:
             _iss(first, "load", warn, "warn")
         if not x["tdest"]:
@@ -1332,6 +1337,19 @@ def apply_tsched(rows, items, d, ref, notes, rnd="1"):
         notes.append(f"ในตารางงานโอนมี {len(left)} คันที่ไม่มีงานใน ZOILE ({lst}{' …' if len(left) > 20 else ''}) "
                      "— รถเหล่านี้ยังไม่มี Shipment ใน ZOILE12 / ZOILE30 จึงไม่ได้สร้างงาน (เช็คว่าอัพ ZOILE ครบ / ตรงวันไหม)")
     return out
+
+
+def sched_nd(x):
+    """จำนวนคนขับจากช่องชื่อในตารางงานโอน (Got 2026-12-23):
+    มี "+" = ขับ 2 คน ("บัญญัติ + จักรพันธ์" / "บัญญัติ +" / "ชัยรัตน์ + 193 วิรัตน์")
+    ลงท้ายด้วย 1 = ขับ 1 คน ("ประจักร์ 1" / "153 โชคชัย 1") / ไม่มีทั้งสองแบบ = ดูช่อง "คนขับ" (ขับ 2 คน) / ไม่มี = None"""
+    names = _t(x.get("names"))
+    if "+" in names:
+        return 2
+    if re.search(r"(?:^|\s)1\s*(?:คน)?\s*$", names):
+        return 1
+    n = re.sub(r"\D", "", _t(x.get("nd")))
+    return int(n) if n in ("1", "2") else None
 
 
 def _tsrc(x):

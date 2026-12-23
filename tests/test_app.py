@@ -1857,6 +1857,12 @@ def test_tms_transfer_schedule(client, monkeypatch):
     it = sd["items"][0]
     assert (it["trip"], it["set"], it["std"], it["setH"], it["stdH"], it["diff"], it["choice"]) == (
         "T:R100", "2026-12-22 17:00", "2026-12-22 18:00", "8:00", "9:00", -60, "")
+    # Got 2026-12-23: จำนวนคนขับในตารางงานโอน = ช่องชื่อ มี "+" = 2 คน / ลงท้าย 1 = 1 คน
+    for names, nd in (("บัญญัติ + จักรพันธ์", 2), ("บัญญัติ +", 2), ("ทวี+", 2), ("ชัยรัตน์ + 193 วิรัตน์", 2),
+                      ("ประจักร์ 1", 1), ("153 โชคชัย 1", 1), ("177 ประพันธ์ 1", 1), ("สมภาร", None)):
+        assert tms.sched_nd({"names": names, "nd": ""}) == nd, names
+    assert tms.sched_nd({"names": "สมภาร", "nd": "ขับ 2 คน"}) == 2 and tr[0]["snd"] == 2
+    assert "ขับ 2 คน (ตามตาราง)" in it["what"]
     rs = call(client, "tmsBuild", "transfer", F.D, "1", "", {"_std": {"T:R100": "std"}}).get_json()["result"]
     assert rs["rows"][0]["deliver"] == "2026-12-22 18:00" and not rs["rows"][0]["iss"] and rs["std"]["pending"] == 0
     assert rs["rows"][0]["dsrc"] == "STD (เลือกแล้ว)" and rs["std"]["items"][0]["choice"] == "std"
@@ -1868,8 +1874,8 @@ def test_tms_transfer_schedule(client, monkeypatch):
     assert r2r["round"] == "2" and [x["vno"] for x in t2] == ["130", "130"] and all(x["round"] == "2" for x in t2)
     assert (t2[0]["load"], t2[0]["deliver"], t2[1]["load"], t2[1]["deliver"]) == (
         "2026-12-22 10:00", "2026-12-22 23:30", "2026-12-22 10:00", "2026-12-23 02:15")
-    # STD ขับ 1 คน SPRC-RY -> ปักธงชัย = 10 ชม. -> 20:00 / เลือก STD = จุดที่ 2 เลื่อนตาม (+2:45)
-    assert r2r["std"]["items"][0]["std"] == "2026-12-22 20:00"
+    # STD ขับ 1 คน ("หก 1" ในตาราง) SPRC-RY -> ปักธงชัย = 10 ชม. -> 20:00 / เลือก STD = จุดที่ 2 เลื่อนตาม (+2:45)
+    assert r2r["std"]["items"][0]["std"] == "2026-12-22 20:00" and t2[0]["snd"] == 1 and "n2" not in t2[0]["iss"]
     t2s = call(client, "tmsBuild", "transfer", F.D, "2", "", {"_std": {"T:R200": "std"}}).get_json()["result"]["rows"]
     assert (t2s[0]["deliver"], t2s[1]["deliver"]) == ("2026-12-22 20:00", "2026-12-22 22:45")
     assert t2[0]["iss"]["load"][0] == "warn" and "ไม่ตรงกับ ZOILE" in t2[0]["iss"]["load"][1]
