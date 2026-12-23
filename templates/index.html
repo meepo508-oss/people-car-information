@@ -273,6 +273,12 @@
     <div class="df"><button class="btn danger hidden" id="edDelete"></button><span class="msg" id="edMsg"></span><button class="btn" id="edCancel">ยกเลิก</button><button class="btn primary" id="edSave">บันทึก</button></div>
   </dialog>
 
+  <dialog id="aDlg" class="adlg" aria-labelledby="aDlgTitle">
+    <div class="dh"><h3 id="aDlgTitle"></h3><button class="btn sm" id="aDlgClose" aria-label="ปิด">✕</button></div>
+    <div class="db" id="aDlgBody"></div>
+    <div class="df"><span class="msg">พิมพ์หรือเลือกชื่อ แล้วกด Enter = บันทึก · ถ้าคนนั้นอยู่รถคันอื่น ระบบจะถามก่อนย้าย</span><button class="btn" id="aDlgDone">ปิด</button></div>
+  </dialog>
+
   <dialog id="askDlg" class="askdlg">
     <div class="db"><p id="askMsg"></p></div>
     <div class="df"><button class="btn" id="askNo">ยกเลิก</button><button class="btn primary" id="askOk">ตกลง</button></div>

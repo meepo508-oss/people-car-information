@@ -3768,7 +3768,7 @@ function renderAssign() {
   });
   const view = S.aView === 'view';
   document.querySelectorAll('#aView button').forEach((b) => b.classList.toggle('on', b.dataset.av === (view ? 'view' : 'edit')));
-  $('aHelp').textContent = view ? 'ดูภาพรวม: รถ 1 คัน = 1 การ์ด แยกตามประเภทรถ · ขอบเขียว = คนครบ · เหลือง = ยังขาดคน · แดง = ไม่มีคนขับ · กรองด้วยชื่อคน / ประเภทรถ / จำนวนคนขับ / หัวหน้างาน ด้านบนได้ · กดการ์ดเพื่อไปแก้ชื่อของรถคันนั้น'
+  $('aHelp').textContent = view ? 'ดูภาพรวม: รถ 1 คัน = 1 การ์ด แยกตามประเภทรถ · ขอบเขียว = คนครบ · เหลือง = ยังขาดคน · แดง = ไม่มีคนขับ · กรองด้วยชื่อคน / ประเภทรถ / จำนวนคนขับ / หัวหน้างาน ด้านบนได้ · กดการ์ดเพื่อแก้ชื่อคนขับของรถคันนั้นได้เลย'
     : 'พิมพ์หรือเลือกชื่อในช่อง แล้วกด Enter — ถ้าคนนั้นประจำรถคันอื่นอยู่ จะย้ายมาคันนี้ให้ (ช่องเดิมว่าง) ระบบจะส่งไปแก้ในชีต "พขร.ประจำรถ" และเบอร์รถในชีต "ข้อมูลคน" จะเปลี่ยนตาม';
   $('aList').classList.toggle('av-on', view);
   if (view) { $('aList').innerHTML = assignOverviewHtml(shown, free, !!(q || cf.length || tsel.length || ssel.length)); return; }
@@ -3801,7 +3801,7 @@ function assignOverviewHtml(ents, free, filtered) {
       const n = ss.filter((x) => x.name).length, st = avState(n, ss.length);
       c[st]++; fill += n; slots += ss.length;
       const who = ss.map((x) => `<div class="av-n${x.name ? '' : ' x'}">${x.name ? '👤 ' + esc(x.name) : '— ว่าง —'}</div>`).join('');
-      return `<button type="button" class="av-tile ${st}" data-avv="${esc(vno)}" title="${esc(`รถ ${vno}${ss[0].plate ? ' · ' + ss[0].plate : ''}${supOf(vno) ? ' · ' + supOf(vno) : ''}\n` + ss.map((x) => `พขร.${x.seq}: ${x.name || 'ว่าง'}`).join('\n') + '\nกดเพื่อไปแก้')}">
+      return `<button type="button" class="av-tile ${st}" data-avv="${esc(vno)}" title="${esc(`รถ ${vno}${ss[0].plate ? ' · ' + ss[0].plate : ''}${supOf(vno) ? ' · ' + supOf(vno) : ''}\n` + ss.map((x) => `พขร.${x.seq}: ${x.name || 'ว่าง'}`).join('\n') + '\nกดเพื่อแก้')}">
         <span class="av-c">${n}/${ss.length}</span><div class="av-v"><b>${esc(vno)}</b><span>${esc(ss[0].plate || '')}</span></div>${who}</button>`;
     }).join('');
     return `<div class="av-grp"><div class="av-gh"><b>${esc(t)}</b><span class="muted">${es.length} คัน · ครบ ${c.f} · ขาดคน ${c.h} · ไม่มีคนขับ ${c.e} · คนขับ ${fill}/${slots} ช่อง (${Math.round(pct(fill, slots))}%)</span>
@@ -3811,6 +3811,26 @@ function assignOverviewHtml(ents, free, filtered) {
   const freeCard = free.length && !filtered ? `<div class="av-grp"><div class="av-gh"><b>คนที่ยังไม่มีรถ</b><span class="muted">${free.length} คน (ไม่นับคนที่ออกแล้ว)</span></div>
     <div class="av-free">${free.map((n) => `<span>${esc(n)}</span>`).join('')}</div></div>` : '';
   return cards + freeCard;
+}
+/* กดการ์ดในหน้าภาพรวม = กล่องแก้ พขร. ของรถคันนั้น (Got 2026-12-23 "ให้เด้งขึ้นมาเพื่อแก้ไขได้เลย ไม่ต้องเด้งไปหน้าหลัก") */
+function aDlgRender() {
+  const d = $('aDlg'), vno = d.dataset.vno;
+  const ss = assignSlots().filter((x) => x.vno === vno).sort((x, y) => (parseFloat(x.seq) || 0) - (parseFloat(y.seq) || 0));
+  if (!ss.length) { if (d.open) d.close(); return; }
+  const v = S.vByNo[vno] || {}, n = ss.filter((x) => x.name).length;
+  $('aDlgTitle').innerHTML = `รถ ${esc(vno)} <span class="muted">${[ss[0].plate, ss[0].vtype, v.sup].filter(Boolean).map(esc).join(' · ')}</span> <span class="av-c2 ${avState(n, ss.length)}">${n}/${ss.length} คน</span>`;
+  $('aDlgBody').innerHTML = ss.map((x) => `<div class="item asg${x.name ? '' : ' empty-slot'}">
+      <div class="who"><b>พขร.${esc(x.seq)}</b></div>
+      <input type="text" list="aNames" data-asg="${x.row}" value="${esc(x.name)}" data-orig="${esc(x.name)}" placeholder="— ว่าง — พิมพ์/เลือกชื่อ" autocomplete="off" aria-label="พขร.${esc(x.seq)} รถ ${esc(vno)}">
+      ${x.name ? `<button class="btn sm" data-clear="${x.row}" title="เอาคนออกจากช่องนี้">✕ เอาออก</button>` : '<span></span>'}
+    </div>`).join('');
+}
+function openAssignDlg(vno) {
+  const d = $('aDlg'); d.dataset.vno = vno;
+  aDlgRender();
+  if (!d.open) d.showModal();
+  const i = d.querySelector('input[data-asg][value=""]') || d.querySelector('input[data-asg]');
+  if (i) i.focus();
 }
 async function assignSet(row, name) {
   const slot = assignSlots().find((x) => x.row === row); if (!slot) return;
@@ -3858,6 +3878,12 @@ function bindAssign() {
   $('aList').addEventListener('keydown', (e) => { const i = e.target.closest('input[data-asg]'); if (i && e.key === 'Enter') i.blur(); });
   const av = (() => { try { return localStorage.getItem('aView'); } catch (e) { return null; } })();
   S.aView = av === 'view' ? 'view' : 'edit';
+  const dlg = $('aDlg'), dlgSet = async (row, v) => { await assignSet(row, v); if (dlg.open) aDlgRender(); };
+  dlg.addEventListener('change', (e) => { const i = e.target.closest('input[data-asg]'); if (i) dlgSet(+i.dataset.asg, i.value); });
+  dlg.addEventListener('keydown', (e) => { const i = e.target.closest('input[data-asg]'); if (i && e.key === 'Enter') { e.preventDefault(); i.blur(); } });
+  dlg.addEventListener('click', (e) => { const b = e.target.closest('[data-clear]'); if (b) dlgSet(+b.dataset.clear, ''); });
+  $('aDlgClose').addEventListener('click', () => dlg.close());
+  $('aDlgDone').addEventListener('click', () => dlg.close());
   $('aView').addEventListener('click', (e) => {
     const b = e.target.closest('[data-av]'); if (!b || b.dataset.av === S.aView) return;
     S.aView = b.dataset.av;
@@ -3866,14 +3892,7 @@ function bindAssign() {
   });
   $('aList').addEventListener('click', (e) => {
     const t = e.target.closest('[data-avv]');
-    if (t) {   // กดการ์ด = ไปหน้าแก้ไขที่รถคันนั้น
-      S.aView = 'edit';
-      try { localStorage.setItem('aView', 'edit'); } catch (err) { /* ignore */ }
-      renderAssign();
-      const g = [...document.querySelectorAll('#aList .group')].find((x) => x.dataset.gvno === t.dataset.avv);
-      if (g) { g.scrollIntoView({ behavior: 'smooth', block: 'center' }); g.classList.add('flash'); setTimeout(() => g.classList.remove('flash'), 1800); }
-      return;
-    }
+    if (t) { openAssignDlg(t.dataset.avv); return; }   // กดการ์ด = กล่องแก้ของรถคันนั้น (อยู่หน้าภาพรวมต่อ)
     const b = e.target.closest('[data-clear]'); if (b) assignSet(+b.dataset.clear, '');
     const d = e.target.closest('[data-delveh]'); if (d) deleteAssignVehicle(d.dataset.delveh);
   });
