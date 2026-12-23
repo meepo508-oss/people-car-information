@@ -106,8 +106,26 @@ async function syncNow() {
     const j = await r.json();
     showSync(j.status || {}, j.error);
     if (j.busy || (j.status && j.status.pending && !j.error)) syncSoon(5000);
+    if (j.masters && j.masters.changed) refreshMasters();
   } catch (e) { showSync({ pending: -1 }, errMsg(e)); }
   finally { syncBusy = false; }
+}
+/* มีคนแก้รายชื่อคน/รถ/พขร.ประจำรถ ในชีตโดยตรง แล้วเซิร์ฟเวอร์ดึงเข้ามาแล้ว (Got 2026-12-23)
+   -> อัปเดตรายชื่อในหน้านี้ให้เอง ไม่แตะที่แก้ค้างไว้ · ถ้ากำลังแก้/เปิดกล่องอยู่ ไม่วาดใหม่ แค่บอกให้กดโหลดใหม่ทีหลัง */
+async function refreshMasters() {
+  const busy = dirtyKeys('att').length || dirtyKeys('veh').length || (S.boot && ratioDirty()) ||
+    document.querySelector('dialog[open]') || PG_ED.sel || VG_ED.sel || AS.key != null;
+  if (busy) { toast('มีการแก้รายชื่อคน/รถในชีต · กดปุ่มโหลดใหม่ (🔄) เมื่อบันทึกเสร็จ เพื่อดูค่าล่าสุด'); return; }
+  try {
+    const b = await call('getBootstrap', S.att.date || '', S.veh.date || '');
+    const boot = Object.assign({}, S.boot, { people: b.people, vehicles: b.vehicles, assign: b.assign, removed: b.removed, needsImport: b.needsImport });
+    buildMaster(boot);
+    S.masterDirty = true;
+    if (!window.APP_DASH_ONLY) { renderDay('att'); renderDay('veh'); }
+    if (S.tab === 'people' || S.tab === 'vehicles') renderMasterTables();
+    if (S.tab === 'assign') renderAssign();
+    toast('อัปเดตรายชื่อคน/รถ ตามที่แก้ในชีตแล้ว');
+  } catch (e) { /* ไม่เป็นไร: โหลดหน้าใหม่ครั้งหน้าก็ได้ค่าล่าสุด */ }
 }
 function showSync(st, err) {
   const el = $('syncBadge'); if (!el) return;

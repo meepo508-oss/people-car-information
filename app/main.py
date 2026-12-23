@@ -196,6 +196,12 @@ def api_sync():
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
         r = {"ok": False, "error": str(e)}
+    if r.get("ok") and not r.get("busy"):
+        try:   # มีคนแก้รายชื่อคน/รถในชีตโดยตรง -> ดึงเข้าเว็บให้เอง (ทุก 10 นาทีอย่างมาก)
+            r["masters"] = sync.pull_masters_if_stale()
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            r["masters"] = {"pulled": False, "changed": False, "error": str(e)}
     r["status"] = service.sync_status()
     return jsonify(r)
 

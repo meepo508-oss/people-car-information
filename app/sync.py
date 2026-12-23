@@ -5,6 +5,7 @@
 """
 import re
 import time
+import traceback
 from datetime import date, timedelta
 
 from psycopg.types.json import Jsonb
@@ -783,9 +784,50 @@ def refresh_and_import(sh=None, convert=False):
     try:
         sh = sh or Sheets()
         r = refresh_derived(sh, convert=convert)
-        if r["written"] or r["formulas"]:
-            import_masters(sh)
+        import_masters(sh)   # ดึงทุกครั้ง: ชื่อ/รหัส SAP/เบอร์โทร ที่แก้ในชีตโดยตรงต้องเข้ามาด้วย ไม่ใช่แค่ช่องที่คำนวณ
         return r
+    finally:
+        _unlock()
+
+
+MASTER_PULL_AGE = 600   # วินาที: รายชื่อในเว็บเก่ากว่านี้ = ดึงจากชีตใหม่ (ตอนหน้าเว็บเรียก /api/sync)
+
+
+def _masters_fp():
+    """ลายนิ้วมือของรายชื่อคน/รถ/พขร.ประจำรถ ในเว็บ (ใช้ดูว่าดึงจากชีตแล้วมีอะไรเปลี่ยนไหม)"""
+    return db.one("select md5(coalesce(string_agg(kind || ':' || row_no || ':' || key || ':' || cells::text, '|' "
+                  "order by kind, row_no), '')) as h from master_rows")["h"]
+
+
+def pull_masters_if_stale(max_age=MASTER_PULL_AGE, sh=None):
+    """ดึงรายชื่อคน / รถ / พขร.ประจำรถ จากชีตให้เอง เมื่อดึงครั้งล่าสุดนานเกิน max_age วินาที
+    (Got 2026-12-23: แก้ชื่อ/รหัส SAP ในชีตโดยตรงแล้วเว็บไม่เปลี่ยน)
+    ข้าม (ไม่แตะอะไร) เมื่อ: ยังไม่เคยดึงจากชีต / ยังมีการแก้รายชื่อในเว็บที่ยังไม่ได้ส่งไปชีต / มีงานอื่นกำลังส่งอยู่
+    -> {"pulled": bool, "changed": bool}"""
+    out = {"pulled": False, "changed": False}
+    if not config.sheets_enabled():
+        return out
+    q = "select count(*) as n, extract(epoch from now() - min(synced_at)) as age from master_meta"
+    m = db.one(q)
+    if not m["n"] or m["age"] is None or m["age"] < max_age:
+        return out
+    if db.one("select count(*) as n from sync_queue where done_at is null and op = any(%s)", (list(MASTER_OPS),))["n"]:
+        return out   # ดึงทับตอนนี้ = ที่แก้ในเว็บแต่ยังไม่ถึงชีตจะหาย -> รอส่งให้ครบก่อน
+    if not _try_lock():
+        return out
+    try:
+        m = db.one(q)   # อีกหน้าอาจเพิ่งดึงไปตอนรอล็อก
+        if m["age"] is None or m["age"] < max_age:
+            return out
+        before = _masters_fp()
+        sh = sh or Sheets()
+        try:   # เติม ประเภทรถ/เบอร์รถ/พขร./หัวหน้างาน/จำนวนคน ให้ตรงกับหน้า พขร.ประจำรถ ก่อน (เหมือน cron ตี 1)
+            refresh_derived(sh)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        import_masters(sh)
+        out.update(pulled=True, changed=_masters_fp() != before)
+        return out
     finally:
         _unlock()
 

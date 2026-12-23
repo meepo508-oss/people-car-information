@@ -1886,3 +1886,28 @@ def test_tms_round_time_inputs(client, monkeypatch):
     t = call(client, "tmsBuild", "transfer", F.D, "2", "17:30").get_json()["result"]   # ไม่มีตาราง = ทุกเที่ยว รอบที่เลือก 08:00
     assert t["round"] == "2" and t["time"] == "" and len(t["rows"]) == 3 and t["rows"][0]["load"] == "2026-12-22 08:00"
     assert any("ยังไม่ได้อัพตารางงานโอน" in n for n in t["notes"])
+
+
+def test_pull_masters_when_sheet_edited_directly(fake, monkeypatch):
+    """Got 2026-12-23: แก้ชื่อ/รหัส SAP ในชีตข้อมูลคนโดยตรง -> หน้าเว็บเรียก /api/sync แล้วดึงเข้ามาให้เอง (ไม่เกินทุก 10 นาที)"""
+    monkeypatch.setattr(config, "sheets_enabled", lambda: True)
+    ps = fake.book["ข้อมูลคน"]
+    ps.set(3, 5, ps.mk("สมชาย ใจดีมาก")); ps.set(3, 8, ps.mk(1000000321))
+    who = lambda: next(x for x in service.read_master("people")["rows"] if x["key"] == "E001")["cells"]
+    assert sync.pull_masters_if_stale(sh=fake) == {"pulled": False, "changed": False}     # เพิ่งดึงไป = ยังไม่ดึง
+    assert who()[5] == "สมชาย ใจดี"
+    old = "update master_meta set synced_at = now() - interval '11 minutes'"
+    db.execute(old)
+    service.update_master_row("admin", "vehicles", 4, "R01", {"2": "70-1234"})            # มีการแก้ในเว็บที่ยังไม่ถึงชีต
+    assert sync.pull_masters_if_stale(sh=fake)["pulled"] is False                         # ไม่ดึงทับ
+    assert service.read_master("vehicles")["rows"][0]["cells"][2] == "70-1234"
+    flush(fake)                                                                           # ส่งแล้ว (flush ดึงรายชื่อกลับเองด้วย)
+    assert who()[5] == "สมชาย ใจดีมาก" and who()[8] == "1000000321"
+    ps.set(3, 7, ps.mk("089-0000000"))
+    assert sync.pull_masters_if_stale(sh=fake)["pulled"] is False                         # flush เพิ่งดึงไป
+    db.execute(old)
+    assert sync.pull_masters_if_stale(sh=fake) == {"pulled": True, "changed": True}
+    assert who()[7] == "089-0000000"
+    db.execute(old)
+    assert sync.pull_masters_if_stale(sh=fake) == {"pulled": True, "changed": False}      # ไม่มีอะไรเปลี่ยน
+    assert service.read_master("vehicles")["rows"][0]["cells"][2] == "70-1234"
