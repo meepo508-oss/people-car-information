@@ -5042,7 +5042,7 @@ function tmsRender() {
   const merge = oth.length ? `<div class="tms-merge${R.merged ? ' on' : ''}">${R.merged
     ? `<span>✅ รวม ${othTxt} ไว้ใน <b>รอบ ${esc(R.round)}</b> แล้ว (ในไฟล์จะเป็นรอบ ${esc(R.round)} ทั้งหมด)</span><button type="button" class="btn sm" data-tmerge="0">↩ ไม่รวม</button>`
     : `<span>⚠️ ไม่รวม ${othTxt} ตามตารางงานโอน (เที่ยวที่ไม่มีในตารางนับเป็นรอบ 1)</span><button type="button" class="btn sm primary" data-tmerge="1">➕ รวมไว้ในรอบ ${esc(R.round)} ด้วย</button>`}</div>` : '';
-  const notes = (R.notes.length ? `<div class="tms-notes">${R.notes.map((n) => `<div>⚠️ ${esc(n)}</div>`).join('')}</div>` : '') + merge + tmsStdHtml(R);
+  const notes = (R.notes.length ? `<div class="tms-notes">${R.notes.map((n) => `<div>⚠️ ${esc(n)}</div>`).join('')}</div>` : '') + merge + tmsZcHtml(R) + tmsStdHtml(R);
   const hasTms = !!R.tms, v = hasTms ? TMS.view[k] : 'rows';
   const nw = hasTms ? R.tms.rows.filter((w) => !TMS.off[w.tkey]) : [];
   const seg = hasTms ? `<div class="rt-seg tms-view"><button type="button" data-tview="rows"${v === 'rows' ? ' class="on"' : ''}>📋 ตารางงาน (${tmsN(R.rows.length)} แถว)</button><button type="button" data-tview="tms"${v === 'tms' ? ' class="on"' : ''}>🗺️ แผน TMS (${tmsN(new Set(nw.map((w) => w.trip)).size)} Trip)</button></div>` : '';
@@ -5050,6 +5050,19 @@ function tmsRender() {
     <div class="tms-rh"><h3>${TMS_CAT[k]} ${thDate(R.date)} (${TH_DOW[dow(R.date)]})${R.round ? ` · รอบ ${esc(R.round)}` : ' · หลายรอบ'}${k === 'transfer' ? (R.src && R.src.tsched ? ' · เวลาตามตารางงานโอน' : ` · ไม่มีตารางงานโอน (โหลด ${TMS_DEF_TIME} น.)`) : R.time ? ` · โหลด ${esc(R.time)} น.` : ''}</h3>${seg}</div>
     ${notes}<div class="tms-chips">${chips}</div>
     <div id="tmsBody">${v === 'tms' ? tmsTmsHtml(nw) : tmsKindHtml(k)}</div></div>`;
+}
+// Got 2026-12-23 "ถ้าใน Zoil30 กับ ตาราง ทั้งปั๊มทั้งโอน ไม่ตรงกันให้แจ้งเตือนมาหน่อย": สรุปทุกจุดที่ไม่ตรง แยกหมวด
+const TMS_ZC = [['vehicle', '🚚 รถไม่ตรง'], ['dest', '📍 ปลายทางไม่ตรง'], ['driver', '👤 พขร. ไม่ตรง'],
+  ['missing', '📋 มีในตาราง แต่ไม่มีใน ZOILE30'], ['extra', '🧾 มีใน ZOILE30 แต่ไม่มีในตาราง']];
+function tmsZcHtml(R) {
+  const z = R.zcmp;
+  if (!z) return '';
+  const src = R.kind === 'transfer' ? 'ตารางงานโอน' : 'ตารางปั๊ม';
+  if (!z.length) return `<div class="tms-std ok">🔍 ZOILE30 ตรงกับ${src}ทุกเที่ยว (รถ / ปลายทาง / พขร. / ไม่มีงานตกหล่น)</div>`;
+  const grp = TMS_ZC.map(([c, l]) => [l, z.filter((x) => x.cat === c)]).filter(([, a]) => a.length);
+  return `<details class="tms-zc" open><summary><b>🔍 ZOILE30 กับ${src} ไม่ตรงกัน ${z.length} รายการ</b> · ${grp.map(([l, a]) => `${l} ${a.length}`).join(' · ')}</summary>
+    <div class="muted tms-hint">ระบบยังสร้างงานให้ตามที่จับคู่ได้ แต่ควรเช็คแต่ละข้อ (แถวที่เกี่ยวข้องในตารางด้านล่างขึ้นสีเหลือง / แดง)</div>
+    ${grp.map(([l, a]) => `<div class="tms-zc-g"><div class="tms-zc-h">${l} (${a.length})</div>${a.map((x) => `<div>${x.tripNo ? `<span class="tms-pn">เที่ยว ${x.tripNo}</span> ` : ''}${x.vno && !x.msg.includes('รถ ' + x.vno) ? `<b>รถ ${esc(x.vno)}</b> · ` : ''}${esc(x.msg)}</div>`).join('')}</div>`).join('')}</details>`;
 }
 // Got 2026-12-23: เทียบเวลาถึงจุดแรกที่ตั้งไว้ (ตารางงานโอน / ตารางปั๊ม) กับ เวลาโหลด + STD
 // งานโอน = STD.Time:โอนคลัง คนขับ (B) + ต้นทาง + ปลายทาง -> Q ชม. · งานปั๊ม = STD.Time:สถานี รหัสปั๊ม -> AT:AV (TOP / NK / LLK)

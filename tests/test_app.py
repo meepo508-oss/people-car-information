@@ -1879,8 +1879,11 @@ def test_tms_transfer_schedule(client, monkeypatch):
     t2s = call(client, "tmsBuild", "transfer", F.D, "2", "", {"_std": {"T:R200": "std"}}).get_json()["result"]["rows"]
     assert (t2s[0]["deliver"], t2s[1]["deliver"]) == ("2026-12-22 20:00", "2026-12-22 22:45")
     assert t2[0]["iss"]["load"][0] == "warn" and "ไม่ตรงกับ ZOILE" in t2[0]["iss"]["load"][1]
-    assert r2r["other"] == {"1": 1} and not any("155 PL" in n for n in r2r["notes"])
-    assert any("155 PL" in n for n in r["notes"])                                   # มีในตาราง ไม่มีใน ZOILE
+    assert r2r["other"] == {"1": 1} and not any(x["vno"] == "155" for x in r2r["zcmp"])
+    # Got 2026-12-23 "ถ้าใน Zoil30 กับ ตาราง ... ไม่ตรงกันให้แจ้งเตือน": R200 ไปปักธงชัยใน ZOILE แต่ตารางเป็นขอนแก่น = ปลายทางไม่ตรง
+    assert [(x["cat"], x["vno"]) for x in r2r["zcmp"]] == [("dest", "130")]
+    # มีในตาราง ไม่มีใน ZOILE -> กล่องสรุป ZOILE30 กับตาราง (ไม่ใช่หมายเหตุด้านบนแล้ว)
+    assert [(x["cat"], x["vno"]) for x in r["zcmp"]] == [("missing", "155")] and "พิษณุโลก" in r["zcmp"][0]["msg"]
     assert (r["round"], r["time"]) == ("1", "") and [x["vno"] for x in tr] == ["639"]   # รอบ 1: รถ 130 เป็นรอบ 2 ในตาราง
     assert r["other"] == {"2": 1} and not r["merged"]
     # Got 2026-12-22: เลือกได้ว่าจะรวมเที่ยวรอบอื่นไว้ในรอบที่สร้างไหม (merge) -> ทุกเที่ยวเป็นรอบ 1 เวลาตามตารางเหมือนเดิม
@@ -1979,6 +1982,25 @@ def test_tms_std_columns_and_pump_check(client, monkeypatch):
     # SE76 (TOP) STD 3:30 = ตรงกับตาราง (15:00 -> 18:30) / SE87 ไม่มีใน STD = เช็คไม่ได้ (เหลือง)
     assert r["std"]["ok"] == 1 and not r["std"]["items"] and len(r["std"]["nostd"]) == 1 and "SE87" in r["std"]["nostd"][0]
     assert "เช็คเวลากับ STD ไม่ได้" in r["rows"][3]["iss"]["deliver"][1]
+    assert r["zcmp"] == []                                                      # ZOILE30 ตรงกับตารางปั๊มทุกอย่าง
+    # Got 2026-12-23 "ถ้าใน Zoil30 กับ ตาราง ทั้งปั๊มทั้งโอน ไม่ตรงกันให้แจ้งเตือน": พขร. / ปลายทางเกิน / Reference ที่ตารางไม่มี
+    orig = [list(x) for x in F.Z30]
+    z = [list(x) for x in F.Z30]
+    z[7][3] = "นายคนอื่น ขับแทน"                                                  # R301 (รถ 688) คนขับไม่ตรงตาราง
+    z.append(["S300", "กท62-0003", "PTGLG-W0651(SR)/FVM/กท62-0003", "นายทดสอบ สาม/นายทดสอบ สี่", "Z08100", "R300", "D11", "ZSE89", "PT MAX DIESEL", 500])
+    z.append(["S500", "กท62-0003", "PTGLG-W0651(SR)/FVM/กท62-0003", "นายทดสอบ สาม", "Z08100", "R500", "D12", "ZSE90", "PT MAX DIESEL", 700])
+    z.append(["S600", "กท99-0099", "PTGLG-W0999(SR)/FVM/กท99-0099", "นายใคร", "Z08100", "R600", "D13", "ZSE90", "PT MAX DIESEL", 900])
+    monkeypatch.setattr(F, "Z30", z)
+    call(client, "tmsUpload", [{"name": "z30.xlsx", "data": b64(F.xlsx(F.Z30_HEAD, F.z30_rows()))}])
+    r = call(client, "tmsBuild", "station", F.D, "1", "", {}).get_json()["result"]
+    zc = {(x["cat"], x["vno"]): x["msg"] for x in r["zcmp"]}
+    assert set(zc) == {("dest", "651"), ("driver", "688"), ("extra", "651"), ("extra", "999")}, zc
+    assert "SE89 สันทราย3" in zc[("dest", "651")] and "R300" in zc[("dest", "651")]
+    assert "คนอื่น ขับแทน" in zc[("driver", "688")] and r["rows"][2]["iss"]["n1"][0] == "warn"
+    assert "R500" in zc[("extra", "651")] and "รอบนี้" in zc[("extra", "651")]
+    assert "R600" in zc[("extra", "999")] and "ไม่มีในตารางปั๊มวันนี้เลย" in zc[("extra", "999")]
+    monkeypatch.setattr(F, "Z30", orig)
+    call(client, "tmsUpload", [{"name": "z30.xlsx", "data": b64(F.xlsx(F.Z30_HEAD, F.z30_rows()))}])
     # แก้ STD ของ SE76 เป็น 6 ชม. -> ไม่ตรง ต้องเลือก / เลือก STD = จุดแรก 21:00 จุดที่ 2 +2:45
     st = book.book["STD.Time:สถานี"]
     st.set(1, 45, FakeSheet.mk(0.25))

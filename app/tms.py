@@ -841,6 +841,31 @@ def _fill_vp(ref, row):
         _iss(row, "n1", "ไม่มีชื่อ พขร.", "warn")
 
 
+def _zc(row, cat, field, msg, level="warn"):
+    """Got 2026-12-23 "ถ้าใน Zoil30 กับ ตาราง ทั้งปั๊มทั้งโอน ไม่ตรงกันให้แจ้งเตือนมาหน่อย":
+    เตือนที่แถว + เก็บไว้รวมในกล่องสรุป (cat: vehicle / dest / driver / missing = มีในตารางไม่มีใน ZOILE30 / extra = กลับกัน)"""
+    _iss(row, field, msg, level)
+    row.setdefault("zc", []).append([cat, msg])
+
+
+def zc_collect(rows, extra=None):
+    out = []
+    for r in rows:
+        for cat, msg in r.get("zc") or []:
+            out.append({"cat": cat, "trip": r["trip"], "tripNo": r.get("tripNo"), "vno": r.get("vno") or "", "msg": msg})
+    return out + list(extra or [])
+
+
+def _first_names(names):
+    """ชื่อในตารางงานโอน "บัญญัติ + จักรพันธ์" / "153 โชคชัย 1" -> ["บัญญัติ", "จักรพันธ์"] / ["โชคชัย"]"""
+    out = []
+    for part in re.split(r"[+/,]", _t(names)):
+        w = [x for x in re.sub(r"\d+", " ", part).split() if x not in ("คน", "ขับ")]
+        if w:
+            out.append(strip_title(w[0]))
+    return out
+
+
 def _std_tkey(nd, origin, dest):
     return f"{nd}|{_k(origin)}|{_k(dest)}"
 
@@ -1005,7 +1030,8 @@ def build_transfer(ref, z12, z30, d, rnd, hm, sched=None, notes=None, merge=Fals
         row["seq"] = cnt[rf]                        # COUNTIF($D$6:D6, D6)
         rows.append(row)
     notes = notes if notes is not None else []
-    st = apply_tsched(rows, sched, d, ref, notes, rnd) if sched else None
+    zl = extra.setdefault("zl", []) if extra is not None else None
+    st = apply_tsched(rows, sched, d, ref, notes, rnd, zl) if sched else None
     if st is not None:      # Got 2026-12-22 "งานโอน มีให้กดเลือกรอบด้วย": สร้างเฉพาะเที่ยวของรอบที่เลือก (รอบตามตาราง / ไม่มีในตาราง = รอบ 1)
         tr_round = {r["trip"]: (st[r["trip"]][2] if r["trip"] in st else "1") for r in rows}
         other = {}
@@ -1277,7 +1303,7 @@ def _tround(x):
     return x["round"] or "1"            # "NK หนองแค รอบ 1" / "LP ลำปาง รอบ 2" / ไม่มีคำว่ารอบ = รอบ 1
 
 
-def apply_tsched(rows, items, d, ref, notes, rnd="1"):
+def apply_tsched(rows, items, d, ref, notes, rnd="1", zl=None):
     """ใช้เวลาโหลด / เวลาถึงปลายทางตามตารางงานโอน กับงานโอนที่สร้างจาก ZOILE (จับคู่ คลังปลายทาง + เบอร์รถ)
     -> คืน {trip: (เวลาโหลด, เวลาถึงจุดแรก, รอบในตาราง)} หรือ None (ตารางไม่มีวันนี้)
     จับคู่กับทุกแถวของวันนั้น (รถคันเดียวมีหลายรอบ = เลือกแถวที่คลังตรง แล้วรอบตรงกับที่เลือกก่อน)
@@ -1299,7 +1325,7 @@ def apply_tsched(rows, items, d, ref, notes, rnd="1"):
         short = ref["short"].get(_k(first["dest"])) or ""
         cand = [i for i, x in enumerate(day) if i not in used and x["vno"] == vno and vno]
         same = sorted((i for i in cand if _dest_match(day[i], first, short)), key=lambda i: _tround(day[i]) != rnd)
-        pick, warn = None, ""
+        pick, warn, dwarn = None, "", False
         if len(same) >= 1:
             pick = same[0]
             if len([i for i in same if _tround(day[i]) == _tround(day[pick])]) > 1:
@@ -1308,12 +1334,14 @@ def apply_tsched(rows, items, d, ref, notes, rnd="1"):
             pick = cand[0]
             warn = (f"คลังปลายทางในตารางงานโอน \"{day[pick]['dest']}\" ไม่ตรงกับ ZOILE ({first['dest'] or '-'}) "
                     f"— ใช้เวลาตามตาราง ({_tsrc(day[pick])}) เช็คว่ารถ {first['vno']} ไปคลังไหน")
+            dwarn = True
         elif cand:
-            _iss(first, "load", f"รถ {first['vno']} มีในตารางงานโอน {len(cand)} แถว แต่ไม่มีแถวไหนไป {short or first['dest']} "
-                 f"— {why_tail}", "warn")
+            _zc(first, "dest", "load", f"รถ {first['vno']} มีในตารางงานโอน {len(cand)} แถว แต่ไม่มีแถวไหนไป {short or first['dest']} "
+                f"(ใน ZOILE30 ไป {short or first['dest']}) — {why_tail}")
             continue
         else:
-            _iss(first, "load", f"ไม่พบรถ {first['vno'] or '(ไม่มีเบอร์รถ)'} ไป {short or first['dest']} ในตารางงานโอน — {why_tail}", "warn")
+            _zc(first, "extra", "load", f"ไม่พบรถ {first['vno'] or '(ไม่มีเบอร์รถ)'} ไป {short or first['dest']} ในตารางงานโอน "
+                f"(มีใน ZOILE30 Reference {first['ref']}) — {why_tail}")
             continue
         used.add(pick)
         x = day[pick]
@@ -1323,16 +1351,27 @@ def apply_tsched(rows, items, d, ref, notes, rnd="1"):
             r["sched"] = _tsrc(x)
             r["snd"] = snd or ""
         if snd and first["nd"] and snd != first["nd"]:
-            _iss(first, "n2", f"ตารางงานโอนเป็นขับ {snd} คน (\"{x['names']}\") แต่ ZOILE30 มีชื่อ พขร. {first['nd']} คน "
-                 f"— เวลา STD ใช้ขับ {snd} คนตามตาราง เช็คว่าใครขับจริง", "warn")
+            _zc(first, "driver", "n2", f"ตารางงานโอนเป็นขับ {snd} คน (\"{x['names']}\") แต่ ZOILE30 มีชื่อ พขร. {first['nd']} คน "
+                f"— เวลา STD ใช้ขับ {snd} คนตามตาราง เช็คว่าใครขับจริง")
         if warn:
-            _iss(first, "load", warn, "warn")
+            (_zc(first, "dest", "load", warn) if dwarn else _iss(first, "load", warn, "warn"))
+        zn = [n for n in (first.get("n1"), first.get("n2")) if n]
+        zw = [w.casefold() for z in zn for w in strip_title(z).split()]      # ชื่อ / นามสกุลใน ZOILE30
+        miss = [n for n in _first_names(x["names"]) if not any(w.startswith(n.casefold()) for w in zw)]
+        if zn and miss:
+            _zc(first, "driver", "n1", f"ชื่อ พขร. ในตารางงานโอน \"{x['names']}\" ไม่ตรงกับ ZOILE30 ({' / '.join(zn)}) "
+                f"— ไม่พบ {', '.join(miss)} ใน ZOILE30 เช็คว่าใครขับจริง (รหัส / เบอร์โทรในไฟล์มาจากชื่อใน ZOILE30)")
         if not x["tdest"]:
             _iss(first, "deliver", f"ตารางงานโอนไม่มีเวลาถึงปลายทางของรถ {x['vno']} — ใช้เวลามาตรฐาน", "warn")
         elif x["tload"] and x["tdest"] < x["tload"]:
             _iss(first, "deliver", f"เวลาถึงปลายทางในตาราง ({x['tdest']}) ก่อนเวลาโหลด ({x['tload']}) — เช็คตาราง", "warn")
     left = [x for i, x in enumerate(day) if i not in used and _tround(x) == rnd]
-    if left:
+    if left and zl is not None:
+        for x in left:
+            zl.append({"cat": "missing", "trip": "", "tripNo": "", "vno": x["vno"],
+                       "msg": f"รถ {x['vno']} ไป {x['dest'] or x['dname']} ({_tsrc(x)}) มีในตารางงานโอน แต่ไม่มีใน ZOILE12 / ZOILE30 "
+                              "— จึงไม่ได้สร้างงาน (เช็คว่าอัพ ZOILE ครบ / ตรงวันไหม หรือ SAP ยังไม่เปิด Shipment)"})
+    elif left:
         lst = ", ".join(f"{x['vno']} {x['code'] or x['dname']}" for x in left[:20])
         notes.append(f"ในตารางงานโอนมี {len(left)} คันที่ไม่มีงานใน ZOILE ({lst}{' …' if len(left) > 20 else ''}) "
                      "— รถเหล่านี้ยังไม่มี Shipment ใน ZOILE12 / ZOILE30 จึงไม่ได้สร้างงาน (เช็คว่าอัพ ZOILE ครบ / ตรงวันไหม)")
@@ -1534,7 +1573,7 @@ def _pk(p):
     return f"{p['depot']}|{p['seq']}" + (f"#{p['f']}" if p.get("f") else "")
 
 
-def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
+def build_station(ref, pump, z30, d, rnd, hm, overrides=None, zl=None, tships=None, other_vnos=None):
     """งานปั๊ม (สถานี): 1 แถวในตารางงานปั๊ม = 1 เที่ยว, ปลายทางคั่น + = จุดส่งตามลำดับ (loadStationData)"""
     overrides = overrides or {}
     default_load = _combine(d, hm) if hm else None     # ไฟล์ตารางปั๊ม: ไม่มีเวลาโหลด = แจ้ง ไม่เดาเวลา
@@ -1619,7 +1658,69 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
             rows.append(row)
     _ref_by_code(ref, idx, by_ref, rows, nomatch)
     _number_trips(rows)
+    _cmp_station(ref, idx, by_ref, rows, d, zl, tships or set(), other_vnos or set())
     return rows
+
+
+def _cmp_station(ref, idx, by_ref, rows, d, zl, tships, other_vnos):
+    """ตารางปั๊มเทียบ ZOILE30 (Got 2026-12-23): พขร. / ปลายทางใน Reference ที่ตารางไม่มี / จุดส่งที่ ZOILE30 ไม่มี
+    / Reference วันนี้ใน ZOILE30 ที่ไม่มีในตาราง (ไม่นับ Shipment งานโอนใน ZOILE12)"""
+    trips = {}
+    for r in rows:
+        trips.setdefault(r["trip"], []).append(r)
+    used = {}
+    for r in rows:
+        if r.get("ref") and r.get("code"):
+            used.setdefault(_k(r["ref"]), set()).add(_nz(r["code"]))
+    for rs in trips.values():
+        first = rs[0]
+        for r in rs:
+            iss = r["iss"].get("ref")
+            if iss and iss[0] == "bad" and r.get("code"):
+                r.setdefault("zc", []).append(["missing", f"จุดส่ง {r['code']} {r.get('pname') or r['dest']} ของรถ {r['vno'] or '-'} "
+                                                          "อยู่ในตารางปั๊ม แต่ไม่มีใน ZOILE30 — ไม่มี Reference / ยอดขน"])
+            elif iss and "ทะเบียนไม่ตรง" in iss[1]:
+                r.setdefault("zc", []).append(["vehicle", iss[1]])
+        zr = next((r for r in rs if r.get("ref")), None)
+        if not zr:
+            continue
+        z = by_ref.get(_k(zr["ref"])) or []
+        zn = [n for n in split_names(z[0][ZI["driver"]]) if n] if z else []
+        tn = [n for n in (first.get("n1"), first.get("n2")) if n]
+        if zn and tn and {_nk(x) for x in zn} != {_nk(x) for x in tn}:
+            _zc(first, "driver", "n1", f"ชื่อ พขร. ในตารางปั๊ม ({' / '.join(tn)}) ไม่ตรงกับ ZOILE30 Reference {zr['ref']} "
+                f"({' / '.join(zn)}) — เช็คว่าใครขับจริง (รหัส / เบอร์โทรในไฟล์มาจากชื่อในตารางปั๊ม)")
+        for rk in {_k(r["ref"]) for r in rs if r.get("ref")}:
+            extra = {}
+            for b, zz in idx:
+                if _k(zz[ZI["ref"]]) == rk and b and _nz(b) not in used.get(rk, set()):
+                    extra.setdefault(_nz(b), b)
+            if extra:
+                names = ", ".join(f"{b} {(ref['dest'].get(_k(b)) or [''])[0]}".strip() for b in extra.values())
+                _zc(first, "dest", "ref", f"ZOILE30 Reference {rk.upper()} มีปลายทาง {names} ที่ไม่อยู่ในเที่ยวนี้ของตารางปั๊ม "
+                    "— ยอดขนของจุดนั้นจะไม่อยู่ในไฟล์ เช็คว่าตารางตกหล่น หรือ SAP มีจุดเกิน")
+    if zl is None:
+        return
+    mine = {_k(r["vno"]) for r in rows if r.get("vno")}
+    allref = {_k(r["ref"]) for r in rows if r.get("ref")}
+    left = {}
+    for b, z in idx:
+        rk = _k(z[ZI["ref"]])
+        if not rk or rk in allref or z[ZI["pdate"]] != d or z[ZI["ship"]] in tships:
+            continue
+        vno = vno_from_name(z[ZI["vdesc"]])
+        if _k(vno) not in mine and _k(vno) in other_vnos:
+            continue                    # รถคันนี้อยู่ในตารางปั๊มของรอบอื่นวันเดียวกัน = น่าจะเป็นงานรอบนั้น
+        e = left.setdefault(rk, {"ref": z[ZI["ref"]], "vno": vno, "veh": z[ZI["vdesc"]] or z[ZI["veh"]], "codes": {}})
+        if b:
+            e["codes"].setdefault(_nz(b), f"{b} {(ref['dest'].get(_k(b)) or [''])[0]}".strip())
+    for e in left.values():
+        inset = _k(e["vno"]) in mine
+        zl.append({"cat": "extra", "trip": "", "tripNo": "", "vno": e["vno"],
+                   "msg": f"ZOILE30 มี Reference {e['ref']} รถ {e['vno'] or '-'} ({e['veh']}) ปลายทาง {', '.join(e['codes'].values()) or '-'} "
+                          f"วันที่โหลดนี้ แต่ไม่มีในตารางปั๊ม{'รอบนี้' if inset else ''} — "
+                          + ("ถ้าเป็นงานรอบอื่น ไม่ต้องทำอะไร ถ้าไม่ใช่ ให้เพิ่มในตารางปั๊มแล้วอัพใหม่" if inset
+                             else "รถคันนี้ไม่มีในตารางปั๊มวันนี้เลย เช็คว่าตารางตกหล่นหรือเป็นงานประเภทอื่น")})
 
 
 def _apply_ref(ref, by_ref, row, z, how=""):
@@ -1861,6 +1962,8 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None, m
                            + " / ".join(f'{thai_date(x["date"])} รอบ {x["round"]} ({x["trips"]} เที่ยว)' for x in sets)
                            + " · เลือกวันที่ / รอบให้ตรง หรืออัพตารางปั๊มของวันนั้นในขั้นที่ ①")
         idate, iround = info.get("date", ""), info.get("round", "1")
+        other_vnos = {_k(p["vno"]) for p in pump if p.get("vno") and (p.get("pd") or idate) == d
+                      and (p.get("pr") or iround) != rnd}
         pump = [p for p in pump if (p.get("pd") or idate, p.get("pr") or iround) == (d, rnd)]
         src["pump"] = {**info, "at": pat[:16], "set": cur}
         others = [x for x in sets if x is not cur]
@@ -1907,8 +2010,12 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None, m
         extra = {}
         rows = build_transfer(ref, z12, z30, d, rnd, hm, sched or None, notes, bool(merge), extra)
         out["other"], out["merged"] = extra.get("other") or {}, bool(merge and extra.get("other"))
+        out["zcmp"] = zc_collect(rows, extra.get("zl")) if sched else None
     elif kind == "station":
-        rows = build_station(ref, pump, z30, d, rnd, None, overrides)
+        z12, _ = _load("z12")
+        zl = []
+        rows = build_station(ref, pump, z30, d, rnd, None, overrides, zl, {r[0] for r in z12 or [] if r and r[0]}, other_vnos)
+        out["zcmp"] = zc_collect(rows, zl) if z30 else None
     else:
         if b100 is None:
             b100, src["b100"] = _read_b100(d, notes, sh)
