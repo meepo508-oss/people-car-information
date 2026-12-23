@@ -132,6 +132,7 @@ API = {
     # แท็บ TMS (เฉพาะยูสใน TMS_USERS ตรวจสิทธิ์ใน tms.*)
     "tmsState": lambda: tms.state(_u()),
     "tmsReloadRef": lambda: tms.reload_ref(_u()),
+    "tmsStdAck": lambda: tms.std_ack(_u()),
     "tmsUpload": lambda files: tms.upload_files(_u(), files),
     "tmsBuild": lambda kind, d="", rnd="", hm="", ov=None, merge=False: tms.build(_u(), kind, d, rnd, hm, ov or {}, merge=merge is True),
 }

@@ -26,7 +26,7 @@ from . import config, db
 from .jobs import _date as any_date
 from .ods import is_ods, ods_to_xlsx
 from .jobs import _decode, _hnorm, plate_norm
-from .service import TZ, AppError, now_, str_, validate_date
+from .service import TZ, AppError, column_letter, now_, str_, validate_date
 from .sheets import Sheets, SheetsError
 
 KINDS = ("transfer", "station", "b100")
@@ -41,7 +41,13 @@ HEADERS = ["ประเภทงาน", "รอบงาน", "Reference No.",
 DEPOT_HEADERS = ["TripName", "LicenseNo", "DriverName", "Sequence", "WaypointCode", "WaypointName",
                  "PlanArrivalDate", "PlanArrivalTime", "PlanDepartureDate", "PlanDepartureTime"]
 NEXT_DROP_MIN = 2 * 60 + 45      # ปลายทางถัดไป = เวลาส่งจุดก่อน + 2:45 (สูตร G5+TIME(2,45,0))
-REF_MAX_AGE_MIN = 12 * 60
+REF_MAX_AGE_MIN = 30             # ดึง List / STD.Time ใหม่เมื่อเก่ากว่า 30 นาที (ให้เห็นคอลัมน์ / เวลามาตรฐานที่เพิ่งแก้)
+REF_VER = 2                      # เปลี่ยนรูปแบบข้อมูลอ้างอิง = ดึงใหม่ทันที
+# Got 2026-12-23: เช็คเวลาถึงจุดแรกที่ตั้งไว้ (ตารางงานโอน / ตารางปั๊ม) กับ โหลด + STD / ไม่ตรง = เตือน + ให้กดเลือกว่าใช้เวลาไหน
+STD_TOL_MIN = 10                 # ต่างไม่เกิน 10 นาที = ถือว่าตรง (STD มีเศษชั่วโมง เช่น 28.48 ชม.)
+STD_T_TAB, STD_S_TAB, STD_S_TIME = "STD.Time:โอนคลัง", "STD.Time:สถานี", "AT"
+STD_T_NEED = (("nd", "B", "จำนวนคนที่เดินทาง"), ("origin", "C", "ต้นทาง"), ("dest", "D", "ปลายทาง"),
+              ("hrs", "Q", "เวลาเดินทางถึงปลายทาง(ชม.)"))
 FLEET_SR_DEST = "PTG-ขนส่งศรีราชา"  # สูตร D ของงานสถานี: ปลายทางนี้ใช้ 4 ตัวท้ายของรหัส แบบตรงตัว
 DEFAULT_TIME = "08:00"
 MAX_UPLOAD = 3 * 1024 * 1024     # ไฟล์รวมต่อครั้ง (ส่งแบบ base64 ต้องไม่เกินที่ Vercel รับ ~4.5 MB)
@@ -238,13 +244,15 @@ def _iss(row, field, msg, level="bad"):
 
 
 # ===================== ข้อมูลอ้างอิง (ชีต Planning) =====================
-def parse_ref(list_rows, std_tr, std_st_codes, std_st_vals, std_b):
+def parse_ref(list_rows, std_tr, std_st_codes, std_st_vals, std_b, tcol=None):
     """แท็บต่างๆ ของชีต Planning -> ตารางค้นหา (ตำแหน่งคอลัมน์ตายตัวตามสูตรในชีต)
-    list_rows = List!A1:AQ (แสดงผล) · std_* = ค่าดิบ (เวลาเป็นเศษของวัน)"""
+    list_rows = List!A1:AQ (แสดงผล) · std_* = ค่าดิบ (เวลาเป็นเศษของวัน)
+    tcol = คอลัมน์ของ STD.Time:โอนคลัง ที่หาจากชื่อหัว (ไม่ส่ง = B / C / D / Q ตามเดิม)"""
+    tcol = tcol or {f: _col(x) for f, x, _ in STD_T_NEED}
     c = {x: _col(x) for x in ("C", "D", "E", "F", "G", "H", "I", "J", "K", "N", "O", "P", "X", "Y", "Z", "AA",
                              "AC", "AD", "AE", "AG", "AH", "AK", "AL", "AN", "AO", "AP", "AQ")}
     g = lambda r, x: _t(_at(r, c[x]))  # noqa: E731
-    ref = {"vendor": {}, "area": {}, "origin": {}, "zcode": {}, "dest": {}, "byname": {}, "byname2": {}, "depotOf": {},
+    ref = {"v": REF_VER, "vendor": {}, "area": {}, "origin": {}, "zcode": {}, "dest": {}, "byname": {}, "byname2": {}, "depotOf": {},
            "people": {}, "peopleN": {}, "plate": {}, "short": {}, "lic": {}, "rules": {}, "g30": "",
            "stdT": {}, "stdS": {}, "stdB": {}}
     for i, r in enumerate(list_rows[1:], start=2):
@@ -278,12 +286,13 @@ def parse_ref(list_rows, std_tr, std_st_codes, std_st_vals, std_b):
         if i == 30:
             ref["g30"] = g(r, "G")                                       # ต้นทาง B100 = List!G30 (PPPGreen)
     ref["g30"] = ref["g30"] or "PPPGreen"
-    for r in std_tr[1:]:                                                 # A คีย์ (คน+ต้นทาง+คลัง) / Q ชม. / R เวลา (วัน)
-        if _t(_at(r, 0)):
-            v, q = _num(_at(r, 17)), _num(_at(r, 16))
-            days = v if v is not None else (q / 24 if q is not None else None)
-            if days is not None:
-                ref["stdT"].setdefault(_k(_at(r, 0)), days)
+    # Got 2026-12-23: งานโอนใช้ STD.Time:โอนคลัง จำนวนคนขับ (B) + ต้นทาง (C) + ปลายทาง (D) -> ชั่วโมงใน Q
+    # (เลิกใช้ R "ชม.:นาที" เพราะเกิน 24 ชม. แสดงวนรอบ เช่น ลำปาง 28.48 ชม. = "04:28")
+    for r in std_tr[1:]:
+        nd, org, dst = _num(_at(r, tcol["nd"])), _t(_at(r, tcol["origin"])), _t(_at(r, tcol["dest"]))
+        q = _num(_at(r, tcol["hrs"]))
+        if nd is not None and org and dst and q is not None:
+            ref["stdT"].setdefault(_std_tkey(int(nd), org, dst), q / 24)
     heads = [_k(x) for x in (std_st_vals[0] if std_st_vals else [])]
     for i, code in enumerate(std_st_codes[1:], start=1):                # B PlantCode / AT:AV TOP NK LLK
         k = _k(_at(code, 0))
@@ -325,16 +334,124 @@ def reload_ref(user, sh=None):
     sh = _plan_sheet(sh)
     a1 = Sheets.a1
     try:
-        lst, = sh.batch_get([a1("List", "A1:AQ")], "FORMATTED_VALUE")
-        tr, stc, stv, b1 = sh.batch_get([a1("STD.Time:โอนคลัง", "A1:R"), a1("STD.Time:สถานี", "B1:B"),
-                                         a1("STD.Time:สถานี", "AT1:AV"), a1("STD.Time:B100", "A1:W")], "UNFORMATTED_VALUE")
+        lst, htr, hst = sh.batch_get([a1("List", "A1:AQ"), a1(STD_T_TAB, "1:1"), a1(STD_S_TAB, "1:1")], "FORMATTED_VALUE")
+        htr, hst = _head_row(htr), _head_row(hst)
+        heads = {STD_T_TAB: htr, STD_S_TAB: hst}
+        base, _ = _load("stdhead")
+        if not base:            # ครั้งแรก = หัวคอลัมน์ตอนนี้เป็นชุดเทียบ
+            _save("stdhead", heads, {}, user)
+            base = heads
+        msgs = []       # Got 2026-12-23 "ถ้า มีคอลัมอะไรเปลี่ยนไปให้แจ้งเตือนด้วย": หาคอลัมน์จากชื่อหัว ย้าย / หาไม่เจอ = เตือน
+        tcol = _locate_cols(htr, STD_T_NEED, STD_T_TAB, msgs, base.get(STD_T_TAB))
+        scode = _locate_cols(hst, (("code", "B", "PlantCode"),), STD_S_TAB, msgs, base.get(STD_S_TAB))["code"]
+        stime = _locate_triple(hst, msgs, base.get(STD_S_TAB))
+        last = column_letter(max(tcol.values()) + 1)
+        tr, stc, stv, b1 = sh.batch_get([a1(STD_T_TAB, f"A1:{last}"), a1(STD_S_TAB, f"{column_letter(scode + 1)}1:{column_letter(scode + 1)}"),
+                                         a1(STD_S_TAB, f"{column_letter(stime + 1)}1:{column_letter(stime + 3)}"),
+                                         a1("STD.Time:B100", "A1:W")], "UNFORMATTED_VALUE")
     except SheetsError as e:
         raise _sheet_err(e, "ชีต Planning (List / STD.Time)")
-    ref = parse_ref(lst, tr, stc, stv, b1)
+    ref = parse_ref(lst, tr, stc, stv, b1, tcol)
     if not ref["dest"]:
         raise AppError("แท็บ List ในชีต Planning ไม่มีรหัสปลายทาง (คอลัมน์ N) — ตรวจว่าชีตยังเป็นรูปแบบเดิม")
+    ref["stdCols"], ref["stdHead"], ref["stdDiff"] = msgs, heads, _head_diff(base, heads)
     _save("ref", ref, ref["counts"], user)
     return state(user)
+
+
+def std_ack(user, sh=None):
+    """ปุ่ม "รับทราบ" ในกล่องเตือนหัวคอลัมน์ STD เปลี่ยน: ใช้หัวคอลัมน์ชุดปัจจุบันเป็นชุดเทียบใหม่ แล้วดึงข้อมูลอ้างอิงใหม่"""
+    _guard(user)
+    ref, _ = _load("ref")
+    if not ref or not ref.get("stdHead"):
+        raise AppError("ยังไม่มีข้อมูลอ้างอิง — กดดึงข้อมูลอ้างอิงใหม่ก่อน")
+    _save("stdhead", ref["stdHead"], {}, user)
+    return reload_ref(user, sh)
+
+
+def _head_row(rows):
+    r = [re.sub(r"\s+", " ", _t(x)).strip() for x in (rows[0] if rows else [])]
+    while r and not r[-1]:
+        r.pop()
+    return r
+
+
+def _hn(x):
+    return re.sub(r"\s+", "", _t(x)).casefold()
+
+
+def _locate_cols(head, need, tab, msgs, base=None):
+    """หาคอลัมน์จากชื่อหัว: อยู่ที่เดิม = ใช้เลย / ย้ายไป = ใช้ที่ใหม่ + เตือน / ไม่เจอ = ใช้ที่เดิม + เตือน
+    ที่เดิม = ตำแหน่งในหัวคอลัมน์ชุดที่รับทราบไว้ (base) ไม่มี = ตำแหน่งตามสูตรเดิมของชีต"""
+    hn, bn = [_hn(x) for x in head], [_hn(x) for x in base or []]
+    col = {}
+    for f, letter, name in need:
+        j = bn.index(_hn(name)) if _hn(name) in bn else _col(letter)
+        letter = column_letter(j + 1)
+        if _at(hn, j) == _hn(name):
+            col[f] = j
+            continue
+        hits = [i for i, x in enumerate(hn) if x == _hn(name)]
+        if len(hits) == 1:
+            col[f] = hits[0]
+            msgs.append(f"แท็บ {tab}: คอลัมน์ \"{name}\" ย้ายจาก {letter} ไป {column_letter(hits[0] + 1)} "
+                        "— ระบบอ่านจากคอลัมน์ใหม่ให้แล้ว (เช็คว่าถูกต้อง)")
+        else:
+            col[f] = j
+            now = _at(head, j) or "ว่าง"
+            msgs.append(f"แท็บ {tab}: ไม่พบหัวคอลัมน์ \"{name}\" (เดิมอยู่ {letter} ตอนนี้ {letter} คือ \"{now}\") "
+                        f"— ยังอ่านคอลัมน์ {letter} ตามเดิม เวลามาตรฐานอาจผิด ให้เช็คแท็บนี้ในชีต Planning")
+    return col
+
+
+def _triples(head):
+    hn = [_hn(x) for x in head or []]
+    return [i for i in range(len(hn) - 2) if hn[i:i + 3] == ["top", "nk", "llk"]]
+
+
+def _locate_triple(head, msgs, base=None):
+    """STD.Time:สถานี เวลาแบบ ชม.:นาที = หัว TOP / NK / LLK ชุดขวาสุด (ชุดซ้ายเป็นนาที) ปกติอยู่ AT:AV"""
+    bt = _triples(base)
+    j = bt[-1] if bt else _col(STD_S_TIME)
+    at = f"{column_letter(j + 1)}:{column_letter(j + 3)}"
+    hits = _triples(head)
+    if hits and j == hits[-1]:
+        return j
+    if hits:
+        msgs.append(f"แท็บ {STD_S_TAB}: คอลัมน์เวลา TOP / NK / LLK ย้ายจาก {at} ไป "
+                    f"{column_letter(hits[-1] + 1)}:{column_letter(hits[-1] + 3)} — ระบบอ่านจากคอลัมน์ใหม่ให้แล้ว (เช็คว่าถูกต้อง)")
+        return hits[-1]
+    msgs.append(f"แท็บ {STD_S_TAB}: ไม่พบหัวคอลัมน์ TOP / NK / LLK (เดิมอยู่ {at}) — ยังอ่าน {at} ตามเดิม "
+                "เวลามาตรฐานงานปั๊มอาจผิด ให้เช็คแท็บนี้ในชีต Planning")
+    return j
+
+
+def _head_diff(old, new):
+    """หัวคอลัมน์แท็บ STD เทียบกับชุดที่รับทราบไว้ -> ข้อความ เพิ่ม / ลบ / เปลี่ยนชื่อ (แท็บละไม่เกิน 8 ข้อ)"""
+    import difflib
+    out = []
+    for tab, b in (new or {}).items():
+        a = (old or {}).get(tab) or []
+        if a == b:
+            continue
+        msg = []
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if op == "insert":
+                msg += [f"เพิ่มคอลัมน์ {column_letter(j + 1)} \"{b[j] or 'ว่าง'}\"" for j in range(j1, j2)]
+            elif op == "delete":
+                msg += [f"ลบคอลัมน์ \"{a[i] or 'ว่าง'}\" (เดิม {column_letter(i + 1)})" for i in range(i1, i2)]
+            elif op == "replace":
+                for k in range(max(i2 - i1, j2 - j1)):
+                    i, j = i1 + k, j1 + k
+                    if i < i2 and j < j2:
+                        msg.append(f"หัว {column_letter(j + 1)} เปลี่ยนจาก \"{a[i] or 'ว่าง'}\" เป็น \"{b[j] or 'ว่าง'}\"")
+                    elif j < j2:
+                        msg.append(f"เพิ่มคอลัมน์ {column_letter(j + 1)} \"{b[j] or 'ว่าง'}\"")
+                    else:
+                        msg.append(f"ลบคอลัมน์ \"{a[i] or 'ว่าง'}\" (เดิม {column_letter(i + 1)})")
+        more = f" และอีก {len(msg) - 8} จุด" if len(msg) > 8 else ""
+        out.append(f"แท็บ {tab}: " + " · ".join(msg[:8]) + more)
+    return out
 
 
 def _save(k, data, info, user):
@@ -358,7 +475,7 @@ def _age_min(at):
 
 def _ref_for_build(user, sh, notes):
     ref, at = _load("ref")
-    if ref is None or _age_min(at) > REF_MAX_AGE_MIN:
+    if ref is None or _age_min(at) > REF_MAX_AGE_MIN or ref.get("v") != REF_VER:
         try:
             reload_ref(user, sh)
             ref, at = _load("ref")
@@ -724,6 +841,96 @@ def _fill_vp(ref, row):
         _iss(row, "n1", "ไม่มีชื่อ พขร.", "warn")
 
 
+def _std_tkey(nd, origin, dest):
+    return f"{nd}|{_k(origin)}|{_k(dest)}"
+
+
+def _std_days(ref, row):
+    """เวลามาตรฐานจากจุดโหลดถึงจุดแรก -> (วัน | None, คำอธิบายที่มา, เหตุผลที่หาไม่เจอ)
+    งานโอน: STD.Time:โอนคลัง คนขับ (B) + ต้นทาง (C) + คลังปลายทางชื่อย่อ (D, List AG -> AH) -> Q ชม.
+    งานปั๊ม: STD.Time:สถานี รหัสปั๊ม (B) -> คอลัมน์ของต้นทาง TOP / NK / LLK (AT:AV)"""
+    if row["kind"] == "transfer":
+        short = ref["short"].get(_k(row["dest"]))
+        nd = row.get("nd")
+        if not short:
+            return None, "", f"ไม่พบชื่อคลัง {row['dest'] or '-'} ในแท็บ List (คอลัมน์ AG) จึงหาเวลามาตรฐานไม่ได้"
+        if not nd or not row.get("origin"):
+            return None, "", ("ไม่มีจำนวน พขร." if not nd else "ไม่มีต้นทาง") + " จึงหาเวลามาตรฐานในแท็บ STD.Time:โอนคลัง ไม่ได้"
+        days = ref["stdT"].get(_std_tkey(nd, row["origin"], short))
+        what = f"ขับ {nd} คน · {row['origin']} → {short}"
+        return days, what, "" if days is not None else \
+            f"ไม่พบเวลามาตรฐานในแท็บ STD.Time:โอนคลัง (คนขับ {nd} · ต้นทาง {row['origin']} · ปลายทาง {short})"
+    code, org = row.get("code"), row.get("origin")
+    if not code or not org:
+        return None, "", "ไม่มี" + ("รหัสปั๊ม" if not code else "ต้นทาง (มาจาก Reference ใน ZOILE30)") + " จึงหาเวลามาตรฐานไม่ได้"
+    days = (ref["stdS"].get(_k(code)) or {}).get(_k(org))
+    return days, f"{code} · ต้นทาง {org}", "" if days is not None else \
+        f"ไม่พบเวลามาตรฐานในแท็บ STD.Time:สถานี (รหัส {code} คอลัมน์ {org})"
+
+
+def _hhmm(minutes):
+    m = int(round(abs(minutes)))
+    return f"{m // 60}:{m % 60:02d}"
+
+
+def check_std(rows, ref, choice=None):
+    """Got 2026-12-23: เวลาถึงจุดแรกที่ตั้งไว้ (ตารางงานโอน / ตารางปั๊ม) เทียบ เวลาโหลด + STD
+    ต่างเกิน STD_TOL_MIN = รายการให้เลือก "ใช้เวลาที่ตั้ง" / "ใช้ STD" (choice = {trip: "set" | "std"})
+    ยังไม่เลือก = ใช้เวลาที่ตั้ง + เตือนเหลือง / เลือก STD = จุดแรกใช้ STD จุดถัดไป +2:45 ใหม่"""
+    choice = choice if isinstance(choice, dict) else {}
+    trips = {}
+    for r in rows:
+        trips.setdefault(r["trip"], []).append(r)
+    items, nostd, ok = [], [], 0
+    for trip, rs in trips.items():
+        first = rs[0]
+        if first.get("seq") == 1 and first["kind"] == "station" and not first.get("deliver") and _pdt(first["load"]):
+            days, _, _ = _std_days(ref, first)       # ต้นทางเพิ่งได้จาก Reference ที่หาด้วยรหัสปลายทาง -> ใช้ STD ได้แล้ว
+            if days is not None:
+                prev = None
+                for r in rs:
+                    r["deliver"] = _fmt(_plus(_pdt(first["load"]), days) if prev is None else prev + timedelta(minutes=NEXT_DROP_MIN))
+                    prev = _pdt(r["deliver"])
+                    r["iss"].pop("deliver", None)
+                first["dsrc"] = "STD"
+            continue
+        if first.get("seq") != 1 or first.get("dsrc") not in ("ตารางงานโอน", "ตารางงานปั๊ม"):
+            continue                    # เวลาถึงมาจาก STD อยู่แล้ว / ไม่มีเวลาที่ตั้ง = ไม่ต้องเทียบ
+        load, setv = _pdt(first["load"]), _pdt(first["deliver"])
+        if not load or not setv:
+            continue
+        days, what, why = _std_days(ref, first)
+        if days is None:
+            nostd.append(f"{first['vno'] or '-'} ({why})")
+            _iss(first, "deliver", f"เช็คเวลากับ STD ไม่ได้: {why}", "warn")
+            continue
+        stdv = _plus(load, days)
+        diff = (setv - stdv).total_seconds() / 60
+        if abs(diff) <= STD_TOL_MIN:
+            ok += 1
+            continue
+        c = choice.get(trip) if choice.get(trip) in ("set", "std") else ""
+        it = {"trip": trip, "tripNo": first.get("tripNo"), "vno": first["vno"], "origin": first["origin"],
+              "dest": first.get("pname") or first["dest"], "load": first["load"], "set": _fmt(setv), "std": _fmt(stdv),
+              "stdH": _hhmm(days * 1440), "setH": _hhmm((setv - load).total_seconds() / 60),
+              "diff": int(round(diff)), "what": what, "src": first["dsrc"], "choice": c}
+        items.append(it)
+        txt = (f"เวลาถึงที่ตั้ง {setv:%H:%M} ({it['setH']} ชม. หลังโหลด) ไม่ตรง STD {stdv:%H:%M} (โหลด {load:%H:%M} + {it['stdH']} ชม. · "
+               f"{what}) {'ช้ากว่า' if diff > 0 else 'เร็วกว่า'} STD {_hhmm(diff)} ชม.")
+        if c == "std":
+            prev = None
+            for r in rs:
+                r["deliver"] = _fmt(stdv if prev is None else prev + timedelta(minutes=NEXT_DROP_MIN))
+                prev = _pdt(r["deliver"])
+            first["dsrc"] = "STD (เลือกแล้ว)"
+        elif c == "set":
+            first["dsrc"] += " (เลือกแล้ว)"
+        else:
+            _iss(first, "deliver", txt + " — ยังไม่ได้เลือก ใช้เวลาที่ตั้งไปก่อน กดเลือกในกล่อง ⏱️ ด้านบน", "warn")
+    return {"items": items, "ok": ok, "nostd": nostd, "tol": STD_TOL_MIN,
+            "pending": sum(1 for x in items if not x["choice"])}
+
+
 def _number_trips(rows):
     """ลำดับเที่ยว (+1 เมื่อ Reference เปลี่ยน) เหมือนคอลัมน์ C / AC ของชีต"""
     n, prev = 0, None
@@ -818,14 +1025,12 @@ def build_transfer(ref, z12, z30, d, rnd, hm, sched=None, notes=None, merge=Fals
     for row in rows:                                # G: จุดแรก = โหลด + STD / จุดถัดไป = แถวบน + 2:45
         if row["seq"] == 1 and st.get(row["trip"]) and st[row["trip"]][1]:
             dlv = st[row["trip"]][1]                # ตามตารางงานโอน
+            row["dsrc"] = "ตารางงานโอน"
         elif row["seq"] == 1:
-            short = ref["short"].get(_k(row["dest"]))
-            key = f"{row['nd']}{row['origin']}{short or ''}"
-            days = ref["stdT"].get(_k(key)) if short else None
+            days, what, why = _std_days(ref, row)
             dlv = _plus(_pdt(row["load"]) or load, days) if days is not None else None
+            row["dsrc"] = "STD" if dlv else ""
             if dlv is None:
-                why = f"ไม่พบชื่อคลัง {row['dest']} ในแท็บ List (คอลัมน์ AG)" if not short else \
-                    f"ไม่พบเวลามาตรฐาน \"{key}\" ในแท็บ STD.Time:โอนคลัง"
                 _iss(row, "deliver", why)
         else:
             dlv = prev + timedelta(minutes=NEXT_DROP_MIN) if prev else None
@@ -1382,12 +1587,11 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
             if h == 1:
                 dlv, src = first_dlv, "ตารางงานปั๊ม"
                 if dlv is None:
-                    days = (ref["stdS"].get(_k(code)) or {}).get(_k(row["origin"]))
-                    dlv = _plus(load, days) if days is not None and row["origin"] and load else None
-                    src = "STD.Time:สถานี"
+                    days, _, why = _std_days(ref, row)
+                    dlv = _plus(load, days) if days is not None and load else None
+                    src = "STD" if dlv else ""
                     if dlv is None:
-                        _iss(row, "deliver", "ไม่มีเวลาถึงปั๊มในตาราง และไม่พบเวลามาตรฐานในแท็บ STD.Time:สถานี "
-                             f"(รหัส {code or '-'} ต้นทาง {row['origin'] or '-'})")
+                        _iss(row, "deliver", "ไม่มีเวลาถึงปั๊มในตาราง และ" + (why or "ไม่มีเวลาโหลด"))
                 row["dsrc"] = src
             else:
                 dlv = prev + timedelta(minutes=NEXT_DROP_MIN) if prev else None
@@ -1618,7 +1822,8 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None, m
     _guard(user)
     if kind not in KINDS:
         raise AppError("ประเภทงานไม่ถูกต้อง")
-    overrides = overrides if isinstance(overrides, dict) else {}
+    overrides = dict(overrides) if isinstance(overrides, dict) else {}
+    std_choice = overrides.pop("_std", None)
     notes, src = [], {}
     sh = _plan_sheet(sh)
     if kind == "station":
@@ -1692,6 +1897,9 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None, m
         else:
             b100, src["b100"] = b100_rows_for(b100, d), "ทดสอบ"
         rows = build_b100(ref, b100, d, rnd, hm)
+    if kind in ("transfer", "station"):
+        out["std"] = check_std(rows, ref, std_choice)
+        out["std"]["cols"], out["std"]["diff"] = ref.get("stdCols") or [], ref.get("stdDiff") or []
     out["rows"], out["sum"] = rows, _summary(rows)
     if kind != "transfer":
         w, skipped = build_tms(ref, rows)

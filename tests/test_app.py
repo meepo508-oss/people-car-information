@@ -1848,15 +1848,30 @@ def test_tms_transfer_schedule(client, monkeypatch):
     assert any(r[2] == "ตารางงานโอน" and str(r[4]) == "3" for r in store.get("ประวัติอัพไฟล์", "A1:H"))
     r = call(client, "tmsBuild", "transfer", F.D, "1", "08:00").get_json()["result"]
     tr = r["rows"]
-    # R100 รถ 639 ไปปักธงชัย = ตรงตาราง: โหลด 09:00 ถึง 17:00 ไม่เตือน
+    # R100 รถ 639 ไปปักธงชัย = ตรงตาราง: โหลด 09:00 ถึง 17:00
     assert (tr[0]["vno"], tr[0]["load"], tr[0]["deliver"], tr[0]["sched"]) == ("639", "2026-12-22 09:00", "2026-12-22 17:00", "TOP (ศรีราชา) ลำดับ 1")
-    assert not tr[0]["iss"]
+    # Got 2026-12-23: เวลาที่ตั้ง 8:00 ชม. แต่ STD (ขับ 2 คน SPRC-RY -> ปักธงชัย, Q = 9 ชม.) = 18:00 -> เตือน + ให้เลือก
+    assert set(tr[0]["iss"]) == {"deliver"} and "ไม่ตรง STD 18:00" in tr[0]["iss"]["deliver"][1]
+    sd = r["std"]
+    assert sd["pending"] == 1 and sd["ok"] == 0 and sd["tol"] == 10 and not sd["cols"] and not sd["diff"]
+    it = sd["items"][0]
+    assert (it["trip"], it["set"], it["std"], it["setH"], it["stdH"], it["diff"], it["choice"]) == (
+        "T:R100", "2026-12-22 17:00", "2026-12-22 18:00", "8:00", "9:00", -60, "")
+    rs = call(client, "tmsBuild", "transfer", F.D, "1", "", {"_std": {"T:R100": "std"}}).get_json()["result"]
+    assert rs["rows"][0]["deliver"] == "2026-12-22 18:00" and not rs["rows"][0]["iss"] and rs["std"]["pending"] == 0
+    assert rs["rows"][0]["dsrc"] == "STD (เลือกแล้ว)" and rs["std"]["items"][0]["choice"] == "std"
+    rk = call(client, "tmsBuild", "transfer", F.D, "1", "", {"_std": {"T:R100": "set"}}).get_json()["result"]
+    assert rk["rows"][0]["deliver"] == "2026-12-22 17:00" and not rk["rows"][0]["iss"] and rk["std"]["pending"] == 0
     # R200 รถ 130 (รอบ 2 ในตาราง): ZOILE ไปปักธงชัย แต่ตารางเขียน KK ขอนแก่น -> ใช้เวลาตามตาราง + เหลือง / จุดที่ 2 = +2:45
     r2r = call(client, "tmsBuild", "transfer", F.D, "2").get_json()["result"]
     t2 = r2r["rows"]
     assert r2r["round"] == "2" and [x["vno"] for x in t2] == ["130", "130"] and all(x["round"] == "2" for x in t2)
     assert (t2[0]["load"], t2[0]["deliver"], t2[1]["load"], t2[1]["deliver"]) == (
         "2026-12-22 10:00", "2026-12-22 23:30", "2026-12-22 10:00", "2026-12-23 02:15")
+    # STD ขับ 1 คน SPRC-RY -> ปักธงชัย = 10 ชม. -> 20:00 / เลือก STD = จุดที่ 2 เลื่อนตาม (+2:45)
+    assert r2r["std"]["items"][0]["std"] == "2026-12-22 20:00"
+    t2s = call(client, "tmsBuild", "transfer", F.D, "2", "", {"_std": {"T:R200": "std"}}).get_json()["result"]["rows"]
+    assert (t2s[0]["deliver"], t2s[1]["deliver"]) == ("2026-12-22 20:00", "2026-12-22 22:45")
     assert t2[0]["iss"]["load"][0] == "warn" and "ไม่ตรงกับ ZOILE" in t2[0]["iss"]["load"][1]
     assert r2r["other"] == {"1": 1} and not any("155 PL" in n for n in r2r["notes"])
     assert any("155 PL" in n for n in r["notes"])                                   # มีในตาราง ไม่มีใน ZOILE
@@ -1936,3 +1951,56 @@ def test_pull_masters_when_sheet_edited_directly(fake, monkeypatch):
     db.execute(old)
     assert sync.pull_masters_if_stale(sh=fake) == {"pulled": True, "changed": False}      # ไม่มีอะไรเปลี่ยน
     assert service.read_master("vehicles")["rows"][0]["cells"][2] == "70-1234"
+
+
+def test_tms_std_columns_and_pump_check(client, monkeypatch):
+    """Got 2026-12-23: เวลาที่ตั้งไม่ตรง STD = เตือน + เลือกได้ว่าใช้เวลาไหน (งานปั๊มดู STD.Time:สถานี AT:AV)
+    / "ถ้า มีคอลัมอะไรเปลี่ยนไปให้แจ้งเตือนด้วย": หาคอลัมน์ STD จากชื่อหัว ย้าย = อ่านที่ใหม่ + เตือน / หัวเปลี่ยน = เตือนจนกดรับทราบ"""
+    import base64
+    from app import db, tms
+    from tests import tms_fixture as F
+    from tests.fake_sheets import FakeSheet
+    monkeypatch.setenv("TMS_USERS", "admin")
+    book = F.plan_book()
+    tms_patch(monkeypatch, book, None, FakeSheets([]))
+    login(client)
+    db.execute("delete from tms_store")
+    b64 = lambda raw: base64.b64encode(raw).decode()  # noqa: E731
+    call(client, "tmsUpload", [{"name": "z12.xlsx", "data": b64(F.xlsx(F.Z12_HEAD, F.z12_rows()))},
+                               {"name": "z30.xlsx", "data": b64(F.xlsx(F.Z30_HEAD, F.z30_rows()))},
+                               {"name": "ตารางปั๊ม.xlsx", "data": b64(F.pump_xlsx())}])
+    r = call(client, "tmsBuild", "station", F.D, "1", "", {}).get_json()["result"]
+    # SE76 (TOP) STD 3:30 = ตรงกับตาราง (15:00 -> 18:30) / SE87 ไม่มีใน STD = เช็คไม่ได้ (เหลือง)
+    assert r["std"]["ok"] == 1 and not r["std"]["items"] and len(r["std"]["nostd"]) == 1 and "SE87" in r["std"]["nostd"][0]
+    assert "เช็คเวลากับ STD ไม่ได้" in r["rows"][3]["iss"]["deliver"][1]
+    # แก้ STD ของ SE76 เป็น 6 ชม. -> ไม่ตรง ต้องเลือก / เลือก STD = จุดแรก 21:00 จุดที่ 2 +2:45
+    st = book.book["STD.Time:สถานี"]
+    st.set(1, 45, FakeSheet.mk(0.25))
+    tms.reload_ref("admin")
+    r = call(client, "tmsBuild", "station", F.D, "1", "", {}).get_json()["result"]
+    it = r["std"]["items"][0]
+    assert (it["trip"], it["set"], it["std"], it["diff"], it["stdH"]) == ("S:SR|1", "2026-12-22 18:30", "2026-12-22 21:00", -150, "6:00")
+    assert r["rows"][0]["iss"]["deliver"][0] == "warn" and r["std"]["pending"] == 1
+    r = call(client, "tmsBuild", "station", F.D, "1", "", {"_std": {"S:SR|1": "std"}}).get_json()["result"]
+    assert (r["rows"][0]["deliver"], r["rows"][1]["deliver"]) == ("2026-12-22 21:00", "2026-12-22 23:45")
+    assert r["std"]["pending"] == 0 and "deliver" not in r["rows"][0]["iss"]
+    assert ("ศรีราชา4", "2026-12-22 21:00") in [(w["name"], w["arr"]) for w in r["tms"]["rows"]]   # แผน TMS ใช้เวลาที่เลือก
+    # แทรกคอลัมน์ F ในแท็บ STD.Time:โอนคลัง -> Q ย้ายไป R: ยังอ่านเวลาถูก + เตือนย้าย + เตือนหัวเปลี่ยนจนกดรับทราบ
+    tr = book.book["STD.Time:โอนคลัง"]
+    for i, row in enumerate(tr.rows):
+        row.insert(5, FakeSheet.mk("หมายเหตุ" if i == 0 else "x"))
+    tms.reload_ref("admin")
+    t = call(client, "tmsBuild", "transfer", F.D, "1", "").get_json()["result"]
+    assert t["rows"][0]["deliver"] == "2026-12-22 17:00"                       # Q 9 ชม. (ย้ายไป R) อ่านถูก
+    assert any("ย้ายจาก Q ไป R" in m for m in t["std"]["cols"])
+    assert any("เพิ่มคอลัมน์ F \"หมายเหตุ\"" in m for m in t["std"]["diff"])
+    ack = call(client, "tmsStdAck").get_json()
+    assert ack["ok"], ack
+    t = call(client, "tmsBuild", "transfer", F.D, "1", "").get_json()["result"]
+    assert not t["std"]["cols"] and not t["std"]["diff"] and t["rows"][0]["deliver"] == "2026-12-22 17:00"
+    # เปลี่ยนชื่อหัว R -> ไม่พบหัว = อ่านที่เดิม + เตือน
+    tr.set(0, 17, FakeSheet.mk("ชม."))
+    tms.reload_ref("admin")
+    t = call(client, "tmsBuild", "transfer", F.D, "1", "").get_json()["result"]
+    assert any("ไม่พบหัวคอลัมน์ \"เวลาเดินทางถึงปลายทาง(ชม.)\"" in m and "ตอนนี้ R คือ \"ชม.\"" in m for m in t["std"]["cols"])
+    assert any("หัว R เปลี่ยนจาก" in m for m in t["std"]["diff"])

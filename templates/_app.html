@@ -4783,7 +4783,7 @@ function bindRoute() {
 /* ============================== TMS: วางแผนงานขนส่ง (แทนชีต Planning Upload Template, Got 2026-12-21) ==============================
    หน้าแรก = 3 หมวด (งานโอน / งานปั๊ม / งาน B100) กดเข้าไปทำทีละหมวด
    งานปั๊ม: อัพไฟล์ตารางจัดส่งงานปั๊มแล้วสร้างให้เลย ไม่ต้องตั้งวันที่/เวลา (ยึดตามไฟล์) */
-const TMS = { st: null, kind: null, res: {}, view: { station: 'rows', b100: 'rows' }, ov: {}, off: {}, only: false, busy: false, opened: false, form: {} };
+const TMS = { st: null, kind: null, res: {}, view: { station: 'rows', b100: 'rows' }, ov: {}, off: {}, only: false, busy: false, opened: false, form: {}, std: { transfer: {}, station: {} } };
 const TMS_KIND = { transfer: 'โอนคลัง', station: 'ปั๊ม (สถานี)', b100: 'B100' };
 const TMS_CAT = { transfer: '🚚 งานโอน', station: '⛽ งานปั๊ม', b100: '🌿 งาน B100' };
 const TMS_TYPE = { transfer: 'โอนคลัง', station: 'สถานี', b100: 'B100' };
@@ -4996,14 +4996,17 @@ async function tmsBuild(keep) {
   let args = [k];
   const f = tmsReadForm();
   if (!f.d) return toast('กรุณาเลือกวันที่โหลด', true);
+  // Got 2026-12-23: เวลาถึงไม่ตรง STD -> เลือก "ใช้เวลาที่ตั้ง / ใช้ STD" รายเที่ยว (คนละวัน / รอบ = ล้างที่เลือกไว้)
+  const o0 = TMS.res[k];
+  if (TMS.std[k] && o0 && (o0.date !== f.d || o0.round !== f.r)) TMS.std[k] = {};
   if (k !== 'station') {
     // งานโอน: merge = รวมเที่ยวของรอบอื่น (ตามตารางงานโอน) ไว้ในรอบที่เลือก — ปุ่มในกล่องเตือนของผล / กดสร้างใหม่ = ไม่รวม
     if (k === 'transfer' && !keep) TMS.merge = false;
-    args = k === 'b100' ? [k, f.d, f.r, f.t] : [k, f.d, f.r, '', {}, !!TMS.merge];
+    args = k === 'b100' ? [k, f.d, f.r, f.t] : [k, f.d, f.r, '', { _std: TMS.std.transfer }, !!TMS.merge];
   } else {
     const o = TMS.res.station;
     if (o && (o.date !== f.d || o.round !== f.r)) TMS.ov = {};   // คนละวัน / รอบ = รหัสที่พิมพ์เองของชุดเดิมไม่ใช้
-    args = [k, f.d, f.r, '', TMS.ov];
+    args = [k, f.d, f.r, '', { ...TMS.ov, _std: TMS.std.station }];
   }
   const y = window.scrollY;
   TMS.busy = true; loading(true, { transfer: 'กำลังสร้างงานโอน…', station: 'กำลังสร้างงานปั๊มจากตาราง…', b100: 'กำลังอ่านงาน B100 จากชีต…' }[k]);
@@ -5039,7 +5042,7 @@ function tmsRender() {
   const merge = oth.length ? `<div class="tms-merge${R.merged ? ' on' : ''}">${R.merged
     ? `<span>✅ รวม ${othTxt} ไว้ใน <b>รอบ ${esc(R.round)}</b> แล้ว (ในไฟล์จะเป็นรอบ ${esc(R.round)} ทั้งหมด)</span><button type="button" class="btn sm" data-tmerge="0">↩ ไม่รวม</button>`
     : `<span>⚠️ ไม่รวม ${othTxt} ตามตารางงานโอน (เที่ยวที่ไม่มีในตารางนับเป็นรอบ 1)</span><button type="button" class="btn sm primary" data-tmerge="1">➕ รวมไว้ในรอบ ${esc(R.round)} ด้วย</button>`}</div>` : '';
-  const notes = (R.notes.length ? `<div class="tms-notes">${R.notes.map((n) => `<div>⚠️ ${esc(n)}</div>`).join('')}</div>` : '') + merge;
+  const notes = (R.notes.length ? `<div class="tms-notes">${R.notes.map((n) => `<div>⚠️ ${esc(n)}</div>`).join('')}</div>` : '') + merge + tmsStdHtml(R);
   const hasTms = !!R.tms, v = hasTms ? TMS.view[k] : 'rows';
   const nw = hasTms ? R.tms.rows.filter((w) => !TMS.off[w.tkey]) : [];
   const seg = hasTms ? `<div class="rt-seg tms-view"><button type="button" data-tview="rows"${v === 'rows' ? ' class="on"' : ''}>📋 ตารางงาน (${tmsN(R.rows.length)} แถว)</button><button type="button" data-tview="tms"${v === 'tms' ? ' class="on"' : ''}>🗺️ แผน TMS (${tmsN(new Set(nw.map((w) => w.trip)).size)} Trip)</button></div>` : '';
@@ -5047,6 +5050,39 @@ function tmsRender() {
     <div class="tms-rh"><h3>${TMS_CAT[k]} ${thDate(R.date)} (${TH_DOW[dow(R.date)]})${R.round ? ` · รอบ ${esc(R.round)}` : ' · หลายรอบ'}${k === 'transfer' ? (R.src && R.src.tsched ? ' · เวลาตามตารางงานโอน' : ` · ไม่มีตารางงานโอน (โหลด ${TMS_DEF_TIME} น.)`) : R.time ? ` · โหลด ${esc(R.time)} น.` : ''}</h3>${seg}</div>
     ${notes}<div class="tms-chips">${chips}</div>
     <div id="tmsBody">${v === 'tms' ? tmsTmsHtml(nw) : tmsKindHtml(k)}</div></div>`;
+}
+// Got 2026-12-23: เทียบเวลาถึงจุดแรกที่ตั้งไว้ (ตารางงานโอน / ตารางปั๊ม) กับ เวลาโหลด + STD
+// งานโอน = STD.Time:โอนคลัง คนขับ (B) + ต้นทาง + ปลายทาง -> Q ชม. · งานปั๊ม = STD.Time:สถานี รหัสปั๊ม -> AT:AV (TOP / NK / LLK)
+function tmsStdHtml(R) {
+  const sd = R.std;
+  if (!sd) return '';
+  let h = '';
+  const cols = (sd.cols || []).concat(sd.diff || []);
+  if (cols.length) {
+    h += `<div class="tms-notes tms-stdcol"><div><b>📐 คอลัมน์ในแท็บ STD ของชีต Planning เปลี่ยนไป</b> — ระบบหาคอลัมน์จากชื่อหัวให้ แต่ควรเช็คว่าเวลามาตรฐานยังถูก</div>
+      ${cols.map((m) => `<div>⚠️ ${esc(m)}</div>`).join('')}
+      ${(sd.diff || []).length ? '<div class="tms-std-b"><button type="button" class="btn sm" data-tstdack="1">✔ รับทราบ (ใช้หัวคอลัมน์ชุดนี้เป็นค่าใหม่)</button></div>' : ''}</div>`;
+  }
+  const it = sd.items || [];
+  if (!it.length) {
+    const nn = (sd.nostd || []).length;
+    return h + (sd.ok || nn ? `<div class="tms-std ok">⏱️ เวลาถึงจุดแรกตรงกับ STD ${tmsN(sd.ok)} เที่ยว (คลาดได้ ±${sd.tol} นาที)${nn ? ` · <span class="tms-warn">เช็คไม่ได้ ${nn} เที่ยว (ไม่พบใน STD ดูช่องเวลาส่งที่มี !)</span>` : ''}</div>` : '');
+  }
+  const pend = sd.pending, dir = (d) => (d > 0 ? 'ที่ตั้งช้ากว่า' : 'ที่ตั้งเร็วกว่า');
+  const hm = (m) => { const a = Math.abs(m); return `${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`; };
+  const body = it.map((x) => `<tr class="${x.choice ? 'done' : ''}">
+      <td class="num">${x.tripNo || ''}</td><td class="num">${esc(x.vno)}</td><td>${esc(x.origin)} → ${esc(x.dest)}</td>
+      <td>${tmsDt(x.load)}</td>
+      <td class="${x.choice === 'set' ? 'pick' : ''}">${tmsDt(x.set)}<div class="tms-pn">${esc(x.src)} · ${esc(x.setH)} ชม.</div></td>
+      <td class="${x.choice === 'std' ? 'pick' : ''}">${tmsDt(x.std)}<div class="tms-pn">STD ${esc(x.stdH)} ชม. · ${esc(x.what)}</div></td>
+      <td class="num ${Math.abs(x.diff) >= 60 ? 'tms-bad' : 'tms-warn'}">${dir(x.diff)} ${hm(x.diff)}</td>
+      <td class="tms-std-c"><div class="rt-seg"><button type="button" data-tstd="${esc(x.trip)}" data-v="set"${x.choice === 'set' ? ' class="on"' : ''}>ใช้เวลาที่ตั้ง</button><button type="button" data-tstd="${esc(x.trip)}" data-v="std"${x.choice === 'std' ? ' class="on"' : ''}>ใช้ STD</button></div></td></tr>`).join('');
+  return h + `<div class="tms-std${pend ? '' : ' ok'}">
+    <div class="tms-std-h"><b>⏱️ เวลาถึงจุดแรกไม่ตรง STD ${it.length} เที่ยว</b> (ต่างเกิน ±${sd.tol} นาที · ตรง ${tmsN(sd.ok)} เที่ยว)
+      ${pend ? `<span class="tms-bad">· ยังไม่ได้เลือก ${pend} เที่ยว (ตอนนี้ใช้เวลาที่ตั้งไปก่อน)</span>` : '<span class="tms-okt">· เลือกครบแล้ว ✓</span>'}</div>
+    <div class="muted tms-hint">เวลา STD = เวลาโหลด + เวลามาตรฐาน${R.kind === 'transfer' ? ' (แท็บ STD.Time:โอนคลัง คอลัมน์ Q ตามจำนวนคนขับ B + ต้นทาง + ปลายทาง)' : ' (แท็บ STD.Time:สถานี คอลัมน์ AT:AV ตามต้นทาง TOP / NK / LLK)'} · กดเลือกว่าจะใช้เวลาไหน ระบบสร้างใหม่ให้ทันที (จุดถัดไป +2:45 ตามจุดแรก) แล้วใช้ในไฟล์ Excel / แท็บอัพงาน${R.kind === 'station' ? ' / แผน TMS' : ''}</div>
+    <div class="tms-std-b">เลือกทั้งหมด: <button type="button" class="btn sm" data-tstdall="set">ใช้เวลาที่ตั้งทุกเที่ยว</button><button type="button" class="btn sm" data-tstdall="std">ใช้ STD ทุกเที่ยว</button></div>
+    <div class="tscroll"><table class="t tms-std-t"><thead><tr><th class="num">เที่ยว</th><th class="num">รถ</th><th>ต้นทาง → ปลายทาง</th><th>โหลด</th><th>เวลาที่ตั้ง</th><th>เวลา STD</th><th class="num">ต่างกัน</th><th>ใช้เวลาไหน</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 function tmsKindHtml(k) {
   const R = TMS.res[k], rows = R.rows;
@@ -5194,6 +5230,17 @@ function bindTms() {
   setup.addEventListener('drop', (e) => { if (TMS.kind !== 'b100') tmsUpload(e.dataTransfer && e.dataTransfer.files); });
   const out = $('tmsOut');
   out.addEventListener('click', async (e) => {
+    const sc = e.target.closest('[data-tstd]');
+    if (sc) { TMS.std[TMS.kind][sc.dataset.tstd] = sc.dataset.v; tmsBuild(true); return; }
+    const sa = e.target.closest('[data-tstdall]');
+    if (sa) { const R = TMS.res[TMS.kind]; ((R.std && R.std.items) || []).forEach((x) => { TMS.std[TMS.kind][x.trip] = sa.dataset.tstdall; }); tmsBuild(true); return; }
+    if (e.target.closest('[data-tstdack]')) {
+      if (TMS.busy) return;
+      TMS.busy = true; loading(true, 'กำลังบันทึกหัวคอลัมน์ชุดใหม่…');
+      try { await call('tmsStdAck'); toast('รับทราบแล้ว'); } catch (er) { toast(errMsg(er), true); }
+      finally { TMS.busy = false; loading(false); }
+      return tmsBuild(true);
+    }
     const mg = e.target.closest('[data-tmerge]');
     if (mg) { TMS.merge = mg.dataset.tmerge === '1'; tmsBuild(true); return; }
     const tv = e.target.closest('[data-tview]');
