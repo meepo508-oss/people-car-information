@@ -166,9 +166,11 @@
     <!-- ============ พขร. ประจำรถ ============ -->
     <section id="tab-assign" class="hidden">
       <div class="toolbar">
-        <div class="q4"><input type="search" id="aSearch" placeholder="ค้นหา เบอร์รถ / ทะเบียน / ชื่อ"></div>
+        <div class="rt-seg" id="aView" role="group" aria-label="มุมมอง"><button type="button" data-av="edit">✏️ แก้ไข</button><button type="button" data-av="view">👁️ ดูภาพรวม</button></div>
+        <div class="q4"><input type="search" id="aSearch" list="aPick" placeholder="ค้นหา / เลือก เบอร์รถ / ทะเบียน / ชื่อคน"></div>
         <span id="aFilterBox"></span>
         <span id="aTypeBox"></span>
+        <span id="aSupBox"></span>
         <select id="aSort" aria-label="เรียง">
           <option value="vno">เรียงเบอร์รถ น้อย → มาก</option>
           <option value="sheet">เรียงตามลำดับในชีต</option>
@@ -176,9 +178,10 @@
         <button class="btn primary" id="aAdd">＋ เพิ่มช่อง พขร.</button>
       </div>
       <div class="chips" id="aChips"></div>
-      <p class="muted" style="margin:0 0 10px;font-size:13px">พิมพ์หรือเลือกชื่อในช่อง แล้วกด Enter — ถ้าคนนั้นประจำรถคันอื่นอยู่ จะย้ายมาคันนี้ให้ (ช่องเดิมว่าง) ระบบจะส่งไปแก้ในชีต "พขร.ประจำรถ" และเบอร์รถในชีต "ข้อมูลคน" จะเปลี่ยนตาม</p>
+      <p class="muted" id="aHelp" style="margin:0 0 10px;font-size:13px">พิมพ์หรือเลือกชื่อในช่อง แล้วกด Enter — ถ้าคนนั้นประจำรถคันอื่นอยู่ จะย้ายมาคันนี้ให้ (ช่องเดิมว่าง) ระบบจะส่งไปแก้ในชีต "พขร.ประจำรถ" และเบอร์รถในชีต "ข้อมูลคน" จะเปลี่ยนตาม</p>
       <div class="list" id="aList"></div>
       <datalist id="aNames"></datalist>
+      <datalist id="aPick"></datalist>
       <datalist id="aVnos"></datalist>
     </section>
 

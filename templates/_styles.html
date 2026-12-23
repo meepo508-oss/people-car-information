@@ -886,6 +886,24 @@ table.rt-mx td.ut small{color:var(--ink);font-weight:600}
 .rt-seg button{border:0;background:var(--surface);padding:8px 14px;font-size:15px;cursor:pointer;color:var(--ink)}
 .rt-seg button+button{border-left:1px solid var(--line-strong)}
 .rt-seg button.on{background:var(--accent);color:var(--accent-ink);font-weight:700}
+/* พขร.ประจำรถ: ดูภาพรวม (การ์ดรถ) */
+#aView{flex:none}
+#aList.av-on{display:block}
+.av-grp{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.av-gh{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-bottom:10px}
+.av-gh b{font-size:18px}.av-gh .muted{font-size:14px}
+.av-bar{display:flex;flex:1 1 160px;max-width:280px;height:8px;border-radius:6px;overflow:hidden;background:var(--line)}
+.av-bar i{display:block;height:100%}.av-bar .f{background:var(--ok)}.av-bar .h{background:var(--warn)}.av-bar .e{background:var(--bad)}
+.av-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+.av-tile{position:relative;text-align:left;font:inherit;color:var(--ink);border:2px solid;border-radius:10px;padding:7px 9px;cursor:pointer;min-width:0}
+.av-tile:hover{filter:brightness(.97);box-shadow:var(--shadow)}.av-tile:focus-visible{outline:2px solid var(--sel-line);outline-offset:2px}
+.av-tile.f{border-color:var(--ok);background:var(--ok-bg)}.av-tile.h{border-color:var(--warn);background:var(--warn-bg)}.av-tile.e{border-color:var(--bad);background:var(--bad-bg)}
+.av-v{padding-right:34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.av-v b{font-size:18px;margin-right:5px}.av-v span{font-size:12px;color:var(--ink-2)}
+.av-n{font-size:13px;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.av-n.x{color:var(--bad);font-style:italic}
+.av-c{position:absolute;top:6px;right:8px;font-size:11.5px;font-weight:700;border-radius:6px;padding:1px 6px;background:var(--surface);border:1px solid var(--line)}
+.av-free{display:flex;flex-wrap:wrap;gap:6px}.av-free span{background:var(--warn-bg);border:1px solid var(--line-strong);border-radius:8px;padding:3px 9px;font-size:13px}
+.group.flash{box-shadow:0 0 0 3px var(--sel-line);transition:box-shadow .3s}
+@media(max-width:600px){.av-tiles{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
 @media (max-width:1150px){.rt-cmp{grid-template-columns:minmax(0,1fr)}}
 .rt-roads .arw{color:var(--ink-2);margin:0 3px;font-size:12px}
 .rd{display:inline-block;padding:2px 8px;border-radius:6px;font-size:14px;font-weight:700;white-space:nowrap;line-height:1.5;border:1px solid transparent}
