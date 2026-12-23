@@ -1573,10 +1573,26 @@ def test_tms_build(client, monkeypatch):
     R2 = call(client, "tmsBuild", "station").get_json()["result"]["rows"]
     assert len(R2) == 12 and len({x["okey"] for x in R2}) == 12 and len({x["trip"] for x in R2}) == 6
     assert R2[6]["pump"] == "SR 1 (ไฟล์ 2)" and R2[0]["pump"] == "SR 1"
-    for bad2 in ([F.pump_xlsx(), F.pump_xlsx(title_date="23/12/2026")], [F.pump_xlsx(), F.pump_xlsx(rnd="2")]):
-        r2 = call(client, "tmsUpload", [{"name": f"{i}.xlsx", "data": b64(x)} for i, x in enumerate(bad2)]).get_json()
-        assert not r2["ok"] and "วันที่และรอบเดียวกัน" in r2["error"]
-    assert call(client, "tmsState").get_json()["result"]["pump"]["files"] == ["a.xlsx", "b.xlsx"]   # ไม่รับ = ของเดิมยังอยู่
+    # Got 2026-12-23 "ของงานปั๊มให้มีแบบนี้ด้วย": คนละวัน / คนละรอบ = เก็บไว้ทุกไฟล์ แล้วเลือกวันที่ + รอบตอนสร้าง
+    mix = call(client, "tmsUpload", [{"name": "r1.xlsx", "data": b64(F.pump_xlsx())},
+                                     {"name": "r2.xlsx", "data": b64(F.pump_xlsx(rnd="2"))},
+                                     {"name": "d23.xlsx", "data": b64(F.pump_xlsx(title_date="23/12/2026"))}]).get_json()
+    assert mix["ok"], mix
+    pm = mix["result"]["pump"]
+    assert [(x["date"], x["round"], x["trips"], x["files"]) for x in pm["sets"]] == [
+        (F.D, "1", 3, ["r1.xlsx"]), (F.D, "2", 3, ["r2.xlsx"]), ("2026-12-23", "1", 3, ["d23.xlsx"])]
+    assert (pm["date"], pm["round"], pm["trips"]) == (F.D, "1", 9)
+    m0 = call(client, "tmsBuild", "station").get_json()["result"]                              # ไม่เลือก = ชุดแรก
+    assert (m0["date"], m0["round"], len({x["trip"] for x in m0["rows"]})) == (F.D, "1", 3)
+    assert any("ไม่รวมตารางปั๊มของ" in n and "รอบ 2 (3 เที่ยว)" in n for n in m0["notes"])
+    m2 = call(client, "tmsBuild", "station", F.D, "2", "", {}).get_json()["result"]
+    assert (m2["round"], len({x["trip"] for x in m2["rows"]})) == ("2", 3)
+    assert all(x["pump"].endswith("(ไฟล์ 2)") for x in m2["rows"])
+    assert all(x["round"] == "2" for x in m2["rows"])
+    m3 = call(client, "tmsBuild", "station", "2026-12-23", "1", "", {}).get_json()["result"]
+    assert m3["date"] == "2026-12-23" and all(x["pump"].endswith("(ไฟล์ 3)") for x in m3["rows"]) and len(m3["rows"]) == 6
+    no = call(client, "tmsBuild", "station", "2026-12-24", "1", "", {}).get_json()
+    assert not no["ok"] and "ไม่มีตารางปั๊มของวันที่" in no["error"] and "รอบ 2 (3 เที่ยว)" in no["error"]
     call(client, "tmsUpload", [{"name": "ตารางปั๊ม.xlsx", "data": b64(F.pump_xlsx())}])
 
     r = call(client, "tmsBuild", "transfer", F.D, "1", "08:00").get_json()
@@ -1593,7 +1609,7 @@ def test_tms_build(client, monkeypatch):
     assert tr[1]["n1"] == "ทดสอบ หก" and tr[1]["nd"] == 1 and tr[1]["deliver"] == "2026-12-22 18:00"  # ไม่มี R ใช้ Q 10 ชม.
     assert tr[2]["deliver"] == "2026-12-22 20:45" and tr[2]["q"][5] == 8000 and tr[2]["dest"] == "คลังขอนแก่น"
     # ปั๊ม: แยก + เป็นจุดส่ง / ชื่อซ้ำ 2 คลัง เลือกตามคลังในตาราง / Reference จากรหัส+ทะเบียน
-    RS = call(client, "tmsBuild", "station", "2026-01-01", "9", "01:00").get_json()["result"]   # วันที่/รอบ/เวลา ตามไฟล์
+    RS = call(client, "tmsBuild", "station", "", "", "01:00").get_json()["result"]   # ไม่เลือก = วันที่/รอบ ตามไฟล์ · เวลาตามไฟล์เสมอ
     assert (RS["date"], RS["round"], RS["time"]) == (F.D, "1", "") and any("205, 163" in n for n in RS["notes"])
     st_ = RS["rows"]
     assert [(x["pump"], x["seq"], x["code"], x["ref"]) for x in st_] == [

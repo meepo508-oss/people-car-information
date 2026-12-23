@@ -506,24 +506,43 @@ upload_zoile = upload_files
 
 
 def _merge_pumps(pumps):
-    """ตารางปั๊มหลายไฟล์ (Got 2026-12-22 "เลือกไฟล์ได้หลายไฟล์") = งานชุดเดียวกัน ต้องเป็นวันที่ + รอบเดียวกัน
-    เช่น แยกไฟล์ตามคลัง / จุดรับงาน -> รวมเที่ยวต่อกันตามลำดับไฟล์ / คนละวันหรือคนละรอบ = แจ้งให้อัพแยกครั้ง"""
-    if len(pumps) == 1:
-        return pumps[0]
-    keys = {(i["date"], i["round"]) for i, _ in pumps}
-    if len(keys) > 1:
-        lst = " / ".join(f'"{i["name"]}" = {thai_date(i["date"])} รอบ {i["round"]}' for i, _ in pumps)
-        raise AppError("ตารางปั๊มที่เลือกพร้อมกันต้องเป็นวันที่และรอบเดียวกัน (สร้างงานได้ครั้งละ 1 วัน 1 รอบ): " + lst)
+    """ตารางปั๊มหลายไฟล์ (Got 2026-12-22 "เลือกไฟล์ได้หลายไฟล์") -> เก็บรวมเป็นชุดเดียว
+    - วันที่ + รอบเดียวกัน (เช่น แยกไฟล์ตามคลัง) = เที่ยวต่อกันตามลำดับไฟล์
+    - คนละวัน / คนละรอบ (Got 2026-12-23 "ของงานปั๊มให้มีแบบนี้ด้วย") = เก็บไว้ทุกไฟล์ แล้วเลือกวันที่ + รอบตอนกดสร้าง
+    ทุกเที่ยวจำวันที่ (pd) / รอบ (pr) ของไฟล์ตัวเอง · ไฟล์ที่ 2 ขึ้นไปมี f = ลำดับไฟล์ (คีย์ไม่ซ้ำกัน)"""
     info = dict(pumps[0][0])
-    trips = []
+    trips, sets = [], {}
     for n, (i, ts) in enumerate(pumps):
-        trips.extend({**t, "f": n + 1} if n else t for t in ts)
+        tag = {"pd": i["date"], "pr": i["round"], **({"f": n + 1} if n else {})}
+        trips.extend({**t, **tag} for t in ts)
+        k = (i["date"], i["round"])
+        st = sets.setdefault(k, {"date": i["date"], "round": i["round"], "roundFound": False, "trips": 0, "drops": 0,
+                                 "vno": set(), "files": [], "nodest": []})
+        st["roundFound"] = st["roundFound"] or bool(i["roundFound"])
+        st["trips"] += len(ts)
+        st["drops"] += sum(len(t["dests"]) for t in ts)
+        st["vno"].update(t["vno"] for t in ts if t["vno"])
+        st["files"].append(i["name"])
+        st["nodest"].extend(i["nodest"])
+    sets = sorted(sets.values(), key=lambda x: (x["date"], x["round"]))
+    for st in sets:
+        st["vehicles"] = len(st.pop("vno"))
+        st["nodest"] = st["nodest"][:200]
     info.update(name=" + ".join(i["name"] for i, _ in pumps), files=[i["name"] for i, _ in pumps],
-                roundFound=any(i["roundFound"] for i, _ in pumps), trips=len(trips),
-                drops=sum(len(t["dests"]) for t in trips), vehicles=len({t["vno"] for t in trips if t["vno"]}),
-                nodest=[v for i, _ in pumps for v in i["nodest"]][:200],
-                sheet=", ".join(dict.fromkeys(i["sheet"] for i, _ in pumps)))
+                date=sets[0]["date"], round=sets[0]["round"], roundFound=sets[0]["roundFound"],
+                trips=len(trips), drops=sum(len(t["dests"]) for t in trips),
+                vehicles=len({t["vno"] for t in trips if t["vno"]}), nodest=[v for st in sets for v in st["nodest"]][:200],
+                sheet=", ".join(dict.fromkeys(i["sheet"] for i, _ in pumps)), sets=sets,
+                perFile=[{"name": i["name"], "date": i["date"], "round": i["round"], "trips": len(ts)} for i, ts in pumps])
     return info, trips
+
+
+def _pump_sets(info, n):
+    """ชุดวันที่ + รอบ ของตารางปั๊มที่อัพไว้ (ข้อมูลเก่าก่อน 2026-12-23 ไม่มี sets = ชุดเดียวตามไฟล์)"""
+    return info.get("sets") or [{"date": info.get("date", ""), "round": info.get("round", "1"),
+                                 "roundFound": info.get("roundFound"), "trips": n, "drops": info.get("drops", 0),
+                                 "vehicles": info.get("vehicles", 0), "files": info.get("files") or [info.get("name", "")],
+                                 "nodest": info.get("nodest") or []}]
 
 
 # ===================== เก็บไฟล์ที่อัพลงชีต =====================
@@ -613,8 +632,10 @@ def archive_uploads(user, raws, found, pump, sh=None, tsched=None):
             tabs.append(title)
             if kind == "pump":
                 info = pump[0]
-                for name, _ in raws[kind]:
-                    log.append([at, user, "ตารางจัดส่งงานปั๊ม", name, info["trips"], info["date"], info["round"], title])
+                per = info.get("perFile") or []
+                for n, (name, _) in enumerate(raws[kind]):
+                    f = per[n] if n < len(per) else info
+                    log.append([at, user, "ตารางจัดส่งงานปั๊ม", name, f["trips"], f["date"], f["round"], title])
             elif kind == "tsched":
                 info = tsched[0]
                 for name, _ in raws[kind]:
@@ -1553,7 +1574,7 @@ def thai_date(d):
 def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None, merge=False):
     """สร้างแผนทีละประเภท
     - transfer: ZOILE12 + ZOILE30 ตามวันที่ d รอบ rnd เวลาโหลด hm
-    - station: ตารางงานปั๊มที่อัพไว้ (วันที่ / รอบ / เวลา ตามไฟล์) + ZOILE30 (Reference / ยอดขน) + แผน TMS
+    - station: ตารางงานปั๊มที่อัพไว้ของวันที่ d รอบ rnd (ว่าง = ตามไฟล์ · เวลาตามไฟล์) + ZOILE30 (Reference / ยอดขน) + แผน TMS
     - b100: Data_All ตามวันที่ d รอบ rnd เวลาโหลด hm + แผน TMS"""
     _guard(user)
     if kind not in KINDS:
@@ -1566,15 +1587,31 @@ def build(user, kind, d="", rnd="", hm="", overrides=None, sh=None, b100=None, m
         if not pump:
             raise AppError("ยังไม่ได้อัพไฟล์ตารางจัดส่งงานปั๊ม")
         info = (db.one("select info from tms_store where k='pump'") or {}).get("info") or {}
-        d, rnd = info.get("date", ""), info.get("round", "1")
+        # Got 2026-12-23 "ของงานปั๊มให้มีแบบนี้ด้วย": เลือกวันที่ + รอบ ได้เหมือนงานโอน (ไม่เลือก = ตามไฟล์)
+        # สร้างเฉพาะเที่ยวของไฟล์ที่เป็นวันที่ + รอบนั้น · เวลาถึงจุดโหลด / ถึงปั๊ม ยังตามไฟล์
+        sets = _pump_sets(info, len(pump))
+        d = str_(d) or info.get("date", "")
+        rnd = re.sub(r"\D", "", str_(rnd)) or info.get("round", "1")
         validate_date(d)
-        src["pump"] = {**info, "at": pat[:16]}
-        if not info.get("roundFound"):
+        cur = next((x for x in sets if x["date"] == d and x["round"] == rnd), None)
+        if not cur:
+            raise AppError(f"ไม่มีตารางปั๊มของวันที่ {thai_date(d)} รอบ {rnd} — ที่อัพไว้: "
+                           + " / ".join(f'{thai_date(x["date"])} รอบ {x["round"]} ({x["trips"]} เที่ยว)' for x in sets)
+                           + " · เลือกวันที่ / รอบให้ตรง หรืออัพตารางปั๊มของวันนั้นในขั้นที่ ①")
+        idate, iround = info.get("date", ""), info.get("round", "1")
+        pump = [p for p in pump if (p.get("pd") or idate, p.get("pr") or iround) == (d, rnd)]
+        src["pump"] = {**info, "at": pat[:16], "set": cur}
+        others = [x for x in sets if x is not cur]
+        if others:
+            notes.append("ไม่รวมตารางปั๊มของ " + " / ".join(f'{thai_date(x["date"])} รอบ {x["round"]} ({x["trips"]} เที่ยว)' for x in others)
+                         + " ที่อัพไว้ด้วย — ถ้าต้องการ ให้เลือกวันที่ / รอบนั้นแล้วกดสร้างอีกครั้ง")
+        if not cur.get("roundFound"):
             notes.append("ไม่พบรอบงานในชื่อไฟล์ / หัวกระดาษ ใช้รอบ 1 — รอบนี้จะไปอยู่ในชื่อไฟล์ Excel และหมายเหตุในแท็บอัพงาน "
                          "ถ้าไม่ใช่รอบ 1 ให้ใส่ \"รอบ2\" ในชื่อไฟล์หรือหัวกระดาษแล้วอัพใหม่")
-        if info.get("nodest"):
-            notes.append(f"ไม่สร้างงาน {len(info['nodest'])} คันที่ยังไม่มีปลายทางในตาราง (เบอร์รถ {', '.join(info['nodest'][:15])}"
-                         f"{' …' if len(info['nodest']) > 15 else ''}) — รถเหล่านี้ไม่อยู่ในไฟล์และแผน TMS "
+        nod = cur.get("nodest") or []
+        if nod:
+            notes.append(f"ไม่สร้างงาน {len(nod)} คันที่ยังไม่มีปลายทางในตาราง (เบอร์รถ {', '.join(nod[:15])}"
+                         f"{' …' if len(nod) > 15 else ''}) — รถเหล่านี้ไม่อยู่ในไฟล์และแผน TMS "
                          "ถ้ามีงานแล้ว ให้ใส่ปลายทางในตารางแล้วอัพใหม่")
     else:
         validate_date(d)
