@@ -856,6 +856,11 @@ def zc_collect(rows, extra=None):
     return out + list(extra or [])
 
 
+def _sim(a, b):
+    import difflib
+    return difflib.SequenceMatcher(None, _nk(a), _nk(b)).ratio()
+
+
 def _first_names(names):
     """ชื่อในตารางงานโอน "บัญญัติ + จักรพันธ์" / "153 โชคชัย 1" -> ["บัญญัติ", "จักรพันธ์"] / ["โชคชัย"]"""
     out = []
@@ -1359,8 +1364,10 @@ def apply_tsched(rows, items, d, ref, notes, rnd="1", zl=None):
         zw = [w.casefold() for z in zn for w in strip_title(z).split()]      # ชื่อ / นามสกุลใน ZOILE30
         miss = [n for n in _first_names(x["names"]) if not any(w.startswith(n.casefold()) for w in zw)]
         if zn and miss:
-            _zc(first, "driver", "n1", f"ชื่อ พขร. ในตารางงานโอน \"{x['names']}\" ไม่ตรงกับ ZOILE30 ({' / '.join(zn)}) "
-                f"— ไม่พบ {', '.join(miss)} ใน ZOILE30 เช็คว่าใครขับจริง (รหัส / เบอร์โทรในไฟล์มาจากชื่อใน ZOILE30)")
+            typo = all(max((_sim(n, w) for w in zw), default=0) >= 0.8 for n in miss)
+            _zc(first, "driver", "n1", f"ชื่อ พขร. ในตารางงานโอน \"{x['names']}\" ไม่ตรงกับ ZOILE30 ({' / '.join(zn)}) — "
+                + ("สะกดต่างกันนิดหน่อย น่าจะคนเดียวกัน" if typo else
+                   f"ไม่พบ {', '.join(miss)} ใน ZOILE30 เช็คว่าใครขับจริง (รหัส / เบอร์โทรในไฟล์มาจากชื่อใน ZOILE30)"))
         if not x["tdest"]:
             _iss(first, "deliver", f"ตารางงานโอนไม่มีเวลาถึงปลายทางของรถ {x['vno']} — ใช้เวลามาตรฐาน", "warn")
         elif x["tload"] and x["tdest"] < x["tload"]:
@@ -1688,8 +1695,10 @@ def _cmp_station(ref, idx, by_ref, rows, d, zl, tships, other_vnos):
         zn = [n for n in split_names(z[0][ZI["driver"]]) if n] if z else []
         tn = [n for n in (first.get("n1"), first.get("n2")) if n]
         if zn and tn and {_nk(x) for x in zn} != {_nk(x) for x in tn}:
+            typo = len(zn) == len(tn) and all(max(_sim(a, b) for b in zn) >= 0.85 for a in tn)
             _zc(first, "driver", "n1", f"ชื่อ พขร. ในตารางปั๊ม ({' / '.join(tn)}) ไม่ตรงกับ ZOILE30 Reference {zr['ref']} "
-                f"({' / '.join(zn)}) — เช็คว่าใครขับจริง (รหัส / เบอร์โทรในไฟล์มาจากชื่อในตารางปั๊ม)")
+                f"({' / '.join(zn)}) — " + ("สะกดต่างกันนิดหน่อย น่าจะคนเดียวกัน (ถ้าชื่อในตารางสะกดผิด รหัส / เบอร์โทรในไฟล์อาจหาไม่เจอ)"
+                                           if typo else "เช็คว่าใครขับจริง (รหัส / เบอร์โทรในไฟล์มาจากชื่อในตารางปั๊ม)"))
         for rk in {_k(r["ref"]) for r in rs if r.get("ref")}:
             extra = {}
             for b, zz in idx:
@@ -1709,18 +1718,18 @@ def _cmp_station(ref, idx, by_ref, rows, d, zl, tships, other_vnos):
         if not rk or rk in allref or z[ZI["pdate"]] != d or z[ZI["ship"]] in tships:
             continue
         vno = vno_from_name(z[ZI["vdesc"]])
-        if _k(vno) not in mine and _k(vno) in other_vnos:
-            continue                    # รถคันนี้อยู่ในตารางปั๊มของรอบอื่นวันเดียวกัน = น่าจะเป็นงานรอบนั้น
+        if _k(vno) not in mine:
+            continue    # ZOILE30 มีงานทั้งบริษัท (ทุก Fleet / ลูกค้า) -> เทียบเฉพาะรถที่อยู่ในตารางปั๊มรอบนี้ (ข้อมูลจริง 23 ธ.ค.: ~490 Reference ของรถอื่น)
         e = left.setdefault(rk, {"ref": z[ZI["ref"]], "vno": vno, "veh": z[ZI["vdesc"]] or z[ZI["veh"]], "codes": {}})
         if b:
             e["codes"].setdefault(_nz(b), f"{b} {(ref['dest'].get(_k(b)) or [''])[0]}".strip())
     for e in left.values():
-        inset = _k(e["vno"]) in mine
+        other = _k(e["vno"]) in other_vnos
         zl.append({"cat": "extra", "trip": "", "tripNo": "", "vno": e["vno"],
                    "msg": f"ZOILE30 มี Reference {e['ref']} รถ {e['vno'] or '-'} ({e['veh']}) ปลายทาง {', '.join(e['codes'].values()) or '-'} "
-                          f"วันที่โหลดนี้ แต่ไม่มีในตารางปั๊ม{'รอบนี้' if inset else ''} — "
-                          + ("ถ้าเป็นงานรอบอื่น ไม่ต้องทำอะไร ถ้าไม่ใช่ ให้เพิ่มในตารางปั๊มแล้วอัพใหม่" if inset
-                             else "รถคันนี้ไม่มีในตารางปั๊มวันนี้เลย เช็คว่าตารางตกหล่นหรือเป็นงานประเภทอื่น")})
+                          "วันที่โหลดนี้ แต่ไม่มีในตารางปั๊มรอบนี้ — "
+                          + ("รถคันนี้มีในตารางปั๊มรอบอื่นด้วย น่าจะเป็นงานรอบนั้น" if other
+                             else "ถ้าเป็นงานรอบอื่น (ยังไม่ได้อัพตารางรอบนั้น) ไม่ต้องทำอะไร ถ้าไม่ใช่ ให้เพิ่มในตารางปั๊มแล้วอัพใหม่")})
 
 
 def _apply_ref(ref, by_ref, row, z, how=""):

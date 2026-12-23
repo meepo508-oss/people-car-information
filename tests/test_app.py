@@ -1994,11 +1994,11 @@ def test_tms_std_columns_and_pump_check(client, monkeypatch):
     call(client, "tmsUpload", [{"name": "z30.xlsx", "data": b64(F.xlsx(F.Z30_HEAD, F.z30_rows()))}])
     r = call(client, "tmsBuild", "station", F.D, "1", "", {}).get_json()["result"]
     zc = {(x["cat"], x["vno"]): x["msg"] for x in r["zcmp"]}
-    assert set(zc) == {("dest", "651"), ("driver", "688"), ("extra", "651"), ("extra", "999")}, zc
+    assert set(zc) == {("dest", "651"), ("driver", "688"), ("extra", "651")}, zc     # รถ 999 ไม่อยู่ในตาราง = ไม่เทียบ (ZOILE30 มีงานทั้งบริษัท)
     assert "SE89 สันทราย3" in zc[("dest", "651")] and "R300" in zc[("dest", "651")]
     assert "คนอื่น ขับแทน" in zc[("driver", "688")] and r["rows"][2]["iss"]["n1"][0] == "warn"
     assert "R500" in zc[("extra", "651")] and "รอบนี้" in zc[("extra", "651")]
-    assert "R600" in zc[("extra", "999")] and "ไม่มีในตารางปั๊มวันนี้เลย" in zc[("extra", "999")]
+    assert "สะกดต่างกัน" not in zc[("driver", "688")]
     monkeypatch.setattr(F, "Z30", orig)
     call(client, "tmsUpload", [{"name": "z30.xlsx", "data": b64(F.xlsx(F.Z30_HEAD, F.z30_rows()))}])
     # แก้ STD ของ SE76 เป็น 6 ชม. -> ไม่ตรง ต้องเลือก / เลือก STD = จุดแรก 21:00 จุดที่ 2 +2:45
