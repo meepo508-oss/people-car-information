@@ -1622,6 +1622,15 @@ def test_tms_build(client, monkeypatch):
     assert st_[2]["iss"]["ref"][0] == "warn" and st_[2]["iss"]["deliver"][0] == "bad"   # ทะเบียนคนละแบบ / ไม่มีเวลา
     assert st_[5]["iss"]["code"][0] == "bad" and st_[5]["pname"] == "ไม่มีปั๊มนี้" and st_[3]["deliver"] == "2026-12-24 03:10"
     assert RS["sum"]["bad"] == 2
+    # Got 2026-12-23: ตารางปั๊มกับ SAP สลับรถกัน -> รหัสปลายทาง + ทะเบียนไม่ตรง แต่รหัสอยู่ใน Reference เดียว = จับคู่ด้วยรหัส (เหลือง)
+    call(client, "tmsUpload", [{"name": "สลับรถ.xlsx", "data": b64(F.pump_xlsx(v1=688, v2=651))}])
+    SW = call(client, "tmsBuild", "station", "", "", "", {}).get_json()["result"]["rows"]
+    sw = {(x["vno"], x["code"]): x for x in SW}
+    a, c = sw[("688", "SE76")], sw[("651", "SE77")]
+    assert (a["ref"], a["total"], a["origin"]) == ("R300", 16000, "TOP") and a["iss"]["ref"][0] == "warn"
+    assert "สลับรถ" in a["iss"]["ref"][1] and "รถ 651" in a["iss"]["ref"][1] and sw[("688", "SF11")]["ref"] == "R300"
+    assert c["ref"] == "R301" and c["iss"]["ref"][0] == "warn"
+    call(client, "tmsUpload", [{"name": "ตารางปั๊ม.xlsx", "data": b64(F.pump_xlsx())}])
     # B100: ตามวันที่โหลด เรียงวันส่ง/เวลาส่ง · ต้นทาง List!G30 · เวลาส่ง = โหลด + STD (ปัดเป็นนาที)
     RB = call(client, "tmsBuild", "b100", F.D, "1", "8:00").get_json()["result"]
     b = RB["rows"]

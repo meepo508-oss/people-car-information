@@ -1331,7 +1331,7 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
             found[okey] = (ov, "พิมพ์เอง") if ov else station_code(ref, name, p["depot"])
             if found[okey][0]:
                 claimed.setdefault(_k(p["vno"]), set()).add(_nz(found[okey][0]))
-    rows = []
+    rows, nomatch = [], []
     for p in pump:
         load = parse_when(p["tload"], d) or default_load
         first_dlv = parse_when(p["tpump"], d, after=load)
@@ -1373,24 +1373,12 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
                 _iss(row, "vno", "ไม่มีเบอร์รถในตารางงานปั๊ม")
             z, how = _find_ref(idx, code, row["dest"], row["head"], row["vno"])
             if z:
-                row["ref"] = z[ZI["ref"]]
-                if how:
-                    _iss(row, "ref", how, "warn")
-                route = (by_ref.get(_k(row["ref"])) or [z])[0][ZI["route"]]
-                row["origin"] = ref["origin"].get(_k(route[:3]), "")
-                if not row["origin"]:
-                    _iss(row, "origin", f"ไม่พบรหัสต้นทาง {route[:3] or '(ว่าง)'} ในแท็บ List (คอลัมน์ F)")
-            elif code and (row["head"] or row["vno"]):
-                _iss(row, "ref", "ไม่พบใน ZOILE30 (รหัสปลายทาง + ทะเบียนหัว)")
-            q = [0.0] * 6                           # SUMIFS(Delivery Qty, Reference, Ship to มีรหัสนี้, ผลิตภัณฑ์)
-            for r in by_ref.get(_k(row["ref"]), []) if row["ref"] else []:
-                pi = _pidx(r[ZI["mat"]])
-                if pi is not None and _nz(code) in _k(r[ZI["shipto"]]):
-                    q[pi] += r[ZI["qty"]] or 0
-            row["q"] = [round(x, 3) for x in q]
-            row["total"] = round(sum(q), 3)
-            if row["ref"] and not row["total"]:
-                _iss(row, "total", "ยอดขนเป็น 0", "warn")
+                _apply_ref(ref, by_ref, row, z, how)
+            else:
+                row["q"], row["total"] = [0.0] * 6, 0
+                if code and (row["head"] or row["vno"]):
+                    _iss(row, "ref", "ไม่พบใน ZOILE30 (รหัสปลายทาง + ทะเบียนหัว)")
+                    nomatch.append(row)
             if h == 1:
                 dlv, src = first_dlv, "ตารางงานปั๊ม"
                 if dlv is None:
@@ -1407,8 +1395,59 @@ def build_station(ref, pump, z30, d, rnd, hm, overrides=None):
             row["deliver"] = _fmt(dlv)
             prev = dlv
             rows.append(row)
+    _ref_by_code(ref, idx, by_ref, rows, nomatch)
     _number_trips(rows)
     return rows
+
+
+def _apply_ref(ref, by_ref, row, z, how=""):
+    """ใส่ Reference ของแถว ZOILE30 z ให้จุดส่ง: ต้นทางจาก Route + ยอดขน = SUMIFS(Delivery Qty, Reference, Ship to มีรหัสนี้, ผลิตภัณฑ์)"""
+    row["ref"] = z[ZI["ref"]]
+    if how:
+        _iss(row, "ref", how, "warn")
+    route = (by_ref.get(_k(row["ref"])) or [z])[0][ZI["route"]]
+    row["origin"] = ref["origin"].get(_k(route[:3]), "")
+    if not row["origin"]:
+        _iss(row, "origin", f"ไม่พบรหัสต้นทาง {route[:3] or '(ว่าง)'} ในแท็บ List (คอลัมน์ F)")
+    q = [0.0] * 6
+    for r in by_ref.get(_k(row["ref"]), []):
+        pi = _pidx(r[ZI["mat"]])
+        if pi is not None and _nz(row["code"]) in _k(r[ZI["shipto"]]):
+            q[pi] += r[ZI["qty"]] or 0
+    row["q"] = [round(x, 3) for x in q]
+    row["total"] = round(sum(q), 3)
+    if not row["total"]:
+        _iss(row, "total", "ยอดขนเป็น 0", "warn")
+
+
+def _ref_by_code(ref, idx, by_ref, rows, nomatch):
+    """Got 2026-12-23 "ใน Zoil30 มีข้อมูล ตัวนี้ด้วย ให้ แมท กับปลายทางในตารางปั๊มด้วย":
+    รหัสปลายทาง + ทะเบียนหัว ไม่ตรง (เช่น ตารางปั๊มกับ SAP สลับรถกัน) -> หา Reference ด้วยรหัสปลายทางอย่างเดียว
+    ใช้ได้เมื่อรหัสนี้อยู่ใน Reference เดียวที่ยังไม่มีจุดส่งไหนใช้ (หลายอัน = ไม่เดา ให้พิมพ์เอง) แล้วขึ้นเหลืองบอกรถใน ZOILE30"""
+    if not nomatch:
+        return
+    used = {(_k(r["ref"]), _nz(r["code"])) for r in rows if r.get("ref") and r.get("code")}
+    for row in nomatch:
+        cands = {}
+        for b, z in idx:
+            k = _k(z[ZI["ref"]])
+            if z[ZI["ref"]] and _nz(b) == _nz(row["code"]) and (k, _nz(row["code"])) not in used:
+                cands.setdefault(k, z)
+        if len(cands) != 1:
+            if len(cands) > 1:
+                msg = (f"ไม่พบใน ZOILE30 (รหัสปลายทาง + ทะเบียนหัว) · รหัส {row['code']} มีใน ZOILE30 "
+                       f"{len(cands)} Reference ({', '.join(z[ZI['ref']] for z in cands.values())}) "
+                       "ของรถคันอื่น — เลือกเองไม่ได้ ให้เช็คเบอร์รถในตารางปั๊ม")
+                row["iss"]["ref"] = ["bad", msg]
+            continue
+        k, z = next(iter(cands.items()))
+        used.add((k, _nz(row["code"])))
+        del row["iss"]["ref"]
+        veh = z[ZI["vdesc"]] or z[ZI["veh"]]
+        zv = vno_from_name(z[ZI["vdesc"]])
+        _apply_ref(ref, by_ref, row, z, f"ทะเบียนไม่ตรง: ใน ZOILE30 ปลายทางนี้อยู่กับรถ {zv or '-'} ({veh}) "
+                                        f"แต่ตารางปั๊มเป็นรถ {row['vno'] or '-'} ({row['head'] or '-'}) — จับคู่ด้วยรหัสปลายทาง "
+                                        "เช็คว่าตารางปั๊มหรือ SAP สลับรถกันหรือไม่")
 
 
 def b100_rows_for(rows, d):
