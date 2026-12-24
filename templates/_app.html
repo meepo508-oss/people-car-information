@@ -5311,7 +5311,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const tri = $('tmsTri');
   if (tri) {
     const setTri = (show) => {
-      document.querySelector('#tabs button[data-tab="tms"]').classList.toggle('tms-hid', !show);
+      tri.previousElementSibling.classList.toggle('tms-hid', !show);     // ปุ่มแท็บ TMS อยู่ก่อนสามเหลี่ยม
       tri.textContent = show ? '▼' : '▲';
       tri.setAttribute('aria-expanded', show ? 'true' : 'false');
       tri.title = show ? 'ซ่อนเมนู TMS' : 'แสดงเมนู TMS'; tri.setAttribute('aria-label', tri.title);
