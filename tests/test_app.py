@@ -2151,7 +2151,8 @@ def test_dispatch_rules(fake):
     # เลือกเอง: ขับ 1 ไปไกล = แดง / พิมพ์กม. เอง / กลับไม่ทัน = แดง
     R = D.build("Got", kms={"8": 90}, assign={"7": "901", "8": "904"}, sh=DspSheet(), now=now)
     rows = {r["row"]: r for r in R["rows"]}
-    assert ["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)"] in rows[7]["w"]
+    assert ["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"] in rows[7]["w"]
+    assert all(len(x) == 3 and (x[2] or x[0] == "info") for q in rows.values() for x in q["w"])
     assert rows[8]["band"] == "near" and any(x[0] == "bad" and "ไม่ทันเวลาโหลด" in x[1] for x in rows[8]["w"]) and rows[6]["vno"] == ""
     # มีแต่รถขับ 1 = สายไกลต้องปล่อยว่าง
     dsp_setup(dsp_pump_xlsx(vehicles=((901, 17, 1, "ก หนึ่ง", ""), (904, 17, 1, "ง หนึ่ง", ""))))

@@ -502,36 +502,39 @@ def _hours(a, b):
 
 
 def pair(t, v, haspos):
-    """คะแนนของคู่ (เที่ยว, รถ) + เหตุผล -> (cost, [[ระดับ, ข้อความ]])  ระดับ: bad แดง / warn เหลือง"""
+    """คะแนนของคู่ (เที่ยว, รถ) + เหตุผล -> (cost, [[ระดับ, ข้อความ, ป้ายสั้น]])
+    ระดับ: bad แดง / warn เหลือง / info เทา  ป้ายว่าง = ดูได้ในรายละเอียดเท่านั้น"""
     c, w = 0, []
     b, h = t["band"], v["hist"]
     sr, low = v.get("vtype") == SR_TYPE, v.get("low")
     if v["nd"] <= 1:
         if b == "far":
             c += FORBID
-            w.append(["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)"])
+            w.append(["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"])
         elif b == "mid":
             # ปั๊มศรีราชาไปใกล้ได้ตลอด จึงให้คันอื่นไปกลางก่อน / ในสายกลางเอาเที่ยวที่กม. น้อยสุด
             # คันที่เพิ่งไปใกล้มา = ถึงคิวไปกลาง
             turn = h and h[-1]["band"] == "near"
             c += (C_SINGLE_MID if sr and not low else C_TURN_MID if turn else C_ALT_MID) + int((t["km"] - NEAR_MAX) * C_MID_KM)
-            w.append(["warn", f"ขับ 1 คน ไปสายกลาง {t['km']:.0f} กม." + (" (สลับจากสายใกล้)" if turn else "")])
+            # สลับใกล้-กลางตามปกติ = ไม่ต้องเตือน
+            w.append(["info" if turn or low else "warn", f"ขับ 1 คน ไปสายกลาง {t['km']:.0f} กม." + (" (สลับจากสายใกล้)" if turn else ""),
+                      "" if turn or low else "ขับ 1 ไปกลาง"])
             if low:
-                w.append(["info", f"ปั๊มศรีราชา ขยับไปสายกลาง เพราะ{low}"])
+                w.append(["info", f"ปั๊มศรีราชา ขยับไปสายกลาง เพราะ{low}", ""])
         elif not b:
             c += C_SINGLE_MID // 2
         if not v["nd"]:
-            w.append(["bad", "รถคันนี้ไม่มีชื่อ พขร."])
+            w.append(["bad", "รถคันนี้ไม่มีชื่อ พขร.", "ไม่มี พขร."])
             c += C_LATE
     elif b == "near" and not sr:
         c += C_DOUBLE_NEAR
     if v["nd"] and not v["n1"]:
-        w.append(["bad", "ช่องคนโหลดว่าง แต่มีชื่อคนที่ 2 (เช็คช่อง พขร.1 / พขร.2)"])
+        w.append(["bad", "ช่องคนโหลดว่าง แต่มีชื่อคนที่ 2 (เช็คช่อง พขร.1 / พขร.2)", "คนโหลดว่าง"])
     if v.get("k1") and v.get("k1") == v.get("k2"):
-        w.append(["bad", f"ช่อง พขร.1 และ พขร.2 เป็นเลข {v['k1']} เหมือนกัน"])
+        w.append(["bad", f"ช่อง พขร.1 และ พขร.2 เป็นเลข {v['k1']} เหมือนกัน", "เลข พขร. ซ้ำ"])
     if t["slots"] and v["slots"] != t["slots"]:
         c += C_FIXED
-        w.append(["bad", f"งานระบุ {t['slots']} ช่อง แต่รถมี {v['slots'] or '-'} ช่อง"])
+        w.append(["bad", f"งานระบุ {t['slots']} ช่อง แต่รถมี {v['slots'] or '-'} ช่อง", "ช่องไม่ตรง"])
     elif not t["slots"] and v["slots"] and v["slots"] < 8:
         c += C_SLOTS             # เก็บรถช่องน้อยไว้ให้งานที่ระบุช่องก่อน
     # --- เวลาโหลด ---
@@ -539,10 +542,10 @@ def pair(t, v, haspos):
     if tl and v.get("back") and v["back"] > tl:
         late = _hours(tl, v["back"])
         c += C_LATE + int(late * 1000)
-        w.append(["bad", f"ไม่ทันเวลาโหลด: รถน่าจะกลับถึงฟลีต {_fmt(v['back'])[-5:]} น. ({v['back'].day}/{v['back'].month}) ช้าไป {_hm(late)}"])
+        w.append(["bad", f"ไม่ทันเวลาโหลด: รถน่าจะกลับถึงฟลีต {_fmt(v['back'])[-5:]} น. ({v['back'].day}/{v['back'].month}) ช้าไป {_hm(late)}", "ไม่ทันโหลด"])
     elif tl and v.get("back") and v["pos"]["km"] > 15 and _hours(v["back"], tl) < 1:
         c += C_NOGPS
-        w.append(["warn", f"กลับทันแบบเฉียดเวลา น่าจะถึงฟลีต {_fmt(v['back'])[-5:]} น. ก่อนโหลดแค่ {_hm(_hours(v['back'], tl))}"])
+        w.append(["warn", f"กลับทันแบบเฉียดเวลา น่าจะถึงฟลีต {_fmt(v['back'])[-5:]} น. ก่อนโหลดแค่ {_hm(_hours(v['back'], tl))}", "เฉียดเวลา"])
     if tl and vl and tl < vl:
         e = _hours(tl, vl)
         # เลื่อนเกิน 8 ชม. คิดสองเท่า = เอาคันที่เวลาใกล้เคียงก่อน แล้วค่อยดูคันที่อยู่ใกล้ฟลีตกว่า
@@ -562,16 +565,16 @@ def pair(t, v, haspos):
         elif b == "near" and sr and not low:
             a = h[-1]["km"]
             c += int(C_SR_VARY * (1 - min(abs(t["km"] - a), 120) / 120))
-            w.append(["info", f"ปั๊มศรีราชา ไปใกล้ต่อได้ · เที่ยวก่อน {a:.0f} กม. → เที่ยวนี้ {t['km']:.0f} กม."])
+            w.append(["info", f"ปั๊มศรีราชา ไปใกล้ต่อได้ · เที่ยวก่อน {a:.0f} กม. → เที่ยวนี้ {t['km']:.0f} กม.", ""])
         else:
             c += C_REPEAT3 if run == 2 else C_REPEAT
-            w.append(["warn", f"สาย{BAND_TH[b]}ซ้ำติดกัน {run + 1} รอบ"])
+            w.append(["warn", f"สาย{BAND_TH[b]}ซ้ำติดกัน {run + 1} รอบ", f"{BAND_TH[b]}ซ้ำ {run + 1} รอบ"])
     # --- กม. สะสมเดือนนี้: คันที่วิ่งน้อยได้สายยาวก่อน ---
     if t["km"]:
         c += int(v["rank"] * min(t["km"], 900))
     else:
         c += C_UNKNOWN
-        w.append(["warn", "ไม่รู้ กม. ของเที่ยวนี้ (พิมพ์ กม. ขาเดียวในช่องได้)"])
+        w.append(["warn", "ไม่รู้ กม. ของเที่ยวนี้ (พิมพ์ กม. ขาเดียวในช่องได้)", "ไม่รู้ กม."])
     return c, w
 
 
@@ -737,34 +740,34 @@ def build(user, kms=None, assign=None, sh=None, now=None, road=None):
         v = by.get(got.get(t["row"], ""))
         w = []
         if t["fixed"]:
-            w.append(["info", "มีเบอร์รถในไฟล์อยู่แล้ว ไม่แก้"])
+            w.append(["info", "มีเบอร์รถในไฟล์อยู่แล้ว ไม่แก้", "มีรถในไฟล์แล้ว"])
         elif not v:
-            w.append(["bad", "ยังไม่มีรถ" + (" (เหลือแต่รถขับ 1 คน ไปสายไกลไม่ได้)" if t["band"] == "far" and pool else "")])
+            w.append(["bad", "ยังไม่มีรถ" + (" (เหลือแต่รถขับ 1 คน ไปสายไกลไม่ได้)" if t["band"] == "far" and pool else ""), "ยังไม่มีรถ"])
         else:
             w += pair(t, v, pos is not None)[1]
             mv = move_reason(t, v, todo, pool)
             if mv:
                 moves.append(mv)
                 w.append(["warn" if mv["early"] else "info", f"รถตั้งไว้ {mv['from'][-5:]} มารับงานโหลด {mv['to'][-5:]} เพราะ {mv['why']}" +
-                          (" · เช็คเวลาพักคนขับ" if mv["early"] else "")])
+                          (" · เช็คเวลาพักคนขับ" if mv["early"] else ""), f"รถตั้งไว้ {mv['from'][-5:]}"])
             if v["hist"] and t["band"] in rep and v["hist"][-1]["band"] == t["band"] and not (t["band"] == "near" and v["vtype"] == SR_TYPE):
                 rep[t["band"]] += 1
             if not v["hist"]:
-                w.append(["warn", "ไม่มีประวัติรถคันนี้ในไฟล์ KM"])
+                w.append(["warn", "ไม่มีประวัติรถคันนี้ในไฟล์ KM", "ไม่มีประวัติ"])
             if v["today"]:
-                w.append(["warn", f"รถคันนี้มีเที่ยววันที่ {_dth(d)} ในไฟล์ KM แล้ว ({', '.join(v['today'][:3])})"])
+                w.append(["warn", f"รถคันนี้มีเที่ยววันที่ {_dth(d)} ในไฟล์ KM แล้ว ({', '.join(v['today'][:3])})", "มีเที่ยววันนี้แล้ว"])
             if pos is not None and not v["pos"]:
-                w.append(["warn", "ไม่มีพิกัดรถคันนี้ในชีต"])
+                w.append(["warn", "ไม่มีพิกัดรถคันนี้ในชีต", "ไม่มีพิกัด"])
             elif v["pos"] and v["pos"]["old"]:
-                w.append(["warn", f"พิกัดเก่า (GPS ล่าสุด {v['pos']['gps'] or '-'}) ใช้เช็คเวลาไม่ได้"])
+                w.append(["warn", f"พิกัดเก่า (GPS ล่าสุด {v['pos']['gps'] or '-'}) ใช้เช็คเวลาไม่ได้", "พิกัดเก่า"])
             elif v["pos"] and v["pos"].get("out"):
-                w.append(["info", f"น่าจะยังไปส่งไม่ถึง ({v['pos']['out']}) คิดเวลากลับแบบไป-กลับ"])
+                w.append(["info", f"น่าจะยังไปส่งไม่ถึง ({v['pos']['out']}) คิดเวลากลับแบบไป-กลับ", ""])
             elif v["pos"] and v["pos"]["atDepot"] and t["tload"] and v["back"] and _hours(v["back"], _pdt(t["tload"])) < 8:
-                w.append(["warn", "ตอนนี้รถอยู่ที่จุดโหลด อาจกำลังไปเที่ยวก่อนหน้า ให้เช็คว่ากลับทัน"])
+                w.append(["warn", "ตอนนี้รถอยู่ที่จุดโหลด อาจกำลังไปเที่ยวก่อนหน้า ให้เช็คว่ากลับทัน", "รถอยู่จุดโหลด"])
         if t["hold"]:
-            w.append(["warn", "งานรอแก้ไขออเดอร์"])
+            w.append(["warn", "งานรอแก้ไขออเดอร์", "รอแก้ออเดอร์"])
         if not t["km"] and not v and not t["fixed"]:
-            w.append(["warn", "ไม่รู้ กม. ของเที่ยวนี้"])
+            w.append(["warn", "ไม่รู้ กม. ของเที่ยวนี้", "ไม่รู้ กม."])
         rows.append({k: t[k] for k in ("row", "depot", "seq", "tload", "tpump", "raw", "km", "band", "how", "fixed", "hold")} |
                     {"vno": t["vno"] if t["fixed"] else (v["vno"] if v else ""), "w": w, "n1": t["n1"], "n2": t["n2"]})
     vout = [{k: v[k] for k in ("row", "vno", "tload", "n1", "n2", "nd", "k1", "k2", "vtype", "low", "slots", "plate", "hist", "monKm", "mon", "pos")} |

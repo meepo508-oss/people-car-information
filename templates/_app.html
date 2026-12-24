@@ -5295,7 +5295,7 @@ function bindTms() {
 /* ============================== จัดรถ (Got 2026-12-24) ==============================
    ① ตารางปั๊ม (ปลายทางข้างบน / เบอร์รถรอจัดข้างล่าง)  ② ไฟล์ KM (1 Reference = 1 เที่ยว)  ③ จัดรถ
    ไฟล์ KM ~7 MB ใหญ่เกินที่เซิร์ฟเวอร์รับ (4.5 MB) จึงอ่านในเบราว์เซอร์ แล้วส่งเฉพาะช่องที่ใช้ */
-const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, only: false };
+const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, f: 'all', open: new Set() };
 const DSP_BAND = { near: 'ใกล้', mid: 'กลาง', far: 'ไกล' };
 const dspChip = (b, t) => (b ? `<span class="dsp-b ${b}">${esc(t || DSP_BAND[b])}</span>` : '<span class="dsp-b none">?</span>');
 
@@ -5404,15 +5404,19 @@ async function dspRun(msg, fn) {
 }
 function dspSetup() {
   const s = DSP.st || {}, p = s.pump, k = s.km, ready = p && k;
-  const up = (w, label) => `<label class="btn primary jfile tms-up">📂 ${label}<input type="file" class="dsp-file" data-want="${w}" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>`;
-  const li = (cls, h) => `<div class="tms-data"><div class="tms-li"><span class="tms-ic ${cls}">${cls === 'ok' ? '✓' : '!'}</span><span>${h}</span></div></div>`;
-  $('dspSetup').innerHTML =
-    tmsStep(1, 'ตารางปั๊ม (ปลายทางข้างบน · เบอร์รถรอจัดข้างล่าง)', p ? 'done' : 'now', `<div class="tms-row">${up('pump', p ? 'เปลี่ยนไฟล์ตารางปั๊ม' : 'เลือกไฟล์ตารางปั๊ม')}</div>` +
-      (p ? li('ok', `<b>${esc(p.name)}</b><br>${thDate(p.date)} รอบ ${esc(p.round)} · ${tmsN(p.trips)} เที่ยว (ยังไม่มีรถ ${tmsN(p.open)}) · รถรอจัด ${tmsN(p.vehicles)} คัน (ขับ 2 คน ${tmsN(p.nd2)} / ขับ 1 คน ${tmsN(p.nd1)}) <span class="muted">· อัพ ${esc(atTxt(p.at))}</span>`) : '')) +
-    tmsStep(2, 'ไฟล์ KM (ประวัติว่ารถแต่ละคันไปไหนมาบ้าง)', k ? 'done' : p ? 'now' : 'wait', `<div class="tms-row">${up('km', k ? 'เปลี่ยนไฟล์ KM' : 'เลือกไฟล์ KM')}<span class="muted tms-hint">ไฟล์ที่ส่งออกจาก SAP ใช้ได้เลย ไม่ต้องเพิ่มคอลัมน์ · ไฟล์ใหญ่ได้ ระบบอ่านในเครื่องนี้${s.storeUrl ? ` · ทั้ง 2 ไฟล์เก็บไว้ใน<a class="lnk" href="${esc(s.storeUrl)}" target="_blank" rel="noopener">ชีต TMS ↗</a> อัพใหม่ = แทนของเก่า` : ''}</span></div>` +
-      (k ? li('ok', `<b>${esc(k.name)}</b><br>${tmsN(k.trips)} เที่ยว ${tmsN(k.vehicles)} คัน · ${thDate(k.from)} – ${thDate(k.to)}${k.bad ? ` · ข้าม ${tmsN(k.bad)} แถวที่ข้อมูลไม่ครบ` : ''} <span class="muted">· อัพ ${esc(atTxt(k.at))}</span>`) : '')) +
-    tmsStep(3, 'จัดรถ', ready ? 'now' : 'wait', `<div class="tms-row"><span class="muted tms-hint">กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401+ · ขับ 1 คนไม่ไปสายไกล · ขับ 1 คนสลับใกล้-กลาง · ปั๊มศรีราชาไปใกล้ได้ตลอด (สลับระยะ) · เวลากลับ = ถนนสายหลักแบบรถบรรทุก ÷ 40 กม./ชม. พิกัดสดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></span>
-      <button type="button" class="btn primary tms-go" id="dspGo"${ready ? '' : ' disabled'}>🚛 จัดรถให้</button></div>`);
+  const box = (n, w, title, x, main, sub) => `<div class="dsp-f${x ? ' ok' : ''}"><span class="dsp-fi">${x ? '✓' : n}</span>
+      <div class="dsp-ft"><b>${title}</b><div>${x ? main : '<span class="muted">ยังไม่มีไฟล์</span>'}</div><small class="muted"${x ? ` title="${esc(x.name)}"` : ''}>${x ? sub : ''}</small></div>
+      <label class="btn jfile${x ? ' sm' : ' primary'}">${x ? 'เปลี่ยนไฟล์' : '📂 เลือกไฟล์'}<input type="file" class="dsp-file" data-want="${w}" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label></div>`;
+  $('dspSetup').innerHTML = `<div class="dsp-fs">
+    ${box(1, 'pump', 'ตารางปั๊ม', p, p && `${thDate(p.date)} รอบ ${esc(p.round)}`, p && `${tmsN(p.trips)} เที่ยว · รถรอจัด ${tmsN(p.vehicles)} คัน · อัพ ${esc(atTxt(p.at))}`)}
+    ${box(2, 'km', 'ไฟล์ KM', k, k && `ถึงวันที่ ${thDate(k.to)}`, k && `${tmsN(k.trips)} เที่ยว · ${tmsN(k.vehicles)} คัน${k.bad ? ` · ข้าม ${tmsN(k.bad)} แถวที่ไม่ครบ` : ''} · อัพ ${esc(atTxt(k.at))}`)}
+    <button type="button" class="btn primary dsp-go" id="dspGo"${ready ? '' : ' disabled'}>${DSP.R ? '🔄 จัดใหม่ทั้งหมด' : '🚛 จัดรถให้'}</button></div>
+    <details class="dsp-rule"><summary>ดูกฎที่ระบบใช้จัดรถ</summary><ul>
+      <li>กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401 ขึ้นไป และไม่ให้สายซ้ำติดกัน</li>
+      <li>ขับ 1 คน: ไม่ไปสายไกล สลับใกล้-กลาง · ปั๊มศรีราชาไปใกล้ได้ตลอด แต่สลับระยะสั้น-ยาว</li>
+      <li>เวลาโหลดของปลายทางไม่เปลี่ยน ระบบเลือกรถที่ตั้งเวลาไว้ใกล้ที่สุด หรือกลับมาใกล้ฟลีตที่สุด</li>
+      <li>เวลากลับ = ถนนสายหลักของรถบรรทุก ÷ 40 กม./ชม. ใช้พิกัดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></li>
+      ${s.storeUrl ? `<li>ไฟล์ที่อัพเก็บไว้ใน<a class="lnk" href="${esc(s.storeUrl)}" target="_blank" rel="noopener">ชีต TMS ↗</a> อัพใหม่ = แทนของเก่า</li>` : ''}</ul></details>`;
 }
 async function dspUpload(list, want) {
   const f = [...(list || [])][0]; if (!f) return;
@@ -5425,7 +5429,7 @@ async function dspUpload(list, want) {
     }
   });
   if (!ok) return;
-  DSP.R = null; DSP.kms = {}; $('dspOut').innerHTML = ''; dspSetup();
+  DSP.R = null; DSP.kms = {}; DSP.f = 'all'; DSP.open.clear(); $('dspOut').innerHTML = ''; dspSetup();
   const ar = DSP.st.archive;
   if (ar && !ar.ok) toast('อัพไฟล์แล้ว แต่เก็บลงชีต TMS ไม่ได้: ' + ar.msg, true);
   else toast('อัพไฟล์แล้ว: ' + f.name + (ar ? ` · เก็บลงชีต TMS แล้ว (แท็บ ${ar.tabs.join(', ')})` : ''));
@@ -5433,44 +5437,49 @@ async function dspUpload(list, want) {
 const dspAssign = () => Object.fromEntries(DSP.R.rows.filter((r) => !r.fixed && r.vno).map((r) => [r.row, r.vno]));
 async function dspBuild(assign) {
   const ok = await dspRun(assign ? 'กำลังตรวจกฎใหม่…' : 'กำลังดึงพิกัดรถและจัดรถ…', async () => { DSP.R = await call('dspBuild', DSP.kms, assign || null); });
+  if (ok && !assign) { DSP.f = 'all'; DSP.open = new Set(DSP.R.rows.filter((r) => !r.km && !r.fixed).map((r) => String(r.row))); dspSetup(); }
   if (ok) dspRender();
   return ok;
 }
 function dspRender() {
   const R = DSP.R; if (!R) return;
-  const s = R.sum, V = Object.fromEntries(R.vehicles.map((v) => [v.vno, v]));
-  const chip = (t, c) => `<span class="chip${c ? ' ' + c : ''}">${t}</span>`;
+  const s = R.sum, V = Object.fromEntries(R.vehicles.map((v) => [v.vno, v])), moved = new Set(R.moves.map((m) => m.row));
   const lv = (r) => (r.w.some((x) => x[0] === 'bad') ? 'bad' : r.w.some((x) => x[0] === 'warn') ? 'warn' : '');
-  const hist = (v) => (v && v.hist.length ? v.hist.slice(-3).map((h) => `<span title="${esc(thDate(h.d))} · ${esc(h.to)} · ${tmsN(h.km)} กม.">${dspChip(h.band)}</span>`).join('<span class="dsp-ar">›</span>') : '<span class="muted">-</span>');
-  const mon = (v) => (v ? `<span title="กิโลวิ่งไป-กลับ ของเดือนนี้">วิ่ง ${tmsN(v.monKm)} กม.</span><br><small class="muted">ใกล้ ${v.mon.near} · กลาง ${v.mon.mid} · ไกล ${v.mon.far}</small>` : '');
-  const hm = (t) => (t ? `${t.slice(11, 16)}<br><small class="muted">${+t.slice(8, 10)}/${+t.slice(5, 7)}</small>` : '-');
-  const back = (v) => (!v || !v.pos ? '<span class="muted">-</span>' : v.pos.old ? '<span class="muted">พิกัดเก่า</span>' : `<span title="${esc(v.pos.loc)}">${v.pos.km ? `อีก ${tmsN(v.pos.km)} กม.<br><small class="muted">ถึง ${v.pos.back.slice(11)} (${+v.pos.back.slice(8, 10)}/${+v.pos.back.slice(5, 7)})</small>` : 'อยู่ที่ฟลีต'}</span>`);
-  const drv = (v, r) => { const a = v ? [[v.n1, v.k1, 1], [v.n2, v.k2]] : [[r.n1], [r.n2]]; return `${a.filter((x) => x[0]).map(([n, k, ld]) => esc(n) + (k ? ` <small class="muted">พขร.${k}${ld ? ' · คนโหลด' : ''}</small>` : '')).join('<br>')}${v ? `<br><span class="dsp-nd n${v.nd}">ขับ ${v.nd} คน</span>${v.vtype ? ` <small class="muted">${esc(v.vtype)}</small>` : ''}` : ''}`; };
-  const mvd = (r, v) => (v && v.tload && r.tload && v.tload !== r.tload ? `<br><small class="${r.tload < v.tload ? 'tms-warn' : 'muted'}">รถตั้งไว้ ${v.tload.slice(11)}</small>` : '');
-  const moves = [...R.moves].sort((a, b) => b.early - a.early || a.to.localeCompare(b.to)), nE = moves.filter((m) => m.early).length;
-  const mvT = moves.length ? `<details class="dsp-mv" open><summary>🕒 รถที่ได้งานไม่ตรงเวลาที่ตั้งรถไว้ ${moves.length} คัน <span class="muted">(มาเร็วขึ้น ${nE} · มาช้าลง ${moves.length - nE}) · เวลาโหลดของปลายทางไม่เปลี่ยน</span></summary>
-    <div class="tscroll"><table class="tms-t dsp-t"><thead><tr><th>เบอร์รถ</th><th>รถตั้งไว้</th><th>งานโหลด</th><th>ปลายทาง</th><th>เพราะ</th></tr></thead><tbody>${moves.map((m) => `<tr><td><b>${esc(m.vno)}</b> <small class="muted">ขับ ${V[m.vno].nd}</small></td><td>${hm(m.from)}</td><td class="${m.early ? 'tw' : ''}">${hm(m.to)}<br><small class="${m.early ? 'tms-warn' : 'muted'}">${m.early ? 'รถมาเร็วขึ้น' : 'รถมาช้าลง'}</small></td><td class="dsp-dest">${esc((R.rows.find((r) => r.row === m.row) || {}).raw)}</td><td class="dsp-why">${esc(m.why)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+  const show = { all: () => true, bad: (r) => lv(r) === 'bad', warn: (r) => lv(r) === 'warn', move: (r) => moved.has(r.row) };
+  const tm = (t) => `${t.slice(11, 16)} น. (${+t.slice(8, 10)}/${+t.slice(5, 7)})`;
   const free = R.vehicles.filter((v) => !v.fixed);
-  const opts = (r) => `<option value="">— ยังไม่จัด —</option>` + free.map((v) => `<option value="${esc(v.vno)}"${v.vno === r.vno ? ' selected' : ''}>${esc(v.vno)} · ขับ ${v.nd}${v.hist.length ? ' · ล่าสุด' + (DSP_BAND[v.hist[v.hist.length - 1].band] || '?') : ''}${v.used ? '' : ' · ว่าง'}</option>`).join('');
-  let dep = null;
-  const body = R.rows.filter((r) => !DSP.only || lv(r) || !r.vno).map((r) => {
-    const v = V[r.vno], l = lv(r), g = r.depot !== dep; dep = r.depot;
-    return `<tr class="${g ? 'tg' : ''}" data-row="${r.row}"><td>${esc(r.depot)} ${esc(r.seq)}</td><td>${hm(r.tload)}</td><td class="dsp-dest">${esc(r.raw)}</td>
-      <td title="${esc(r.how)}"><input class="tms-code dsp-km" inputmode="numeric" value="${r.km || ''}" placeholder="กม." aria-label="กม. ของเที่ยวนี้">${r.how && r.how !== 'พิมพ์เอง' ? '<small class="muted">*</small>' : ''}</td><td>${dspChip(r.band)}</td>
-      <td class="${l === 'bad' ? 'tb' : l === 'warn' ? 'tw' : ''}">${r.fixed ? `<b>${esc(r.vno)}</b>` : `<select class="dsp-v" aria-label="เบอร์รถ">${opts(r)}</select>${mvd(r, v)}`}</td>
-      <td class="tms-msg">${r.w.map((x) => `<div class="${x[0] === 'bad' ? 'tms-bad' : x[0] === 'warn' ? 'tms-warn' : 'muted'}">${esc(x[1])}</div>`).join('') || '<span class="tms-okt">✓</span>'}</td>
-      <td>${drv(v, r)}</td><td class="dsp-h">${hist(v)}</td><td>${mon(v)}</td><td>${v ? hm(v.tload) : '-'}</td><td>${back(v)}</td></tr>`;
-  }).join('');
+  const opts = (r) => `<option value="">เลือกรถ</option>` + free.map((v) => `<option value="${esc(v.vno)}"${v.vno === r.vno ? ' selected' : ''}>${esc(v.vno)}${v.vno === r.vno ? '' : ` · ขับ ${v.nd}${v.hist.length ? ' · ล่าสุด' + (DSP_BAND[v.hist[v.hist.length - 1].band] || '?') : ''}${v.used ? '' : ' · ว่าง'}`}</option>`).join('');
+  const names = (v, r) => (v ? [v.n1, v.n2] : [r.n1, r.n2]).filter(Boolean).map(esc).join('<br>');
+  const dl = (k, h) => (h ? `<div class="dsp-dl"><span class="muted">${k}</span><div>${h}</div></div>` : '');
+  const where = (v) => (!v.pos ? 'ไม่มีพิกัด' : v.pos.old ? 'พิกัดเก่า ใช้ไม่ได้' : v.pos.km ? `${esc(v.pos.loc)} · ห่างฟลีต ${tmsN(v.pos.km)} กม.<br>น่าจะกลับถึง <b>${tm(v.pos.back)}</b>` : 'อยู่ที่ฟลีต');
+  const car = (v) => dl('พขร.', [[v.n1, v.k1, ' (คนโหลด)'], [v.n2, v.k2, '']].filter((x) => x[0]).map(([n, k, ld]) => esc(n) + (k ? ` <span class="muted">พขร.${k}${ld}</span>` : '')).join('<br>')) +
+    dl('3 เที่ยวล่าสุด', v.hist.slice(-3).reverse().map((h) => `${dspChip(h.band)} ${esc(h.to)} <span class="muted">${tmsN(h.km)} กม. · ${+h.d.slice(8)}/${+h.d.slice(5, 7)}</span>`).join('<br>') || 'ไม่มีประวัติ') +
+    dl('เดือนนี้', `วิ่งไป-กลับ ${tmsN(v.monKm)} กม. <span class="muted">ใกล้ ${v.mon.near} · กลาง ${v.mon.mid} · ไกล ${v.mon.far} เที่ยว</span>`) +
+    dl('ตอนนี้รถอยู่', where(v)) + dl('เวลาที่ตั้งให้รถ', v.tload ? tm(v.tload) : '') +
+    dl('รถ', [v.vtype && esc(v.vtype), v.slots && `${v.slots} ช่อง`, v.plate && esc(v.plate)].filter(Boolean).join(' · '));
+  const job = (r) => {
+    const v = V[r.vno], l = lv(r), tags = r.w.filter((x) => x[2]), op = DSP.open.has(String(r.row));
+    return `<div class="dsp-j ${l}${op ? ' op' : ''}" data-row="${r.row}"><div class="dsp-jm">
+      <div class="dsp-to"><b>${esc(r.raw)}</b><small class="muted">${esc(r.depot)} เที่ยวที่ ${esc(r.seq)}</small></div>
+      <div class="dsp-kmc"><span class="dsp-b ${r.band || 'none'}">${r.km ? `${DSP_BAND[r.band]} ${tmsN(Math.round(r.km))} กม.` : 'ไม่รู้ กม.'}</span></div>
+      <div class="dsp-car">${r.fixed ? `<b class="dsp-fx">${esc(r.vno)}</b>` : `<select class="dsp-v${r.vno ? '' : ' no'}" aria-label="เบอร์รถ">${opts(r)}</select>`}</div>
+      <div class="dsp-who">${names(v, r) || '<span class="muted">-</span>'}</div>
+      <div class="dsp-tags">${tags.map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('') || '<span class="tms-okt">✓ ผ่าน</span>'}</div>
+      <button type="button" class="dsp-more" aria-expanded="${op}">รายละเอียด</button></div>
+      <div class="dsp-jd">${r.w.length ? `<div class="dsp-ws">${r.w.map((x) => `<div class="${x[0]}">${esc(x[1])}</div>`).join('')}</div>` : ''}
+        <div class="dsp-dg">${dl('กม. ขาเดียว', `<input class="tms-code dsp-km" inputmode="numeric" value="${r.km || ''}" placeholder="กม." aria-label="กม. ขาเดียว"> <span class="muted">${r.how ? esc(r.how) : 'แก้ได้ถ้าไม่ตรง'}</span>`)}${v ? car(v) : ''}</div></div></div>`;
+  };
+  const G = {}; R.rows.filter(show[DSP.f] || show.all).forEach((r) => (G[r.tload || ''] = G[r.tload || ''] || []).push(r));
+  const body = Object.keys(G).sort((a, b) => (a || '9').localeCompare(b || '9')).map((t) => `<section class="dsp-g"><h4>${t ? `โหลด ${t.slice(11, 16)} น. <span>${thDate(t.slice(0, 10))}</span>` : 'ไม่มีเวลาโหลด'}<span class="n">${G[t].length} เที่ยว</span></h4>${G[t].map(job).join('')}</section>`).join('');
+  const tile = (f, n, label, c) => `<button type="button" class="dsp-tile ${c}${DSP.f === f ? ' on' : ''}" data-f="${f}" aria-pressed="${DSP.f === f}"><b>${n}</b><span>${label}</span></button>`;
   const left = free.filter((v) => !v.used);
-  $('dspOut').innerHTML = `<div class="card">
-    <div class="tms-rh"><h3>ผลจัดรถ · ${thDate(R.date)} รอบ ${esc(R.round)}</h3><button type="button" class="btn" id="dspAgain">🔄 จัดใหม่ทั้งหมด</button><button type="button" class="btn primary" id="dspDl"${s.done ? '' : ' disabled'}>⬇ โหลดตารางปั๊ม (Excel)</button></div>
-    <div class="chips">${chip(`จัดแล้ว <b>${s.done}/${s.trips}</b> เที่ยว`)}${chip(`ใกล้ <b>${s.band.near}</b> · กลาง <b>${s.band.mid}</b> · ไกล <b>${s.band.far}</b>`)}${chip(`ซ้ำสายใกล้ <b>${s.repeat.near}</b> · ซ้ำสายไกล <b>${s.repeat.far}</b>`)}${chip(`ขับ 1 ไปสายกลาง <b>${s.singleMid}</b>`)}${chip(`ต้องแก้ <b>${s.bad}</b>`, s.bad ? 'tms-bad' : '')}${chip(`ควรเช็ค <b>${s.warn}</b>`)}${chip(`รถเหลือ <b>${s.left}</b>`)}</div>
+  $('dspOut').innerHTML = `<div class="card dsp-res">
+    <div class="tms-rh"><h3>ผลจัดรถ ${thDate(R.date)} รอบ ${esc(R.round)}</h3><button type="button" class="btn primary dsp-dlb" id="dspDl"${s.done ? '' : ' disabled'}>⬇ โหลดตารางปั๊ม (Excel)</button></div>
+    <div class="dsp-tiles">${tile('all', `${s.done}/${s.trips}`, 'จัดแล้ว', 'ok')}${tile('bad', s.bad, 'ต้องแก้', s.bad ? 'bad' : '')}${tile('warn', s.warn, 'ควรเช็ค', s.warn ? 'warn' : '')}${tile('move', moved.size, 'รถตั้งไว้เวลาอื่น', '')}</div>
+    <div class="dsp-sum muted">ใกล้ ${s.band.near} · กลาง ${s.band.mid} · ไกล ${s.band.far} เที่ยว · ใกล้ซ้ำ ${s.repeat.near} · ไกลซ้ำ ${s.repeat.far} · รถเหลือ ${s.left} คัน</div>
     ${R.notes.length ? `<div class="tms-notes">${R.notes.map((x) => `<div>⚠️ ${esc(x)}</div>`).join('')}</div>` : ''}
-    <div class="tms-bar"><span class="muted tms-hint">เปลี่ยนรถได้ในช่องเบอร์รถ (ถ้าเลือกคันที่มีงานแล้ว ระบบสลับให้) · <span class="tms-bad">แดง = ต้องแก้</span> · <span class="tms-warn">เหลือง = ควรเช็ค</span> · * กม. ประมาณหรือมีบางปั๊มไม่รู้ กม.</span><span class="grow"></span>
-      <label class="tms-only"><input type="checkbox" id="dspOnly"${DSP.only ? ' checked' : ''}> ดูเฉพาะที่มีเตือน</label></div>
-    <div class="tscroll tms-tw"><table class="tms-t dsp-t"><thead><tr><th>เที่ยว</th><th>โหลด</th><th>ปลายทาง</th><th>กม.</th><th>สาย</th><th>เบอร์รถ</th><th>เตือน</th><th>พขร.</th><th>3 เที่ยวล่าสุด</th><th>เดือนนี้</th><th>เวลาที่ตั้งให้รถ</th><th>พิกัดตอนนี้</th></tr></thead><tbody>${body || '<tr><td colspan="12" class="tms-empty">ไม่มีรายการที่ต้องเช็ค</td></tr>'}</tbody></table></div>
-    ${mvT}
-    ${left.length ? `<h3 class="dsp-left">รถที่ยังไม่ได้งาน ${left.length} คัน</h3><div class="tscroll"><table class="tms-t dsp-t"><thead><tr><th>เบอร์รถ</th><th>พขร.</th><th>3 เที่ยวล่าสุด</th><th>เดือนนี้</th><th>เวลาที่ตั้งให้รถ</th><th>พิกัดตอนนี้</th></tr></thead><tbody>${left.map((v) => `<tr><td><b>${esc(v.vno)}</b></td><td>${drv(v, {})}</td><td class="dsp-h">${hist(v)}</td><td>${mon(v)}</td><td>${hm(v.tload)}</td><td>${back(v)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
+    ${body || '<div class="tms-empty">ไม่มีรายการในกลุ่มนี้</div>'}
+    ${left.length ? `<section class="dsp-g"><h4>รถที่ยังไม่ได้งาน<span class="n">${left.length} คัน</span></h4>${left.map((v) => `<details class="dsp-lf"><summary><b>${esc(v.vno)}</b> ขับ ${v.nd} คน <span class="muted">${[v.n1, v.n2].filter(Boolean).map(esc).join(', ')}${v.tload ? ` · ตั้งไว้ ${v.tload.slice(11, 16)}` : ''}</span></summary><div class="dsp-dg">${car(v)}</div></details>`).join('')}</section>` : ''}</div>`;
 }
 async function dspDownload() {
   await dspRun('กำลังสร้างไฟล์…', async () => {
@@ -5487,11 +5496,16 @@ function bindDsp() {
   ['dragenter', 'dragover'].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.add('drag'); }));
   ['dragleave', 'drop'].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.remove('drag'); }));
   box.addEventListener('drop', async (e) => { for (const f of [...((e.dataTransfer && e.dataTransfer.files) || [])]) await dspUpload([f]); });
-  out.addEventListener('click', (e) => { if (e.target.closest('#dspAgain')) dspBuild(); else if (e.target.closest('#dspDl')) dspDownload(); });
+  out.addEventListener('click', (e) => { 
+    if (e.target.closest('#dspDl')) return dspDownload();
+    const f = e.target.closest('.dsp-tile'); if (f) { DSP.f = f.dataset.f; return dspRender(); }
+    const m = e.target.closest('.dsp-more'); if (!m) return;
+    const j = m.closest('.dsp-j'), op = j.classList.toggle('op');
+    m.setAttribute('aria-expanded', op); DSP.open[op ? 'add' : 'delete'](j.dataset.row);
+  });
   out.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.classList.contains('dsp-km')) e.target.blur(); });
   out.addEventListener('change', async (e) => {
-    if (e.target.id === 'dspOnly') { DSP.only = e.target.checked; return dspRender(); }
-    const tr = e.target.closest('tr[data-row]'); if (!tr) return;
+    const tr = e.target.closest('[data-row]'); if (!tr) return;
     const id = tr.dataset.row, a = dspAssign();
     if (e.target.classList.contains('dsp-v')) {
       const v = e.target.value, old = a[id], other = v && Object.keys(a).find((k) => a[k] === v && k !== id);
