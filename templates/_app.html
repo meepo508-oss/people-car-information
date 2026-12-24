@@ -5411,7 +5411,7 @@ function dspSetup() {
       (p ? li('ok', `<b>${esc(p.name)}</b><br>${thDate(p.date)} รอบ ${esc(p.round)} · ${tmsN(p.trips)} เที่ยว (ยังไม่มีรถ ${tmsN(p.open)}) · รถรอจัด ${tmsN(p.vehicles)} คัน (ขับ 2 คน ${tmsN(p.nd2)} / ขับ 1 คน ${tmsN(p.nd1)}) <span class="muted">· อัพ ${esc(atTxt(p.at))}</span>`) : '')) +
     tmsStep(2, 'ไฟล์ KM (ประวัติว่ารถแต่ละคันไปไหนมาบ้าง)', k ? 'done' : p ? 'now' : 'wait', `<div class="tms-row">${up('km', k ? 'เปลี่ยนไฟล์ KM' : 'เลือกไฟล์ KM')}<span class="muted tms-hint">ไฟล์ที่ส่งออกจาก SAP ใช้ได้เลย ไม่ต้องเพิ่มคอลัมน์ · ไฟล์ใหญ่ได้ ระบบอ่านในเครื่องนี้</span></div>` +
       (k ? li('ok', `<b>${esc(k.name)}</b><br>${tmsN(k.trips)} เที่ยว ${tmsN(k.vehicles)} คัน · ${thDate(k.from)} – ${thDate(k.to)}${k.bad ? ` · ข้าม ${tmsN(k.bad)} แถวที่ข้อมูลไม่ครบ` : ''} <span class="muted">· อัพ ${esc(atTxt(k.at))}</span>`) : '')) +
-    tmsStep(3, 'จัดรถ', ready ? 'now' : 'wait', `<div class="tms-row"><span class="muted tms-hint">กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401+ · ขับ 1 คนไม่ไปสายไกล · ปั๊มศรีราชาไปใกล้ได้ตลอด (สลับระยะ) · เวลากลับ = ระยะถนน ÷ 40 กม./ชม. พิกัดสดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></span>
+    tmsStep(3, 'จัดรถ', ready ? 'now' : 'wait', `<div class="tms-row"><span class="muted tms-hint">กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401+ · ขับ 1 คนไม่ไปสายไกล · ขับ 1 คนสลับใกล้-กลาง · ปั๊มศรีราชาไปใกล้ได้ตลอด (สลับระยะ) · เวลากลับ = ถนนสายหลักแบบรถบรรทุก ÷ 40 กม./ชม. พิกัดสดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></span>
       <button type="button" class="btn primary tms-go" id="dspGo"${ready ? '' : ' disabled'}>🚛 จัดรถให้</button></div>`);
 }
 async function dspUpload(list, want) {
@@ -5444,12 +5444,16 @@ function dspRender() {
   const hm = (t) => (t ? `${t.slice(11, 16)}<br><small class="muted">${+t.slice(8, 10)}/${+t.slice(5, 7)}</small>` : '-');
   const back = (v) => (!v || !v.pos ? '<span class="muted">-</span>' : v.pos.old ? '<span class="muted">พิกัดเก่า</span>' : `<span title="${esc(v.pos.loc)}">${v.pos.km ? `อีก ${tmsN(v.pos.km)} กม.<br><small class="muted">ถึง ${v.pos.back.slice(11)} (${+v.pos.back.slice(8, 10)}/${+v.pos.back.slice(5, 7)})</small>` : 'อยู่ที่ฟลีต'}</span>`);
   const drv = (v, r) => { const a = v ? [[v.n1, v.k1, 1], [v.n2, v.k2]] : [[r.n1], [r.n2]]; return `${a.filter((x) => x[0]).map(([n, k, ld]) => esc(n) + (k ? ` <small class="muted">พขร.${k}${ld ? ' · คนโหลด' : ''}</small>` : '')).join('<br>')}${v ? `<br><span class="dsp-nd n${v.nd}">ขับ ${v.nd} คน</span>${v.vtype ? ` <small class="muted">${esc(v.vtype)}</small>` : ''}` : ''}`; };
+  const mvd = (r, v) => (v && v.tload && r.tload && v.tload !== r.tload ? `<br><small class="${r.tload < v.tload ? 'tms-warn' : 'muted'}">เดิม ${v.tload.slice(11)}</small>` : '');
+  const moves = [...R.moves].sort((a, b) => b.early - a.early || a.to.localeCompare(b.to)), nE = moves.filter((m) => m.early).length;
+  const mvT = moves.length ? `<details class="dsp-mv" open><summary>🕒 รถที่ย้ายเวลาโหลด ${moves.length} คัน <span class="muted">(เร็วขึ้น ${nE} · ช้าลง ${moves.length - nE})</span></summary>
+    <div class="tscroll"><table class="tms-t dsp-t"><thead><tr><th>เบอร์รถ</th><th>เวลาเดิม</th><th>ย้ายเป็น</th><th>ปลายทาง</th><th>เพราะ</th></tr></thead><tbody>${moves.map((m) => `<tr><td><b>${esc(m.vno)}</b> <small class="muted">ขับ ${V[m.vno].nd}</small></td><td>${hm(m.from)}</td><td class="${m.early ? 'tw' : ''}">${hm(m.to)}<br><small class="${m.early ? 'tms-warn' : 'muted'}">${m.early ? 'เร็วขึ้น' : 'ช้าลง'}</small></td><td class="dsp-dest">${esc((R.rows.find((r) => r.row === m.row) || {}).raw)}</td><td class="dsp-why">${esc(m.why)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
   const free = R.vehicles.filter((v) => !v.fixed);
   const opts = (r) => `<option value="">— ยังไม่จัด —</option>` + free.map((v) => `<option value="${esc(v.vno)}"${v.vno === r.vno ? ' selected' : ''}>${esc(v.vno)} · ขับ ${v.nd}${v.hist.length ? ' · ล่าสุด' + (DSP_BAND[v.hist[v.hist.length - 1].band] || '?') : ''}${v.used ? '' : ' · ว่าง'}</option>`).join('');
   let dep = null;
   const body = R.rows.filter((r) => !DSP.only || lv(r) || !r.vno).map((r) => {
     const v = V[r.vno], l = lv(r), g = r.depot !== dep; dep = r.depot;
-    return `<tr class="${g ? 'tg' : ''}" data-row="${r.row}"><td>${esc(r.depot)} ${esc(r.seq)}</td><td>${hm(r.tload)}</td><td class="dsp-dest">${esc(r.raw)}</td>
+    return `<tr class="${g ? 'tg' : ''}" data-row="${r.row}"><td>${esc(r.depot)} ${esc(r.seq)}</td><td>${hm(r.tload)}${mvd(r, v)}</td><td class="dsp-dest">${esc(r.raw)}</td>
       <td title="${esc(r.how)}"><input class="tms-code dsp-km" inputmode="numeric" value="${r.km || ''}" placeholder="กม." aria-label="กม. ของเที่ยวนี้">${r.how && r.how !== 'พิมพ์เอง' ? '<small class="muted">*</small>' : ''}</td><td>${dspChip(r.band)}</td>
       <td class="${l === 'bad' ? 'tb' : l === 'warn' ? 'tw' : ''}">${r.fixed ? `<b>${esc(r.vno)}</b>` : `<select class="dsp-v" aria-label="เบอร์รถ">${opts(r)}</select>`}</td>
       <td class="tms-msg">${r.w.map((x) => `<div class="${x[0] === 'bad' ? 'tms-bad' : x[0] === 'warn' ? 'tms-warn' : 'muted'}">${esc(x[1])}</div>`).join('') || '<span class="tms-okt">✓</span>'}</td>
@@ -5463,6 +5467,7 @@ function dspRender() {
     <div class="tms-bar"><span class="muted tms-hint">เปลี่ยนรถได้ในช่องเบอร์รถ (ถ้าเลือกคันที่มีงานแล้ว ระบบสลับให้) · <span class="tms-bad">แดง = ต้องแก้</span> · <span class="tms-warn">เหลือง = ควรเช็ค</span> · * กม. ประมาณหรือมีบางปั๊มไม่รู้ กม.</span><span class="grow"></span>
       <label class="tms-only"><input type="checkbox" id="dspOnly"${DSP.only ? ' checked' : ''}> ดูเฉพาะที่มีเตือน</label></div>
     <div class="tscroll tms-tw"><table class="tms-t dsp-t"><thead><tr><th>เที่ยว</th><th>โหลด</th><th>ปลายทาง</th><th>กม.</th><th>สาย</th><th>เบอร์รถ</th><th>เตือน</th><th>พขร.</th><th>3 เที่ยวล่าสุด</th><th>เดือนนี้</th><th>เวลาที่ตั้งให้รถ</th><th>พิกัดตอนนี้</th></tr></thead><tbody>${body || '<tr><td colspan="12" class="tms-empty">ไม่มีรายการที่ต้องเช็ค</td></tr>'}</tbody></table></div>
+    ${mvT}
     ${left.length ? `<h3 class="dsp-left">รถที่ยังไม่ได้งาน ${left.length} คัน</h3><div class="tscroll"><table class="tms-t dsp-t"><thead><tr><th>เบอร์รถ</th><th>พขร.</th><th>3 เที่ยวล่าสุด</th><th>เดือนนี้</th><th>เวลาที่ตั้งให้รถ</th><th>พิกัดตอนนี้</th></tr></thead><tbody>${left.map((v) => `<tr><td><b>${esc(v.vno)}</b></td><td>${drv(v, {})}</td><td class="dsp-h">${hist(v)}</td><td>${mon(v)}</td><td>${hm(v.tload)}</td><td>${back(v)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
 }
 async function dspDownload() {

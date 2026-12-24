@@ -2184,6 +2184,10 @@ def test_dispatch_pair_costs():
     # ขับ 1 ที่เพิ่งไปใกล้: กลางที่กม. น้อย ดีกว่าใกล้ซ้ำ / กม. มากแพ้ / ปั๊มศรีราชาไปกลางเป็นคันสุดท้าย
     v = dsp_v(last=[100])
     assert c(dsp_t(210), v) < c(dsp_t(150), v) < c(dsp_t(390), v) and c(dsp_t(210), v) < c(dsp_t(210), sr(100))
+    # ขับ 1 สลับ ใกล้ - กลาง: เพิ่งไปกลางมา = ใกล้ดีกว่า / ปั๊มศรีราชาที่กม. น้อยไป = ไปกลางเหมือนคันอื่น
+    assert c(dsp_t(150), dsp_v(last=[300])) < c(dsp_t(210), dsp_v(last=[300]))
+    lo = dsp_v(last=[100], vtype=SR_TYPE, low="กม. น้อย")
+    assert c(dsp_t(210), lo) < c(dsp_t(150), lo) and any("ขยับไปสายกลาง" in x[1] for x in pair(dsp_t(210), lo, True)[1])
     # เวลาตั้งใกล้เคียงกว่า / อยู่ใกล้ฟลีตกว่า มาก่อน
     at = lambda h, km=0: dsp_v(nd=2, tload=f"2026-12-25 {h}:00", pos={"km": km, "old": False})  # noqa: E731
     assert c(dsp_t(300), at("01")) < c(dsp_t(300), at("09")) < c(dsp_t(300), at("09", 200)) < c(dsp_t(300), at("17"))
@@ -2192,6 +2196,59 @@ def test_dispatch_pair_costs():
     late = dsp_v(back=datetime(2026, 12, 25, 2, 30), pos={"km": 180, "old": False})
     assert "ไม่ทันเวลาโหลด" in msg(dsp_t(100), late) and "1:30" in msg(dsp_t(100), late)
     assert "เฉียดเวลา" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 25, 0, 30)})
+
+
+def test_dispatch_low_sr_only_if_running():
+    """ปั๊มศรีราชา กม. น้อยเพราะจอดหายไปนาน ไม่นับว่าน้อย"""
+    from app import dispatch as D
+    run = [f"2026-12-{i:02d}" for i in range(10, 25)]
+    assert D.continuous(run, "2026-12-25") and not D.continuous(run[-5:], "2026-12-25")
+    assert not D.continuous(run[:3] + run[8:], "2026-12-25") and not D.continuous([], "2026-12-25")
+    h = lambda days, km: [{"d": x, "km": km} for x in days]  # noqa: E731
+    hist = {"1": h(run, 100), "2": h(run, 110), "3": h(run, 60), "4": h(run[-4:], 50), "5": h(run, 105), "6": h(run, 10)}
+    low = D.low_sr(hist, {**dict.fromkeys("12345", D.SR_TYPE), "6": "ปั๊ม"}, "2026-12-25")
+    assert list(low) == ["3"] and "1,800" in low["3"]
+
+
+def test_dispatch_move_reasons(fake):
+    D = dsp_setup()
+    R = D.build("Got", assign={"6": "904", "7": "902", "8": "903"}, sh=DspSheet(), now=datetime(2026, 12, 24, 20))
+    m = {x["vno"]: x for x in R["moves"]}
+    assert set(m) == {"902", "903"} and (m["903"]["from"][-5:], m["903"]["to"][-5:], m["903"]["early"]) == ("17:00", "01:00", True)
+    assert "งาน 17:00 ให้คันที่เหมาะกว่าไปแล้ว" in m["903"]["why"] and "ทันโหลด" in m["903"]["why"]
+    assert "01:00 ตั้งรถไว้ 3 คัน แต่มีงาน 2 เที่ยว" in m["902"]["why"] and not m["902"]["early"]
+    w = {r["row"]: r["w"] for r in R["rows"]}
+    assert any(x[0] == "warn" and "ย้ายเวลาโหลด 17:00 → 01:00 เพราะ" in x[1] for x in w[8]) and all("ย้ายเวลา" not in x[1] for x in w[6])
+
+    class Gone:                                                 # เปลี่ยนรถเอง = ใช้พิกัดชุดเดิม ไม่อ่านชีตซ้ำ
+        def get(self, *_a):
+            raise AssertionError("อ่านชีตซ้ำ")
+    D._now_real, D._now = D._now, lambda: datetime.strptime(D.now_()[:16], "%Y-%m-%d %H:%M")
+    try:
+        R2 = D.build("Got", assign={"6": "904", "7": "902", "8": "903"}, sh=Gone())
+    finally:
+        D._now = D._now_real
+    assert [v["pos"] for v in R2["vehicles"]] == [v["pos"] for v in R["vehicles"]]
+
+
+def test_dispatch_truck_road(monkeypatch):
+    """ระยะถนนสายหลักแบบรถบรรทุก: ใกล้ = ตารางครั้งเดียว / ไกล = ทีละเส้นทาง / บริการล่ม = OSRM"""
+    from app import dispatch as D
+    monkeypatch.setattr(D, "_road", {})
+    urls = []
+
+    def get(u, down=False):
+        urls.append(u)
+        if "osrm" in u:
+            return {"distances": [[500000], [0]]}
+        if down:
+            raise OSError("429")
+        return {"sources_to_targets": [[{"distance": 88.5}]]} if "sources_to_targets" in u else {"trip": {"summary": {"length": 742.3}}}
+    pts = [(18.29384, 99.4148), (13.70493, 100.82304), (18.29391, 99.41481)]
+    assert D.road_km(pts, get, wait=0) == [742.3, 88.5, 742.3] and len(urls) == 2 and "low_class_penalty" in urls[0]
+    assert D.road_km(pts, get, wait=0)[0] == 742.3 and len(urls) == 2                     # จำไว้แล้ว
+    monkeypatch.setattr(D, "_road", {})
+    assert D.road_km(pts[:1], lambda u: get(u, True), wait=0) == [500.0] and not D._road
 
 
 def test_dispatch_road_and_outbound():
