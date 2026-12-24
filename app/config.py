@@ -14,6 +14,9 @@ STATION_GID = int(os.environ.get("STATION_GID", "0"))
 # บัญชีบริการต้องมีสิทธิ์อ่านทั้ง 2 ชีต
 PLAN_SHEET_ID = os.environ.get("PLAN_SHEET_ID", "1FA6xb5sOYi743U_aYpv-9PUxTnetbSqhIznTDSHBd7g")
 B100_SHEET_ID = os.environ.get("B100_SHEET_ID", "1qg81SOVDeBbiZLWpyafwCCKSi8Dn-ucQOrv4e8xyqMg")
+# ชีต "สถานะรถ real-time" (พิกัดรถ + เวลาเดินทางกลับฟลีต) ใช้ในเมนูจัดรถ อ่านอย่างเดียว
+POS_SHEET_ID = os.environ.get("POS_SHEET_ID", "1Xk7HvKTop7qr7Gnr-7sYYjoZiqfh3dnz351E2C895P0")
+POS_TAB = "DATA"
 # ชีตเก็บข้อมูลไฟล์ที่อัพในแท็บ TMS (Got 2026-12-22 "ทุกครั้งที่อัพไฟล์ต่างๆ ให้เอาข้อมูลมาฝากในชีตนี้") ว่าง = ไม่เก็บ
 TMS_STORE_SHEET_ID = os.environ.get("TMS_STORE_SHEET_ID", "1SBAWOJbCmCJqTZSOE7BrB83dW202Dl0PdCNBPGx4bAo")
 HEADER_ROW = 3        # แถวหัวตาราง

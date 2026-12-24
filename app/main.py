@@ -10,7 +10,7 @@ from urllib.parse import quote
 from flask import (Flask, Response, abort, jsonify, redirect, render_template, request, session,
                    url_for)
 
-from . import config, jobs, routecheck, service, sync, tms
+from . import config, dispatch, jobs, routecheck, service, sync, tms
 from .service import AppError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -135,6 +135,11 @@ API = {
     "tmsStdAck": lambda: tms.std_ack(_u()),
     "tmsUpload": lambda files: tms.upload_files(_u(), files),
     "tmsBuild": lambda kind, d="", rnd="", hm="", ov=None, merge=False: tms.build(_u(), kind, d, rnd, hm, ov or {}, merge=merge is True),
+    # เมนูจัดรถ (เฉพาะยูสใน TMS_USERS ตรวจสิทธิ์ใน dispatch.*)
+    "dspState": lambda: dispatch.state(_u()),
+    "dspUploadPump": lambda name, data: dispatch.upload_pump(_u(), name, data),
+    "dspUploadKm": lambda name, rows, names=None: dispatch.upload_km(_u(), name, rows, names),
+    "dspBuild": lambda opt=None, kms=None, assign=None: dispatch.build(_u(), opt, kms, assign),
 }
 
 
@@ -279,6 +284,22 @@ def tms_xlsx():
         return Response("ต้องส่งเป็น JSON", status=400, mimetype="text/plain")
     try:
         data, name = tms.template_xlsx(j.get("kind"), j.get("date"), j.get("round"), j.get("rows"))
+    except AppError as e:
+        return Response(str(e), status=400, mimetype="text/plain")
+    return _xlsx_response(data, name)
+
+
+@app.post("/api/dispatch.xlsx")
+@login_required
+def dispatch_xlsx():
+    """เมนูจัดรถ: ตารางปั๊มไฟล์เดิม (สูตรครบ) ที่ใส่เบอร์รถแล้ว"""
+    if is_dash_only() or not tms.allowed(current_user()):
+        abort(403)
+    j = request.get_json(silent=True)
+    if not isinstance(j, dict):
+        return Response("ต้องส่งเป็น JSON", status=400, mimetype="text/plain")
+    try:
+        data, name = dispatch.export(current_user(), j.get("assign"), j.get("at"))
     except AppError as e:
         return Response(str(e), status=400, mimetype="text/plain")
     return _xlsx_response(data, name)

@@ -32,8 +32,9 @@
       <button data-tab="assign"><span class="ic" aria-hidden="true">🔄</span>พขร.ประจำรถ</button>
       <button data-tab="jobs"><span class="ic" aria-hidden="true">📤</span>อัพงานการทำงาน รถ/คน</button>
       <button data-tab="route"><span class="ic" aria-hidden="true">🛣️</span>เช็คการพ่วง</button>
-      {% if tms %}<button data-tab="tms" class="tms-hid" title="วางแผนงานขนส่ง (แทนชีต Planning Upload Template) · เห็นเฉพาะยูสที่ได้รับสิทธิ์"><span class="ic" aria-hidden="true">🧭</span>TMS</button>
-      <button type="button" class="tabs-tri" id="tmsTri" aria-expanded="false" aria-label="แสดงเมนู TMS" title="แสดงเมนู TMS">▲</button>{% endif %}
+      {% if tms %}<button data-tab="tms" class="tms-tab tms-hid" title="วางแผนงานขนส่ง (แทนชีต Planning Upload Template) · เห็นเฉพาะยูสที่ได้รับสิทธิ์"><span class="ic" aria-hidden="true">🧭</span>TMS</button>
+      <button data-tab="dsp" class="tms-tab tms-hid" title="จับคู่เที่ยวในตารางปั๊มกับรถ สลับสายใกล้ / กลาง / ไกล · เห็นเฉพาะยูสที่ได้รับสิทธิ์">🚛 จัดรถ</button>
+      <button type="button" class="tabs-tri" id="tmsTri" aria-expanded="false" aria-label="แสดงเมนู TMS / จัดรถ" title="แสดงเมนู TMS / จัดรถ">▲</button>{% endif %}
     </nav>
   </header>
 
@@ -257,6 +258,12 @@
         <div class="card tms-setup jobpick" id="tmsSetup"></div>
         <div id="tmsOut"></div>
       </div>
+    </section>
+    <!-- ============ จัดรถ: จับคู่เที่ยวในตารางปั๊มกับรถ (Got 2026-12-24) ============ -->
+    <section id="tab-dsp" class="hidden">
+      <div class="tms-head"><h2>🚛 จัดรถงานปั๊ม</h2><span class="muted">อัพ 2 ไฟล์ แล้วกดจัดรถ ระบบสลับสายใกล้ / กลาง / ไกล ให้แต่ละคัน</span></div>
+      <div class="card tms-setup jobpick" id="dspSetup"></div>
+      <div id="dspOut"></div>
     </section>
     {% endif %}
   </main>

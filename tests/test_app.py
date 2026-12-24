@@ -2048,3 +2048,154 @@ def test_tms_std_columns_and_pump_check(client, monkeypatch):
     t = call(client, "tmsBuild", "transfer", F.D, "1", "").get_json()["result"]
     assert any("ไม่พบหัวคอลัมน์ \"เวลาเดินทางถึงปลายทาง(ชม.)\"" in m and "ตอนนี้ R คือ \"ชม.\"" in m for m in t["std"]["cols"])
     assert any("หัว R เปลี่ยนจาก" in m for m in t["std"]["diff"])
+
+
+# ===================== เมนูจัดรถ (Got 2026-12-24) =====================
+DSP_KM = [  # [ref, เบอร์รถ, วัน, เวลา, Distance, กิโลวิ่ง, ปลายทาง, ต้นทาง]  (ข้อมูลสมมติ)
+    ["R1", "901", "2026-12-20", "01:00", "150", "", "PTC-STA-ใกล้หนึ่ง1", "1219"],
+    ["R2", "901", "2026-12-22", "01:00", "150", "300", "PTC-STA-ใกล้หนึ่ง1", "1219"],
+    ["R2", "901", "2026-12-22", "01:00", "120", "", "PTC-STA-ใกล้สอง2(กม.5)", "1219"],
+    ["R3", "0902", "2026-12-22", "01:00", "500", "", "PTC-STA-ไกลหนึ่ง", "TOP SR"],
+    ["R4", "903", "2026-12-23", "09:00", "300", "", "PTC-STA-กลางหนึ่ง3", "1219"],
+    ["R5", "904", "2026-12-23", "09:00", "90", "", "PTC-STA-คลังอื่น", "1233"],
+    ["", "904", "2026-12-23", "09:00", "90", "", "x", "1219"],
+    ["R6", "904", "ไม่มีวันที่", "09:00", "90", "", "x", "1219"],
+]
+
+
+def dsp_pump_xlsx(vehicles=((901, 1, 1, "ก หนึ่ง", ""), (902, 1, 2, "ข หนึ่ง", "ข สอง"), (903, 17, 2, "ค หนึ่ง", "ค สอง"), (904, 1, 1, "ง หนึ่ง", "")),
+                  dests=(("ใกล้หนึ่ง+ใกล้สอง2 ด่วน", 1), ("ไกลหนึ่ง", 17), ("กลางหนึ่ง3", 1))):
+    """ตารางปั๊มย่อ: เที่ยวแถว 6-8 / รถแถว 10-13 / ชื่อ = สูตร (มีค่าที่คิดไว้แล้วเหมือนไฟล์จริง)"""
+    import re
+    import zipfile
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "PTC"
+    ws["A1"], ws["A2"] = "ตารางจัดส่ง งานปั๊ม", "รายงานการรับน้ำมันที่ TOP_SR วันที่ 25/12/2026 รอบ1"
+    ws.append(["คลัง", "ลำดับ", "จุดรับงาน", "เวลาถึงจุดโหลด", "เวลาถึงปั๊ม", "ปลายทาง", "ตรวจ", "เบอร์รถ", "ชื่อคนโหลด", "ชื่อ-สกุล 2", "พขร.1", "พขร.2"])
+    ws["A5"], ws["B5"], ws["F5"] = "KK", "KK", "KK ติดต่อ"
+    cache = {}
+    for r in range(6, 14):
+        ws.cell(r, 9, f'=IF(K{r}="","",VLOOKUP(H{r},ข้อมูล!A:C,K{r}+1,0))')
+        ws.cell(r, 10, f'=IF(L{r}="","",VLOOKUP(H{r},ข้อมูล!A:C,L{r}+1,0))')
+        ws.cell(r, 11, 1), ws.cell(r, 12, 2)
+    for i, (d, h) in enumerate(dests):
+        for c, v in ((2, i + 1), (3, "ไทยออยล์ ศรีราชา"), (4, datetime(2026, 12, 25, h)), (5, datetime(2026, 12, 25, h + 5)), (6, d)):
+            ws.cell(6 + i, c, v)
+    for i, (v, h, nd, n1, n2) in enumerate(vehicles):
+        r = 10 + i
+        ws.cell(r, 4, datetime(2026, 12, 25, h)), ws.cell(r, 8, v)
+        if nd == 1:
+            ws.cell(r, 12).value = None
+        cache[f"I{r}"], cache[f"J{r}"] = n1, n2
+    w2 = wb.create_sheet("ข้อมูล")
+    for v in vehicles:
+        w2.append([v[0], v[3], v[4]])
+    b = io.BytesIO()
+    wb.save(b)
+    src, out = zipfile.ZipFile(b), io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in src.namelist():
+            x = src.read(n)
+            if n == "xl/worksheets/sheet1.xml":
+                x = re.sub(r'<c r="([IJ]\d+)"([^>]*)>(<f>.*?</f>)<v\s*/?>(?:</v>)?</c>',
+                           lambda m: f'<c r="{m[1]}"{m[2]} t="str">{m[3]}<v>{cache.get(m[1], "")}</v></c>', x.decode()).encode()
+            z.writestr(n, x)
+    return out.getvalue()
+
+
+class DspSheet:
+    rows = [["GPSDateTime", "LocalLocation", "เบอร์รถ", "KMจากปัจจุบันถึงฟลีต", "เวลาเดินทางถึงฟลีต", "ถึงจุดรับน้ำมัน"],
+            ["24/12/2026, 20:00:00", "ฟลีต", "0901", "0", "00:00", ""], ["24/12/2026, 20:00:00", "ฟลีต", "902", "0", "00:00", ""],
+            ["24/12/2026, 20:00:00", "ไกล", "903", "100", "02:30", ""], ["24/12/2026, 20:00:00", "ไกล", "904", "800", "20:00", ""]]
+
+    def get(self, *_a):
+        return self.rows
+
+
+def dsp_setup(raw=None):
+    import base64
+    from app import dispatch as D
+    D.upload_km("Got", "KM.xlsx", DSP_KM)
+    D.upload_pump("Got", "ตารางจัดส่ง งานรวมปั๊ม 25.12.2026 รอบ1.xlsx", base64.b64encode(raw or dsp_pump_xlsx()).decode())
+    return D
+
+
+def test_dispatch_rules(fake):
+    from app import dispatch as D
+    assert [D.band(x) for x in (None, 0, 1, 200, 201, 400, 401)] == ["", "", "near", "near", "mid", "mid", "far"]
+    assert D.name_key("PTC-STA-บางซ้าย2(ถ.บางบัวทอง-ส") == "บางซ้าย2" and D.name_key("บจก.โชคดีออยล์จำกัด") == D.name_key("บริษัท โชคดี ออยล์ จำกัด")
+    assert D.split_dest("วังน้อย+วังน้อย5(กม. 72) รอแก้ไขออเดอร์ 08.00 น.") == ["วังน้อย", "วังน้อย5(กม. 72)"]
+    assert D.split_dest("บางปะกง3+บางปะกง  ด่วน 7ช่อง") == ["บางปะกง3", "บางปะกง"]
+    assert D.assign_min([[4, 1, 3], [2, 0, 5]]) == [1, 0]
+    data, bad = D.parse_km(DSP_KM)
+    assert bad == 2 and len(data["trips"]) == 5
+    t = {x[5]: x for x in data["trips"]}
+    assert t["R2"][:5] == ["901", "2026-12-22", "01:00", 150, "ใกล้หนึ่ง1"] and t["R3"][0] == "902"      # 1 Ref = 1 เที่ยว กม. จุดไกลสุด
+    book = D.KmBook(data["stations"], [("พิกัดเอา", 13.2, 101.0)])
+    assert book.find("TOP SR", "ใกล้หนึ่ง") == (150, "") and book.find("TOP SR", "ใกล้สอง2(กม.5)") == (120, "")
+    assert book.find("TOP SR", "กลางหนึ่ง9") == (300, "ใช้ค่าเฉลี่ยของปั๊มชื่อเดียวกัน") and book.find("TOP SR", "พิกัดเอา")[1]
+    assert book.find("TOP SR", "คลังอื่น") == (None, "")             # ต้นทาง Fleet SR ปนกันหลายคลัง ไม่ใช้
+    dsp_setup()
+    now = datetime(2026, 12, 24, 20, 0)
+    with pytest.raises(service.AppError):
+        D.build("admin")
+    R = D.build("Got", sh=DspSheet(), now=now)
+    rows = {r["row"]: r for r in R["rows"]}
+    assert [rows[x]["band"] for x in (6, 7, 8)] == ["near", "far", "mid"]
+    # ไกล -> รถขับ 2 ที่เพิ่งไปสายกลาง (903 ไม่ใช่ 902 ที่เพิ่งไปไกล) / กลาง -> 902 / ใกล้ -> ขับ 1 คันที่กลับทัน (904 กลับไม่ทัน)
+    assert {x: r["vno"] for x, r in rows.items()} == {6: "901", 7: "903", 8: "902"}
+    assert any("ใกล้ซ้ำติดกัน 3 รอบ" in x[1] for x in rows[6]["w"]) and not rows[7]["w"]
+    assert R["sum"]["left"] == 1 and R["sum"]["bad"] == 0
+    # เลือกเอง: ขับ 1 ไปไกล = แดง / พิมพ์กม. เอง / กลับไม่ทัน = แดง
+    R = D.build("Got", kms={"8": 90}, assign={"7": "901", "8": "904"}, sh=DspSheet(), now=now)
+    rows = {r["row"]: r for r in R["rows"]}
+    assert ["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)"] in rows[7]["w"]
+    assert rows[8]["band"] == "near" and any(x[0] == "bad" and "ช้ากว่าเวลาโหลด" in x[1] for x in rows[8]["w"]) and rows[6]["vno"] == ""
+    # มีแต่รถขับ 1 = สายไกลต้องปล่อยว่าง
+    dsp_setup(dsp_pump_xlsx(vehicles=((901, 17, 1, "ก หนึ่ง", ""), (904, 17, 1, "ง หนึ่ง", ""))))
+    R = D.build("Got", {"km": "round", "single": "alt", "x": 1}, sh=DspSheet(), now=now)
+    assert R["opt"] == {"km": "round", "early": "gps", "single": "alt"}
+    rows = {r["row"]: r for r in R["rows"]}
+    assert rows[6]["km"] == 300 and rows[7]["vno"] == "" and rows[8]["vno"] == ""
+
+
+def test_dispatch_positions_unavailable(fake):
+    from app.sheets import SheetsError
+    D = dsp_setup()
+
+    class No:
+        def get(self, *_a):
+            raise SheetsError("Google Sheets ตอบกลับผิดพลาด (403): no")
+    R = D.build("Got", sh=No())
+    assert R["pos"] is False and "แชร์ชีต" in R["notes"][0] and R["sum"]["done"] == 3
+
+
+def test_dispatch_xlsx_keeps_formulas(fake, client, monkeypatch):
+    import re
+    import zipfile
+    from openpyxl import load_workbook
+    monkeypatch.setenv("TMS_USERS", "admin")
+    raw = dsp_pump_xlsx()
+    login(client)
+    assert b'data-tab="dsp"' in client.get("/").data
+    monkeypatch.setenv("TMS_USERS", "Got")
+    assert b'data-tab="dsp"' not in client.get("/").data and not call(client, "dspState").get_json()["ok"]
+    assert client.post("/api/dispatch.xlsx", json={"assign": {"6": "901"}}).status_code == 403
+    monkeypatch.setenv("TMS_USERS", "admin,Got")
+    dsp_setup(raw)
+    r = client.post("/api/dispatch.xlsx", json={"assign": {"6": "901", "7": "902"}})
+    assert r.status_code == 200 and "X-File-Name" in r.headers
+    a, b = load_workbook(io.BytesIO(raw))["PTC"], load_workbook(io.BytesIO(r.data))["PTC"]
+    v = load_workbook(io.BytesIO(r.data), data_only=True)["PTC"]
+    changed = {c.coordinate for row in a.iter_rows() for c in row if c.value != b[c.coordinate].value}
+    assert changed == {"H6", "L6", "H10", "D10", "L10", "H7", "H11", "D11"}           # สูตรไม่เปลี่ยนสักช่อง
+    assert (b["H6"].value, b["L6"].value, v["I6"].value, v["J6"].value) == (901, None, "ก หนึ่ง", None)
+    assert (v["I7"].value, v["J7"].value, b["H10"].value, b["K10"].value, b["L10"].value, v["I10"].value) == ("ข หนึ่ง", "ข สอง", None, 1, 2, None)
+    assert b["H12"].value == 903 and b["D6"].value == a["D6"].value
+    x, y = zipfile.ZipFile(io.BytesIO(raw)), zipfile.ZipFile(io.BytesIO(r.data))
+    assert x.namelist() == y.namelist() and re.search(rb'<calcPr[^>]*fullCalcOnLoad="1"', y.read("xl/workbook.xml"))
+    assert client.post("/api/dispatch.xlsx", json={"assign": {"6": "901", "7": "901"}}).status_code == 400
+    assert client.post("/api/dispatch.xlsx", json={"assign": {"6": "901"}, "at": "เก่า"}).status_code == 400
+    assert client.post("/api/dispatch.xlsx", json={"assign": {}}).status_code == 400
