@@ -2144,21 +2144,71 @@ def test_dispatch_rules(fake):
     R = D.build("Got", sh=DspSheet(), now=now)
     rows = {r["row"]: r for r in R["rows"]}
     assert [rows[x]["band"] for x in (6, 7, 8)] == ["near", "far", "mid"]
-    # ไกล -> รถขับ 2 ที่เพิ่งไปสายกลาง (903 ไม่ใช่ 902 ที่เพิ่งไปไกล) / กลาง -> 902 / ใกล้ -> ขับ 1 คันที่กลับทัน (904 กลับไม่ทัน)
-    assert {x: r["vno"] for x, r in rows.items()} == {6: "901", 7: "903", 8: "902"}
-    assert any("ใกล้ซ้ำติดกัน 3 รอบ" in x[1] for x in rows[6]["w"]) and not rows[7]["w"]
+    # ไกล -> รถขับ 2 ที่เพิ่งไปสายกลาง (903 ไม่ใช่ 902 ที่เพิ่งไปไกล) / 901 ไปใกล้มา 2 รอบติด -> กลาง / 904 กลับไม่ทัน
+    assert {x: r["vno"] for x, r in rows.items()} == {6: "902", 7: "903", 8: "901"}
+    assert any("ขับ 1 คน ไปสายกลาง 300 กม." in x[1] for x in rows[8]["w"]) and not rows[7]["w"]
     assert R["sum"]["left"] == 1 and R["sum"]["bad"] == 0
     # เลือกเอง: ขับ 1 ไปไกล = แดง / พิมพ์กม. เอง / กลับไม่ทัน = แดง
     R = D.build("Got", kms={"8": 90}, assign={"7": "901", "8": "904"}, sh=DspSheet(), now=now)
     rows = {r["row"]: r for r in R["rows"]}
     assert ["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)"] in rows[7]["w"]
-    assert rows[8]["band"] == "near" and any(x[0] == "bad" and "ช้ากว่าเวลาโหลด" in x[1] for x in rows[8]["w"]) and rows[6]["vno"] == ""
+    assert rows[8]["band"] == "near" and any(x[0] == "bad" and "ไม่ทันเวลาโหลด" in x[1] for x in rows[8]["w"]) and rows[6]["vno"] == ""
     # มีแต่รถขับ 1 = สายไกลต้องปล่อยว่าง
     dsp_setup(dsp_pump_xlsx(vehicles=((901, 17, 1, "ก หนึ่ง", ""), (904, 17, 1, "ง หนึ่ง", ""))))
-    R = D.build("Got", {"km": "round", "single": "alt", "x": 1}, sh=DspSheet(), now=now)
-    assert R["opt"] == {"km": "round", "early": "gps", "single": "alt"}
+    R = D.build("Got", sh=DspSheet(), now=now)
     rows = {r["row"]: r for r in R["rows"]}
-    assert rows[6]["km"] == 300 and rows[7]["vno"] == "" and rows[8]["vno"] == ""
+    assert rows[6]["km"] == 150 and rows[7]["vno"] == "" and rows[8]["vno"]          # ขับ 1 ไปกลางได้ ไกลไม่ได้
+
+
+def dsp_v(vno="1", nd=1, last=(), **kw):
+    from app import dispatch as D
+    return {"vno": vno, "nd": nd, "n1": "ก", "n2": "ข" if nd == 2 else "", "k1": 1, "k2": 2, "slots": 8, "rank": 0, "vtype": "ปั๊ม", "tload": "2026-12-25 01:00",
+            "hist": [{"km": k, "band": D.band(k), "d": "2026-12-23", "t": "10:00", "to": "x"} for k in last],
+            "pos": {"km": 0, "old": False}, "back": datetime(2026, 12, 24, 20), **kw}
+
+
+def dsp_t(km, at="2026-12-25 01:00"):
+    from app import dispatch as D
+    return {"km": km, "band": D.band(km), "slots": 0, "tload": at}
+
+
+def test_dispatch_pair_costs():
+    """คำตอบของ Got 2026-12-24 22:11"""
+    from app.dispatch import SR_TYPE, pair
+    c = lambda t, v: pair(t, v, True)[0]  # noqa: E731
+    msg = lambda t, v: " ".join(x[1] for x in pair(t, v, True)[1] if x[0] != "info")  # noqa: E731
+    sr = lambda *last: dsp_v(last=last, vtype=SR_TYPE)  # noqa: E731
+    # ปั๊มศรีราชาไปใกล้ต่อได้ ไม่เตือน แต่ชอบสลับระยะ (30 -> 180 ดีกว่า 170 -> 180)
+    assert not msg(dsp_t(180), sr(30)) and "ซ้ำ" in msg(dsp_t(180), dsp_v(last=[30]))
+    assert c(dsp_t(180), sr(30)) < c(dsp_t(180), sr(170)) < c(dsp_t(180), dsp_v(last=[30]))
+    # ขับ 1 ที่เพิ่งไปใกล้: กลางที่กม. น้อย ดีกว่าใกล้ซ้ำ / กม. มากแพ้ / ปั๊มศรีราชาไปกลางเป็นคันสุดท้าย
+    v = dsp_v(last=[100])
+    assert c(dsp_t(210), v) < c(dsp_t(150), v) < c(dsp_t(390), v) and c(dsp_t(210), v) < c(dsp_t(210), sr(100))
+    # เวลาตั้งใกล้เคียงกว่า / อยู่ใกล้ฟลีตกว่า มาก่อน
+    at = lambda h, km=0: dsp_v(nd=2, tload=f"2026-12-25 {h}:00", pos={"km": km, "old": False})  # noqa: E731
+    assert c(dsp_t(300), at("01")) < c(dsp_t(300), at("09")) < c(dsp_t(300), at("09", 200)) < c(dsp_t(300), at("17"))
+    # คนโหลด + เวลา
+    assert "คนโหลดว่าง" in msg(dsp_t(100), dsp_v(n1="", n2="ข")) and "เหมือนกัน" in msg(dsp_t(100), dsp_v(k1=2))
+    late = dsp_v(back=datetime(2026, 12, 25, 2, 30), pos={"km": 180, "old": False})
+    assert "ไม่ทันเวลาโหลด" in msg(dsp_t(100), late) and "1:30" in msg(dsp_t(100), late)
+    assert "เฉียดเวลา" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 25, 0, 30)})
+
+
+def test_dispatch_road_and_outbound():
+    from app import dispatch as D
+    now = datetime(2026, 12, 24, 22, 0)
+    pos = D.parse_positions([["เบอร์รถ", "Latitude", "Longitude", "KMจากปัจจุบันถึงฟลีต", "เวลาเดินทางถึงฟลีต", "GPSDateTime"],
+                             ["001", "14.0", "101.0", "100", "02:30", "24/12/2026, 21:50:00"], ["2", "13.1", "101.0", "1", "00:01", "24/12/2026, 21:50:00"],
+                             ["3", "15.0", "101.0", "200", "05:00", "24/12/2026, 21:50:00"]], now)
+    notes, asked = [], []
+    D.add_road(pos, ["1", "2", "3", "9"], now, notes, road=lambda p: asked.append(p) or [140, None])
+    assert asked == [[(14.0, 101.0), (15.0, 101.0)]] and "ระยะตรง" in notes[0]          # อยู่ฟลีตแล้วไม่ถามแผนที่
+    assert (pos["1"]["km"], pos["1"]["back"]) == (140, datetime(2026, 12, 25, 1, 30))     # 140 กม. ÷ 40 = 3:30
+    assert pos["2"]["km"] == 1 and pos["3"]["km"] == 260
+    trip = {"d": "2026-12-24", "t": "18:00", "km": 400, "to": "x"}
+    assert D.outbound(pos["1"], [trip], now) == datetime(2026, 12, 25, 14, 0)             # ออก 18:00 ไป 400 กม. = ยังไปไม่ถึง
+    assert D.outbound(pos["1"], [{**trip, "t": "06:00"}], now) is None and D.outbound(pos["2"], [trip], now) is None
+    assert D.outbound(pos["1"], [{**trip, "t": "00:00"}], now) is None and D.outbound(pos["1"], [], now) is None
 
 
 def test_dispatch_positions_unavailable(fake):

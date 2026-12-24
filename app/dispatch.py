@@ -3,23 +3,26 @@
 ข้อมูลเข้า
 - ตารางปั๊ม .xlsx : เก็บไฟล์จริงไว้ทั้งไฟล์ ตอนโหลดออกแก้เฉพาะช่อง เบอร์รถ / ลำดับคนขับ / เวลา ของแถวที่ย้าย สูตรทุกช่องคงเดิม
 - KM.xlsx (ไฟล์ส่งออกจาก SAP) : ไฟล์ใหญ่เกินที่ Vercel รับ เบราว์เซอร์จึงอ่านเองแล้วส่งมาเฉพาะช่องที่ใช้ (1 Reference = 1 เที่ยวของรถ 1 คัน)
-- ชีต "สถานะรถ real-time" แท็บ DATA : เวลาที่รถแต่ละคันจะกลับถึงฟลีตศรีราชา
+- ชีต "สถานะรถ real-time" แท็บ DATA : พิกัดรถ -> ระยะถนนกลับฟลีตศรีราชา (OSRM) ÷ 40 กม./ชม.
 
-กฎ (เรียงตามความสำคัญ)
-1. ขับ 1 คน ไม่ไปสายไกลเด็ดขาด (จัดไม่ได้ = ปล่อยว่าง ขึ้นแดง) ไปสายกลางเมื่องานใกล้ไม่พอ
-2. รถต้องกลับถึงฟลีตทันเวลาโหลด
+กฎ (Got 2026-12-24 เรียงตามความสำคัญ) กม. = ขาเดียว ของปั๊มที่ไกลสุดในเที่ยว
+1. ขับ 1 คน ไม่ไปสายไกลเด็ดขาด (จัดไม่ได้ = ปล่อยว่าง ขึ้นแดง) ไปสายกลางได้ เลือกเที่ยวที่กม. น้อยสุดก่อน
+2. รถต้องกลับถึงฟลีตทันเวลาโหลด ไม่ทัน = เตือนแดง
 3. ไม่ให้สายเดิมซ้ำติดกัน (ใกล้-ใกล้ / ไกล-ไกล) โดยเฉพาะ 3 รอบ
-4. ใช้เวลาโหลดที่ทีมตั้งให้รถ ถ้าทำได้ / รถที่วิ่งน้อยในเดือนนี้ได้สายยาวก่อน
+   ยกเว้นรถประเภท "ปั๊มศรีราชา" ไปสายใกล้ได้ตลอด แต่ให้สลับระยะสั้น / ยาวในสายใกล้
+4. เลือกรถที่เวลาตั้งไว้ใกล้เวลาโหลดที่สุด ถ้าต้องเลื่อนเร็วขึ้น เอาคันที่อยู่ใกล้ฟลีตก่อน / รถที่วิ่งน้อยในเดือนนี้ได้สายยาวก่อน
 """
 import base64
 import io
+import json
 import re
 import zipfile
 from datetime import datetime, timedelta
 from math import asin, cos, radians, sin, sqrt
+from urllib.request import Request, urlopen
 
 from . import config, db
-from .service import TZ, AppError, now_, str_
+from .service import TZ, AppError, master_cfg, now_, read_master, str_
 from .sheets import Sheets, SheetsError
 from .tms import _fmt, _guard, _load, _pdt, _pump_header, _save, _t, parse_when
 
@@ -32,13 +35,16 @@ MAX_PUMP = 3 * 1024 * 1024
 MAX_KM_ROWS = 60_000
 FLEET = (13.117093, 101.015555)         # พิกัดฟลีตศรีราชา (ค่าเดียวกับชีตสถานะรถ)
 ROAD_FACTOR = 1.3                       # ระยะตรง -> ระยะถนนโดยประมาณ (ใช้เฉพาะปั๊มที่ไม่มีกม. ในไฟล์ KM)
-OPTS = {"km": ("oneway", "round"), "early": ("gps", "fixed"), "single": ("near", "alt")}
+SPEED = 40                              # กม./ชม. (Got)
+OSRM = "https://router.project-osrm.org/table/v1/driving/"
+SR_TYPE = "ปั๊มศรีราชา"                    # ประเภทรถในชีตข้อมูลรถ
 
 # น้ำหนักของกฎ (มาก = เลี่ยงมาก)
 FORBID = 10 ** 9
-C_EMPTY, C_LATE, C_FIXED, C_SINGLE_MID = 10 ** 7, 10 ** 6, 3 * 10 ** 6, 10 ** 5
-C_REPEAT, C_REPEAT3, C_MIDMID, C_EARLY = 2 * 10 ** 4, 5 * 10 ** 4, 4000, 9000
-C_LATER_H, C_EARLY_H, C_NOGPS, C_DOUBLE_NEAR, C_UNKNOWN = 250, 300, 3000, 1500, 2000
+C_EMPTY, C_LATE, C_FIXED, C_SINGLE_MID, C_ALT_MID = 10 ** 7, 10 ** 6, 3 * 10 ** 6, 10 ** 5, 12000
+C_REPEAT, C_REPEAT3, C_MIDMID, C_EARLY = 2 * 10 ** 4, 5 * 10 ** 4, 4000, 3000
+C_LATER_H, C_EARLY_H, C_NOGPS, C_DOUBLE_NEAR, C_UNKNOWN = 400, 800, 3000, 1500, 2000
+C_MID_KM, C_SR_VARY, C_AWAY_KM, C_SLOTS = 150, 3000, 15, 1000
 
 
 def _n(v):
@@ -179,6 +185,12 @@ def _ndrivers(*names):
     return sum(1 for x in names if _t(x) not in ("", "0", "0.0"))
 
 
+def _k12(v):
+    """ช่อง พขร.1 / พขร.2 = ลำดับคนขับ (1 หรือ 2) ช่องแรกคือคนโหลด"""
+    n = _n(v)
+    return int(n) if n in (1, 2) else None
+
+
 def parse_pump_open(raw, name):
     """-> {date, round, sheet, head, trips:[...], vehicles:[...]}
     เที่ยว = แถวที่มีลำดับเป็นตัวเลข + ปลายทาง / รถรอจัด = แถวที่มีเบอร์รถ แต่ไม่มีลำดับ (อยู่ข้างล่าง)"""
@@ -224,7 +236,7 @@ def parse_pump_open(raw, name):
                                   "slots": int(m[1]) if m else 0})
                 elif vno and re.search(r"\d", vno) and not re.search(r"\d", seq):
                     veh.append({"row": n, "vno": vno, "tload": tl, "n1": n1, "n2": n2, "nd": _ndrivers(n1, n2),
-                                "slots": ns, "plate": _t(g(r, k["ทะเบียน"])), "note": dest[:40]})
+                                "k1": _k12(g(r, k["พขร.1"])), "k2": _k12(g(r, k["พขร.2"])), "slots": ns, "plate": _t(g(r, k["ทะเบียน"])), "note": dest[:40]})
                 elif seq and not re.search(r"\d", seq) and len(seq) <= 20:
                     cur = depot or seq
             return {"date": d, "round": rnd, "sheet": ws.title, "title": title[:200], "trips": trips, "vehicles": veh,
@@ -262,10 +274,23 @@ def state(user):
     return out
 
 
+def _now():
+    return datetime.now(TZ).replace(tzinfo=None, second=0, microsecond=0)
+
+
+def vehicle_types():
+    """{เบอร์รถ: ประเภท} จากชีตข้อมูลรถ (ที่แอปดึงไว้)"""
+    col = master_cfg("vehicles")[0]["COL"]
+    a, b = col.get("VNO"), col.get("VTYPE")
+    if not a or not b:
+        return {}
+    return {_vno(r["cells"][a - 1]): re.sub(r"\s", "", str_(r["cells"][b - 1])) for r in read_master("vehicles")["rows"]}
+
+
 # ===================== พิกัดรถ =====================
 POS_COLS = {"vno": ("เบอร์รถ",), "km": ("KMจากปัจจุบันถึงฟลีต", "KMปัจจุบันถึงฟลีตSR"),
             "eta": ("เวลาเดินทางถึงฟลีต", "เวลาเดินทางถึงฟลีตSR"), "loc": ("LocalLocation",),
-            "gps": ("GPSDateTime",), "park": ("จอดชม.:นาที", "จอดชม.-นาที"), "depot": ("ถึงจุดรับน้ำมัน", "เวลาถึงจุดโหลด")}
+            "lat": ("Latitude",), "lng": ("Longitude",), "gps": ("GPSDateTime",), "park": ("จอดชม.:นาที", "จอดชม.-นาที"), "depot": ("ถึงจุดรับน้ำมัน", "เวลาถึงจุดโหลด")}
 
 
 def parse_positions(rows, now):
@@ -284,14 +309,66 @@ def parse_positions(rows, now):
             continue
         gt = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4}),?\s*(\d{1,2}):(\d\d)", g(r, "gps"))
         at = datetime(int(gt[3]), int(gt[2]), int(gt[1]), int(gt[4]), int(gt[5])) if gt else None
-        out[v] = {"back": now + timedelta(hours=int(m[1]), minutes=int(m[2])), "km": _n(g(r, "km")), "loc": g(r, "loc")[:120],
+        # กม. ในชีตเป็นเส้นตรง -> ใช้ระยะถนนแทน (add_road)
+        lat, lng = _n(g(r, "lat")), _n(g(r, "lng"))
+        km = _n(g(r, "km"))
+        km = km if km is not None else (int(m[1]) + int(m[2]) / 60) * SPEED
+        out[v] = {"line": km, "at": (lat, lng) if lat and lng else None, "loc": g(r, "loc")[:120],
                   "gps": _fmt(at) if at else "", "old": bool(at and now - at > timedelta(hours=3)) or not at,
                   "park": g(r, "park"), "atDepot": bool(g(r, "depot"))}
     return out
 
 
+_road = {}                              # พิกัด (ปัด 4 ตำแหน่ง) -> กม. ถนนถึงฟลีต / รถส่วนใหญ่จอดนิ่ง ไม่ต้องถามซ้ำ
+
+
+def road_km(points):
+    """ระยะถนนจากแต่ละจุดถึงฟลีต (OSRM เลือกถนนสายหลักที่เร็วสุด) -> [กม. หรือ None]"""
+    key = [(round(a, 4), round(b, 4)) for a, b in points]
+    todo = sorted({k for k in key if k not in _road})
+    for i in range(0, len(todo), 90):            # บริการฟรีรับไม่เกิน 100 จุดต่อครั้ง
+        part = todo[i:i + 90]
+        url = OSRM + ";".join(f"{b:.4f},{a:.4f}" for a, b in [*part, FLEET]) + f"?destinations={len(part)}&annotations=distance"
+        try:
+            with urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as r:
+                d = json.load(r).get("distances") or []
+        except (OSError, ValueError):
+            break
+        for k, x in zip(part, d):
+            if x and x[0] is not None:
+                _road[k] = x[0] / 1000
+    return [_road.get(k) for k in key]
+
+
+def add_road(pos, vnos, now, notes, road=None):
+    """เติม km (ถนน) และ back = เวลาที่น่าจะถึงฟลีต ของรถที่จะจัด"""
+    want = [v for v in vnos if v in pos]
+    far = [v for v in want if pos[v]["at"] and pos[v]["line"] > 2]     # อยู่ที่ฟลีตแล้วไม่ต้องหาเส้นทาง
+    got = dict(zip(far, (road or road_km)([pos[v]["at"] for v in far]))) if far else {}
+    if any(x is None for x in got.values()):
+        notes.append(f"หาระยะถนนจากแผนที่ไม่ได้ {sum(1 for x in got.values() if x is None)} คัน ใช้ระยะตรง × {ROAD_FACTOR} แทน")
+    for v in want:
+        p = pos[v]
+        km = p["line"] if p["line"] <= 2 else got.get(v) or p["line"] * ROAD_FACTOR
+        p["km"] = round(km)
+        p["back"] = now + timedelta(minutes=round(km / SPEED * 60))
+
+
+def outbound(p, trips, now):
+    """GPS บอกแค่ระยะห่าง ไม่บอกว่ากำลังไปส่งหรือกลับ -> ดูเที่ยวล่าสุดใน KM: ถ้าเวลายังไม่พอถึงปั๊ม = ยังไปไม่ถึง
+    -> เวลากลับอย่างเร็ว = เวลาออก + ไป-กลับ ÷ 40"""
+    if not trips or p["line"] <= 15 or not p["back"]:
+        return None
+    x = trips[-1]
+    t = _pdt(f"{x['d']} {x['t']}") if x["t"] and x["t"] != "00:00" else None
+    if not t or not x["km"] or t > now or now >= t + timedelta(hours=x["km"] / SPEED):
+        return None
+    b = (t + timedelta(hours=2 * x["km"] / SPEED)).replace(second=0, microsecond=0)
+    return b if b > p["back"] else None
+
+
 def read_positions(notes, sh=None, now=None):
-    now = now or datetime.now(TZ).replace(tzinfo=None, second=0, microsecond=0)
+    now = now or _now()
     try:
         sh = sh or Sheets(config.POS_SHEET_ID)
         return parse_positions(sh.get(config.POS_TAB, "A1:R3000"), now)
@@ -348,51 +425,58 @@ def assign_min(cost):
     return out
 
 
-def _opts(o):
-    o = o if isinstance(o, dict) else {}
-    return {k: o.get(k) if o.get(k) in v else v[0] for k, v in OPTS.items()}
-
-
 def _hours(a, b):
     return (b - a).total_seconds() / 3600
 
 
-def pair(t, v, opt, haspos):
+def pair(t, v, haspos):
     """คะแนนของคู่ (เที่ยว, รถ) + เหตุผล -> (cost, [[ระดับ, ข้อความ]])  ระดับ: bad แดง / warn เหลือง"""
     c, w = 0, []
     b, h = t["band"], v["hist"]
+    sr = v.get("vtype") == SR_TYPE
     if v["nd"] <= 1:
         if b == "far":
             c += FORBID
             w.append(["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)"])
         elif b == "mid":
-            c += C_SINGLE_MID if opt["single"] == "near" else C_MIDMID
-            w.append(["warn", "ขับ 1 คน ไปสายกลาง (สายใกล้ไม่พอ)" if opt["single"] == "near" else "ขับ 1 คน ไปสายกลาง"])
+            # ปั๊มศรีราชาไปใกล้ได้ตลอด จึงให้คันอื่นไปกลางก่อน / ในสายกลางเอาเที่ยวที่กม. น้อยสุด
+            c += (C_SINGLE_MID if sr else C_ALT_MID) + int((t["km"] - NEAR_MAX) * C_MID_KM)
+            w.append(["warn", f"ขับ 1 คน ไปสายกลาง {t['km']:.0f} กม."])
         elif not b:
             c += C_SINGLE_MID // 2
         if not v["nd"]:
             w.append(["bad", "รถคันนี้ไม่มีชื่อ พขร."])
             c += C_LATE
-    elif b == "near":
+    elif b == "near" and not sr:
         c += C_DOUBLE_NEAR
+    if v["nd"] and not v["n1"]:
+        w.append(["bad", "ช่องคนโหลดว่าง แต่มีชื่อคนที่ 2 (เช็คช่อง พขร.1 / พขร.2)"])
+    if v.get("k1") and v.get("k1") == v.get("k2"):
+        w.append(["bad", f"ช่อง พขร.1 และ พขร.2 เป็นเลข {v['k1']} เหมือนกัน"])
     if t["slots"] and v["slots"] != t["slots"]:
         c += C_FIXED
         w.append(["bad", f"งานระบุ {t['slots']} ช่อง แต่รถมี {v['slots'] or '-'} ช่อง"])
     elif not t["slots"] and v["slots"] and v["slots"] < 8:
-        c += C_LATER_H           # เก็บรถช่องน้อยไว้ให้งานที่ระบุช่องก่อน
+        c += C_SLOTS             # เก็บรถช่องน้อยไว้ให้งานที่ระบุช่องก่อน
     # --- เวลาโหลด ---
     tl, vl = _pdt(t["tload"]) if t["tload"] else None, _pdt(v["tload"]) if v["tload"] else None
     if tl and v.get("back") and v["back"] > tl:
         late = _hours(tl, v["back"])
         c += C_LATE + int(late * 1000)
-        w.append(["bad", f"รถน่าจะกลับถึงฟลีต {_fmt(v['back'])[-5:]} น. ({v['back'].day}/{v['back'].month}) ช้ากว่าเวลาโหลด {_hm(late)}"])
+        w.append(["bad", f"ไม่ทันเวลาโหลด: รถน่าจะกลับถึงฟลีต {_fmt(v['back'])[-5:]} น. ({v['back'].day}/{v['back'].month}) ช้าไป {_hm(late)}"])
+    elif tl and v.get("back") and v["pos"]["km"] > 15 and _hours(v["back"], tl) < 1:
+        c += C_NOGPS
+        w.append(["warn", f"กลับทันแบบเฉียดเวลา น่าจะถึงฟลีต {_fmt(v['back'])[-5:]} น. ก่อนโหลดแค่ {_hm(_hours(v['back'], tl))}"])
     if tl and vl and tl < vl:
         e = _hours(tl, vl)
-        c += C_EARLY + int(e * C_EARLY_H) + (C_FIXED if opt["early"] == "fixed" else 0)
+        # เลื่อนเกิน 8 ชม. คิดสองเท่า = เอาคันที่เวลาใกล้เคียงก่อน แล้วค่อยดูคันที่อยู่ใกล้ฟลีตกว่า
+        c += C_EARLY + int((e + max(0, e - 8)) * C_EARLY_H)
+        if v.get("back"):
+            c += int(min(v["pos"]["km"], 600) * C_AWAY_KM)
         ok = v.get("back") and v["back"] <= tl
         if not ok and not v.get("back"):
             c += C_NOGPS if not haspos else C_LATE // 2
-        w.append(["warn" if opt["early"] == "gps" else "bad",
+        w.append(["warn",
                   f"เลื่อนโหลดเร็วขึ้นจาก {_fmt(vl)[-5:]} เป็น {_fmt(tl)[-5:]}" +
                   (" · พิกัดบอกว่ากลับทัน แต่ให้เช็คเวลาพักคนขับ" if ok else " · ยังไม่ได้ยืนยันว่ารถกลับทัน")])
     elif tl and vl and tl > vl:
@@ -403,6 +487,10 @@ def pair(t, v, opt, haspos):
         run = 2 if len(last) > 1 and last[0] == b else 1
         if b == "mid":
             c += C_MIDMID * run
+        elif b == "near" and sr:
+            a = h[-1]["km"]
+            c += int(C_SR_VARY * (1 - min(abs(t["km"] - a), 120) / 120))
+            w.append(["info", f"ปั๊มศรีราชา ไปใกล้ต่อได้ · เที่ยวก่อน {a:.0f} กม. → เที่ยวนี้ {t['km']:.0f} กม."])
         else:
             c += C_REPEAT3 if run == 2 else C_REPEAT
             w.append(["warn", f"สาย{BAND_TH[b]}ซ้ำติดกัน {run + 1} รอบ"])
@@ -420,25 +508,27 @@ def _hm(hours):
     return f"{m // 60}:{m % 60:02d} ชม."
 
 
-def build(user, opt=None, kms=None, assign=None, sh=None, now=None):
+def build(user, kms=None, assign=None, sh=None, now=None, road=None):
     """จัดรถ / assign = {แถวเที่ยว: เบอร์รถ} ที่เลือกเอง -> ไม่จัดใหม่ แค่ตรวจกฎซ้ำ"""
     _guard(user)
     pump, pat = _load("dsp_pump")
     km, _ = _load("dsp_km")
     if not pump or not km:
         raise AppError("อัพให้ครบ 2 ไฟล์ก่อน: ตารางปั๊ม และไฟล์ KM")
-    opt = _opts(opt)
     kms = kms if isinstance(kms, dict) else {}
     notes = []
-    mul = 2 if opt["km"] == "round" else 1
     coords = [(r["name"], r["lat"], r["lng"]) for r in db.query("select name, lat, lng from stations")]
     book = KmBook(km["stations"], coords)
+    now = now or _now()
     pos = read_positions(notes, sh, now)
+    if pos:
+        add_road(pos, [v["vno"] for v in pump["vehicles"]], now, notes, road)
+    vtype = vehicle_types()
     d = pump["date"]
     # ประวัติรถ (ก่อนวันที่จัด)
     hist, today = {}, {}
     for v, day, tm, k, to, ref in km["trips"]:
-        x = {"d": day, "t": tm, "km": k * mul, "band": band(k * mul), "to": to, "ref": ref}
+        x = {"d": day, "t": tm, "km": k, "band": band(k), "to": to, "ref": ref}
         (hist if day < d else today).setdefault(v, []).append(x)
     lastday = max([t[1] for t in km["trips"] if t[1] < d] or [""])
     if lastday and (datetime.strptime(d, "%Y-%m-%d") - datetime.strptime(lastday, "%Y-%m-%d")).days > 1:
@@ -452,8 +542,11 @@ def build(user, opt=None, kms=None, assign=None, sh=None, now=None):
         h = hist.get(v["vno"], [])
         mon = [x for x in h if x["d"][:7] == d[:7]]
         p = (pos or {}).get(v["vno"])
-        veh.append({**v, "hist": h[-5:], "monKm": sum(x["km"] for x in mon) * 2 // mul, "mon": {b: sum(1 for x in mon if x["band"] == b) for b in BAND_TH},
-                    "pos": p and {**p, "back": _fmt(p["back"])}, "back": p["back"] if p and not p["old"] else None,
+        out = outbound(p, h, now) if p and not p["old"] else None
+        if out:
+            p.update(back=out, out=f"{h[-1]['to']} {h[-1]['km']:.0f} กม.")
+        veh.append({**v, "hist": h[-5:], "monKm": sum(x["km"] for x in mon) * 2, "vtype": vtype.get(v["vno"], ""), "mon": {b: sum(1 for x in mon if x["band"] == b) for b in BAND_TH},
+                    "pos": p and {**{k: x for k, x in p.items() if k not in ("at", "line")}, "back": _fmt(p["back"])}, "back": p["back"] if p and not p["old"] else None,
                     "today": [x["ref"] for x in today.get(v["vno"], [])]})
     order = sorted(veh, key=lambda v: v["monKm"])
     for i, v in enumerate(order):
@@ -463,7 +556,7 @@ def build(user, opt=None, kms=None, assign=None, sh=None, now=None):
         parts = []
         for x in t["dests"]:
             k, how = book.find(t["org"], x)
-            parts.append({"name": x, "km": k and k * mul, "how": how})
+            parts.append({"name": x, "km": k, "how": how})
         typed = _n(kms.get(str(t["row"])))
         ks = [x["km"] for x in parts if x["km"]]
         k = typed if typed and typed > 0 else max(ks) if ks else None
@@ -473,6 +566,13 @@ def build(user, opt=None, kms=None, assign=None, sh=None, now=None):
         trips.append({**t, "km": k, "band": band(k), "how": how, "parts": parts, "fixed": bool(t["vno"])})
     fixed = {t["vno"] for t in trips if t["fixed"]}
     dup = [v["vno"] for v in veh if v["vno"] in fixed]
+    who = {}
+    for v in veh:
+        for n in {v["n1"], v["n2"]} - {""}:
+            who.setdefault(re.sub(r"\s", "", n), []).append(v["vno"])
+    twice = [f"{', '.join(x)}" for x in who.values() if len(x) > 1]
+    if twice:
+        notes.append("พขร. ชื่อเดียวกันอยู่ในรถมากกว่า 1 คัน: รถ " + " / ".join(twice))
     if dup:
         notes.append("รถที่มีงานข้างบนแล้ว ไม่เอามาจัดซ้ำ: " + ", ".join(dup))
     pool = [v for v in veh if v["vno"] not in fixed]
@@ -488,7 +588,7 @@ def build(user, opt=None, kms=None, assign=None, sh=None, now=None):
                 got[t["row"]] = x
     elif todo:
         dummy = [C_EMPTY * 5] * len(todo)            # ไม่มีรถที่เหมาะ = ปล่อยว่าง ดีกว่าจัดผิดกฎเด็ดขาด
-        cost = [[pair(t, v, opt, pos is not None)[0] for v in pool] + dummy for t in todo]
+        cost = [[pair(t, v, pos is not None)[0] for v in pool] + dummy for t in todo]
         for t, j in zip(todo, assign_min(cost)):
             if j is not None and j < len(pool):
                 got[t["row"]] = pool[j]["vno"]
@@ -501,8 +601,8 @@ def build(user, opt=None, kms=None, assign=None, sh=None, now=None):
         elif not v:
             w.append(["bad", "ยังไม่มีรถ" + (" (เหลือแต่รถขับ 1 คน ไปสายไกลไม่ได้)" if t["band"] == "far" and pool else "")])
         else:
-            w += pair(t, v, opt, pos is not None)[1]
-            if v["hist"] and t["band"] in rep and v["hist"][-1]["band"] == t["band"]:
+            w += pair(t, v, pos is not None)[1]
+            if v["hist"] and t["band"] in rep and v["hist"][-1]["band"] == t["band"] and not (t["band"] == "near" and v["vtype"] == SR_TYPE):
                 rep[t["band"]] += 1
             if not v["hist"]:
                 w.append(["warn", "ไม่มีประวัติรถคันนี้ในไฟล์ KM"])
@@ -512,6 +612,8 @@ def build(user, opt=None, kms=None, assign=None, sh=None, now=None):
                 w.append(["warn", "ไม่มีพิกัดรถคันนี้ในชีต"])
             elif v["pos"] and v["pos"]["old"]:
                 w.append(["warn", f"พิกัดเก่า (GPS ล่าสุด {v['pos']['gps'] or '-'}) ใช้เช็คเวลาไม่ได้"])
+            elif v["pos"] and v["pos"].get("out"):
+                w.append(["info", f"น่าจะยังไปส่งไม่ถึง ({v['pos']['out']}) คิดเวลากลับแบบไป-กลับ"])
             elif v["pos"] and v["pos"]["atDepot"] and t["tload"] and v["back"] and _hours(v["back"], _pdt(t["tload"])) < 8:
                 w.append(["warn", "ตอนนี้รถอยู่ที่จุดโหลด อาจกำลังไปเที่ยวก่อนหน้า ให้เช็คว่ากลับทัน"])
         if t["hold"]:
@@ -520,14 +622,14 @@ def build(user, opt=None, kms=None, assign=None, sh=None, now=None):
             w.append(["warn", "ไม่รู้ กม. ของเที่ยวนี้"])
         rows.append({k: t[k] for k in ("row", "depot", "seq", "tload", "tpump", "raw", "km", "band", "how", "fixed", "hold")} |
                     {"vno": t["vno"] if t["fixed"] else (v["vno"] if v else ""), "w": w, "n1": t["n1"], "n2": t["n2"]})
-    vout = [{k: v[k] for k in ("row", "vno", "tload", "n1", "n2", "nd", "slots", "plate", "hist", "monKm", "mon", "pos")} |
+    vout = [{k: v[k] for k in ("row", "vno", "tload", "n1", "n2", "nd", "k1", "k2", "vtype", "slots", "plate", "hist", "monKm", "mon", "pos")} |
             {"used": v["vno"] in got.values(), "fixed": v["vno"] in fixed} for v in veh]
     lv = [("bad" if any(x[0] == "bad" for x in r["w"]) else "warn" if any(x[0] == "warn" for x in r["w"]) else "ok") for r in rows]
     summ = {"trips": len(rows), "done": sum(1 for r in rows if r["vno"]), "empty": sum(1 for r in rows if not r["vno"]),
             "left": sum(1 for v in vout if not v["used"] and not v["fixed"]), "bad": lv.count("bad"), "warn": lv.count("warn"),
             "band": {b: sum(1 for r in rows if r["band"] == b) for b in BAND_TH}, "repeat": rep,
             "singleMid": sum(1 for r in rows if r["band"] == "mid" and by.get(r["vno"], {}).get("nd") == 1)}
-    return {"date": d, "round": pump["round"], "rows": rows, "vehicles": vout, "notes": notes, "sum": summ, "opt": opt,
+    return {"date": d, "round": pump["round"], "rows": rows, "vehicles": vout, "notes": notes, "sum": summ,
             "pos": pos is not None, "at": now_()[:16], "pumpAt": pat}
 
 

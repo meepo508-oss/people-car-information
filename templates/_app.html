@@ -5295,13 +5295,8 @@ function bindTms() {
 /* ============================== จัดรถ (Got 2026-12-24) ==============================
    ① ตารางปั๊ม (ปลายทางข้างบน / เบอร์รถรอจัดข้างล่าง)  ② ไฟล์ KM (1 Reference = 1 เที่ยว)  ③ จัดรถ
    ไฟล์ KM ~7 MB ใหญ่เกินที่เซิร์ฟเวอร์รับ (4.5 MB) จึงอ่านในเบราว์เซอร์ แล้วส่งเฉพาะช่องที่ใช้ */
-const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, opt: { km: 'oneway', early: 'gps', single: 'near' }, only: false };
+const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, only: false };
 const DSP_BAND = { near: 'ใกล้', mid: 'กลาง', far: 'ไกล' };
-const DSP_RULES = [
-  ['km', 'ระยะ ใกล้ / กลาง / ไกล นับแบบ', [['oneway', 'ขาเดียว'], ['round', 'ไป-กลับ']]],
-  ['early', 'เลื่อนรถไปโหลดเร็วกว่าเวลาที่ตั้ง', [['gps', 'ได้ ถ้ารถกลับทัน'], ['fixed', 'เลี่ยง (ขึ้นแดง)']]],
-  ['single', 'รถขับ 1 คน', [['near', 'สายใกล้ก่อน (กลางเมื่อไม่พอ)'], ['alt', 'สลับใกล้-กลางได้']]],
-];
 const dspChip = (b, t) => (b ? `<span class="dsp-b ${b}">${esc(t || DSP_BAND[b])}</span>` : '<span class="dsp-b none">?</span>');
 
 /** อ่าน .xlsx ในเบราว์เซอร์ (zip + inflate ของเบราว์เซอร์เอง) */
@@ -5399,7 +5394,6 @@ async function dspReadKm(file) {
 function dspOpen() {
   if (DSP.opened) return;
   DSP.opened = true;
-  try { const o = JSON.parse(localStorage.getItem('dspOpt') || '{}'); DSP_RULES.forEach(([k, , vs]) => { if (vs.some((v) => v[0] === o[k])) DSP.opt[k] = o[k]; }); } catch (_) { /* โหมดส่วนตัว */ }
   dspRun('กำลังโหลด…', async () => { DSP.st = await call('dspState'); }).then(dspSetup);
 }
 async function dspRun(msg, fn) {
@@ -5417,8 +5411,7 @@ function dspSetup() {
       (p ? li('ok', `<b>${esc(p.name)}</b><br>${thDate(p.date)} รอบ ${esc(p.round)} · ${tmsN(p.trips)} เที่ยว (ยังไม่มีรถ ${tmsN(p.open)}) · รถรอจัด ${tmsN(p.vehicles)} คัน (ขับ 2 คน ${tmsN(p.nd2)} / ขับ 1 คน ${tmsN(p.nd1)}) <span class="muted">· อัพ ${esc(atTxt(p.at))}</span>`) : '')) +
     tmsStep(2, 'ไฟล์ KM (ประวัติว่ารถแต่ละคันไปไหนมาบ้าง)', k ? 'done' : p ? 'now' : 'wait', `<div class="tms-row">${up('km', k ? 'เปลี่ยนไฟล์ KM' : 'เลือกไฟล์ KM')}<span class="muted tms-hint">ไฟล์ที่ส่งออกจาก SAP ใช้ได้เลย ไม่ต้องเพิ่มคอลัมน์ · ไฟล์ใหญ่ได้ ระบบอ่านในเครื่องนี้</span></div>` +
       (k ? li('ok', `<b>${esc(k.name)}</b><br>${tmsN(k.trips)} เที่ยว ${tmsN(k.vehicles)} คัน · ${thDate(k.from)} – ${thDate(k.to)}${k.bad ? ` · ข้าม ${tmsN(k.bad)} แถวที่ข้อมูลไม่ครบ` : ''} <span class="muted">· อัพ ${esc(atTxt(k.at))}</span>`) : '')) +
-    tmsStep(3, 'จัดรถ', ready ? 'now' : 'wait', `<div class="dsp-rules">${DSP_RULES.map(([f, lb, vs]) => `<div class="dsp-rule"><span>${lb}</span><div class="rt-seg">${vs.map(([v, t]) => `<button type="button" data-dopt="${f}" data-v="${v}"${DSP.opt[f] === v ? ' class="on"' : ''}>${t}</button>`).join('')}</div></div>`).join('')}</div>
-      <div class="tms-row"><span class="muted tms-hint">${DSP.opt.km === 'round' ? 'กม. ไป-กลับ' : 'กม. ขาเดียว'}: ใกล้ 1–200 · กลาง 201–400 · ไกล 401+ · พิกัดรถดึงสดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></span>
+    tmsStep(3, 'จัดรถ', ready ? 'now' : 'wait', `<div class="tms-row"><span class="muted tms-hint">กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401+ · ขับ 1 คนไม่ไปสายไกล · ปั๊มศรีราชาไปใกล้ได้ตลอด (สลับระยะ) · เวลากลับ = ระยะถนน ÷ 40 กม./ชม. พิกัดสดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></span>
       <button type="button" class="btn primary tms-go" id="dspGo"${ready ? '' : ' disabled'}>🚛 จัดรถให้</button></div>`);
 }
 async function dspUpload(list, want) {
@@ -5437,7 +5430,7 @@ async function dspUpload(list, want) {
 }
 const dspAssign = () => Object.fromEntries(DSP.R.rows.filter((r) => !r.fixed && r.vno).map((r) => [r.row, r.vno]));
 async function dspBuild(assign) {
-  const ok = await dspRun(assign ? 'กำลังตรวจกฎใหม่…' : 'กำลังดึงพิกัดรถและจัดรถ…', async () => { DSP.R = await call('dspBuild', DSP.opt, DSP.kms, assign || null); });
+  const ok = await dspRun(assign ? 'กำลังตรวจกฎใหม่…' : 'กำลังดึงพิกัดรถและจัดรถ…', async () => { DSP.R = await call('dspBuild', DSP.kms, assign || null); });
   if (ok) dspRender();
   return ok;
 }
@@ -5450,7 +5443,7 @@ function dspRender() {
   const mon = (v) => (v ? `<span title="กิโลวิ่งไป-กลับ ของเดือนนี้">วิ่ง ${tmsN(v.monKm)} กม.</span><br><small class="muted">ใกล้ ${v.mon.near} · กลาง ${v.mon.mid} · ไกล ${v.mon.far}</small>` : '');
   const hm = (t) => (t ? `${t.slice(11, 16)}<br><small class="muted">${+t.slice(8, 10)}/${+t.slice(5, 7)}</small>` : '-');
   const back = (v) => (!v || !v.pos ? '<span class="muted">-</span>' : v.pos.old ? '<span class="muted">พิกัดเก่า</span>' : `<span title="${esc(v.pos.loc)}">${v.pos.km ? `อีก ${tmsN(v.pos.km)} กม.<br><small class="muted">ถึง ${v.pos.back.slice(11)} (${+v.pos.back.slice(8, 10)}/${+v.pos.back.slice(5, 7)})</small>` : 'อยู่ที่ฟลีต'}</span>`);
-  const drv = (v, r) => { const a = v ? [v.n1, v.n2] : [r.n1, r.n2]; return `${a.filter(Boolean).map(esc).join('<br>')}${v ? `<br><span class="dsp-nd n${v.nd}">ขับ ${v.nd} คน</span>` : ''}`; };
+  const drv = (v, r) => { const a = v ? [[v.n1, v.k1, 1], [v.n2, v.k2]] : [[r.n1], [r.n2]]; return `${a.filter((x) => x[0]).map(([n, k, ld]) => esc(n) + (k ? ` <small class="muted">พขร.${k}${ld ? ' · คนโหลด' : ''}</small>` : '')).join('<br>')}${v ? `<br><span class="dsp-nd n${v.nd}">ขับ ${v.nd} คน</span>${v.vtype ? ` <small class="muted">${esc(v.vtype)}</small>` : ''}` : ''}`; };
   const free = R.vehicles.filter((v) => !v.fixed);
   const opts = (r) => `<option value="">— ยังไม่จัด —</option>` + free.map((v) => `<option value="${esc(v.vno)}"${v.vno === r.vno ? ' selected' : ''}>${esc(v.vno)} · ขับ ${v.nd}${v.hist.length ? ' · ล่าสุด' + (DSP_BAND[v.hist[v.hist.length - 1].band] || '?') : ''}${v.used ? '' : ' · ว่าง'}</option>`).join('');
   let dep = null;
@@ -5483,15 +5476,7 @@ async function dspDownload() {
 function bindDsp() {
   const box = $('dspSetup'), out = $('dspOut'); if (!box) return;
   box.addEventListener('change', (e) => { if (e.target.classList.contains('dsp-file')) { dspUpload(e.target.files, e.target.dataset.want); e.target.value = ''; } });
-  box.addEventListener('click', (e) => {
-    const o = e.target.closest('[data-dopt]');
-    if (o) {
-      DSP.opt[o.dataset.dopt] = o.dataset.v; if (o.dataset.dopt === 'km') DSP.kms = {};
-      try { localStorage.setItem('dspOpt', JSON.stringify(DSP.opt)); } catch (_) { /* โหมดส่วนตัว */ }
-      dspSetup(); if (DSP.R) dspBuild(); return;
-    }
-    if (e.target.closest('#dspGo')) dspBuild();
-  });
+  box.addEventListener('click', (e) => { if (e.target.closest('#dspGo')) dspBuild(); });
   ['dragenter', 'dragover'].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.add('drag'); }));
   ['dragleave', 'drop'].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.remove('drag'); }));
   box.addEventListener('drop', async (e) => { for (const f of [...((e.dataTransfer && e.dataTransfer.files) || [])]) await dspUpload([f]); });
