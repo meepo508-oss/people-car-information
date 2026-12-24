@@ -2244,7 +2244,7 @@ def test_dispatch_move_reasons(fake):
     assert "งาน 17:00 ให้คันที่เหมาะกว่าไปแล้ว" in m["903"]["why"] and "ทันโหลด" in m["903"]["why"]
     assert "01:00 ตั้งรถไว้ 3 คัน แต่มีงาน 2 เที่ยว" in m["902"]["why"] and not m["902"]["early"]
     w = {r["row"]: r["w"] for r in R["rows"]}
-    assert any(x[0] == "warn" and "ย้ายเวลาโหลด 17:00 → 01:00 เพราะ" in x[1] for x in w[8]) and all("ย้ายเวลา" not in x[1] for x in w[6])
+    assert any(x[0] == "warn" and "รถตั้งไว้ 17:00 มารับงานโหลด 01:00 เพราะ" in x[1] for x in w[8]) and all("รถตั้งไว้" not in x[1] for x in w[6])
 
     class Gone:                                                 # เปลี่ยนรถเอง = ใช้พิกัดชุดเดิม ไม่อ่านชีตซ้ำ
         def get(self, *_a):
@@ -2326,7 +2326,8 @@ def test_dispatch_xlsx_keeps_formulas(fake, client, monkeypatch):
     assert changed == {"H6", "L6", "H10", "D10", "L10", "H7", "H11", "D11"}           # สูตรไม่เปลี่ยนสักช่อง
     assert (b["H6"].value, b["L6"].value, v["I6"].value, v["J6"].value) == (901, None, "ก หนึ่ง", None)
     assert (v["I7"].value, v["J7"].value, b["H10"].value, b["K10"].value, b["L10"].value, v["I10"].value) == ("ข หนึ่ง", "ข สอง", None, 1, 2, None)
-    assert b["H12"].value == 903 and b["D6"].value == a["D6"].value
+    assert b["H12"].value == 903
+    assert all(b[f"{c}{r}"].value == a[f"{c}{r}"].value for r in (6, 7, 8) for c in "ABCDEF")      # เวลาโหลด/ปลายทางของเที่ยวไม่เปลี่ยน
     x, y = zipfile.ZipFile(io.BytesIO(raw)), zipfile.ZipFile(io.BytesIO(r.data))
     assert x.namelist() == y.namelist() and re.search(rb'<calcPr[^>]*fullCalcOnLoad="1"', y.read("xl/workbook.xml"))
     assert client.post("/api/dispatch.xlsx", json={"assign": {"6": "901", "7": "901"}}).status_code == 400

@@ -603,7 +603,7 @@ def low_sr(hist, vtype, d):
 
 
 def move_reason(t, v, todo, pool):
-    """เวลาโหลดเดิมที่ทีมตั้ง -> เวลาใหม่ + เหตุผล (Got 2026-12-24 "บอกด้วยว่าเวลาเดิมตั้งเท่าไร ย้ายไปเป็นเวลานี้ เพราะอะไร")"""
+    """เวลาที่ทีมตั้งรถไว้ -> เวลาโหลดของงานที่ได้ + เหตุผล / เวลาโหลดของปลายทางไม่เปลี่ยน มีแต่รถที่ย้าย (Got 2026-12-24 "บอกด้วยว่าเวลาเดิมตั้งเท่าไร ย้ายไปเป็นเวลานี้ เพราะอะไร")"""
     if not t["tload"] or not v["tload"] or t["tload"] == v["tload"]:
         return None
     a, b = _pdt(v["tload"]), _pdt(t["tload"])
@@ -745,7 +745,7 @@ def build(user, kms=None, assign=None, sh=None, now=None, road=None):
             mv = move_reason(t, v, todo, pool)
             if mv:
                 moves.append(mv)
-                w.append(["warn" if mv["early"] else "info", f"ย้ายเวลาโหลด {mv['from'][-5:]} → {mv['to'][-5:]} เพราะ {mv['why']}" +
+                w.append(["warn" if mv["early"] else "info", f"รถตั้งไว้ {mv['from'][-5:]} มารับงานโหลด {mv['to'][-5:]} เพราะ {mv['why']}" +
                           (" · เช็คเวลาพักคนขับ" if mv["early"] else "")])
             if v["hist"] and t["band"] in rep and v["hist"][-1]["band"] == t["band"] and not (t["band"] == "near" and v["vtype"] == SR_TYPE):
                 rep[t["band"]] += 1
