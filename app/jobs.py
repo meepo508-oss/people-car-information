@@ -19,7 +19,7 @@ from datetime import date, datetime
 from psycopg.types.json import Jsonb
 
 from . import config, db, service
-from .service import AppError, now_, read_master, str_, validate_date
+from .service import AppError, holiday_name, now_, read_master, str_, validate_date
 
 V_OK = "ปฏิบัติงาน"
 P_OK = ("W", "WH")
@@ -539,7 +539,7 @@ def analyze(files, override_date=""):
         o = old_p.get(k)
         if not o and not dl:
             continue
-        st = "WH" if date.fromisoformat(e["date"]).weekday() == 6 else "W"   # วันอาทิตย์ = WH
+        st = "WH" if holiday_name(e["date"]) else "W"   # วันอาทิตย์ / วันหยุดประจำปี = WH
         os_, on = (str_(o["status"]), str_(o["note"])) if o else ("", "")
         h = _part(os_, on, P_OK, st, dl, jp)
         new = {"date": e["date"], "key": e["key"], "name": e["name"], "vno": e["vno"] or e["jobVno"],
@@ -668,7 +668,7 @@ def move_upload_date(user, src, dst, at_prefixes, kinds=("v",), dry=True):
 
     out = {"vehicles": [], "people": [], "skipped": [], "jobItems": 0, "saved": False}
     ents = {"v": [], "p": []}
-    sun = date.fromisoformat(dst).weekday() == 6
+    sun = bool(holiday_name(dst))       # วันอาทิตย์ / วันหยุดประจำปี
     for kind in kinds:
         tbl, hk = ("vehicle_log", "veh") if kind == "v" else ("attendance", "att")
         parts = (("h", "status", "note"), ("t", "tstatus", "tnote")) if kind == "v" else (("", "status", "note"),)

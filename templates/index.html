@@ -56,6 +56,7 @@
         <div class="grow"><input type="search" id="attSearch" placeholder="ค้นหา ชื่อ / เบอร์รถ / ทะเบียน"></div>
         <button class="btn" id="attFillW" title="ตั้งสถานะ W ให้คนที่ยังไม่ได้บันทึก (ตามตัวกรอง)">ที่ยังว่าง = W</button>
       </div>
+      <div class="holnote hidden" id="attHol"></div>
       <div class="chips" id="attChips"></div>
       </div>
       <div class="list" id="attList"></div>
@@ -338,7 +339,7 @@
   <div class="toast hidden" id="toast"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-  <script>window.APP_USER = {{ user|tojson }}; window.APP_ADMIN = {{ admin|tojson }}; window.APP_DASH_ONLY = {{ dash_only|default(false)|tojson }};</script>
+  <script>window.APP_USER = {{ user|tojson }}; window.APP_ADMIN = {{ admin|tojson }}; window.APP_DASH_ONLY = {{ dash_only|default(false)|tojson }}; window.APP_HOLIDAYS = {{ holidays|default({})|tojson }};</script>
   {% include '_app.html' %}
 </body>
 </html>

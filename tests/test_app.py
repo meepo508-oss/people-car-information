@@ -142,6 +142,21 @@ def test_sunday_only_off_or_wh(fake):
     assert "E001" not in service.get_attendance("2026-11-29")
 
 
+def test_public_holidays_only_off_or_wh(fake):
+    # Got 2026-12-24: วันหยุดประจำปี (ไฟล์ วันหยุด_2570) ใช้กฎเดียวกับวันอาทิตย์ · 2026-12-31 = พฤหัส วันสิ้นปี
+    assert len(config.HOLIDAYS) == 19 and all(datetime.strptime(d, "%Y-%m-%d") for d in config.HOLIDAYS)
+    assert service.holiday_name("2026-12-31") == "วันสิ้นปี" and service.holiday_name("2026-12-27") == "วันอาทิตย์"
+    assert service.holiday_name("2026-12-30") == ""
+    service.save_attendance("admin", "2026-12-31", [{"key": "E001", "status": "W"}, {"key": "E002", "status": "OFF"}])
+    assert {k: v["status"] for k, v in service.get_attendance("2026-12-31").items()} == {"E001": "WH", "E002": "OFF"}
+    with pytest.raises(service.AppError, match="วันสิ้นปี"):
+        service.save_attendance_multi("admin", [{"date": "2026-12-31", "key": "E001", "status": "SL"}])
+    service.save_attendance_multi("admin", [{"date": "2026-12-30", "key": "E001", "status": "SL"}])   # วันทำงานปกติ
+    assert service.get_attendance("2026-12-30")["E001"]["status"] == "SL"
+    service.save_attendance_multi("admin", [{"date": "2026-12-31", "key": "E001", "status": ""}])     # ล้างได้
+    assert "E001" not in service.get_attendance("2026-12-31")
+
+
 def test_new_leave_types(fake):
     r = service.save_attendance("admin", "2026-11-28", [{"key": "E001", "status": "LWP"}, {"key": "E002", "status": "CCL"}])
     assert r["saved"] == 2
@@ -454,6 +469,7 @@ def test_web_login_and_api(client):
     assert login(client).status_code == 302
     html = client.get("/").get_data(as_text=True)
     assert "บันทึกงาน พขร. / รถ" in html and "/api/call/" in html and "google.script.run.with" not in html
+    assert "window.APP_HOLIDAYS = {" in html and "2026-12-31" in html
     j = call(client, "getBootstrap", "", "").get_json()
     assert j["ok"] and j["result"]["user"] == "admin" and len(j["result"]["people"]["rows"]) == 3
     j = call(client, "saveAttendance", "2026-11-28", [{"key": "E001", "status": "W", "note": ""}]).get_json()

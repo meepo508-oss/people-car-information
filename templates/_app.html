@@ -789,9 +789,12 @@ function filtered(kind, usePick = true) {
   });
 }
 
-/* วันอาทิตย์ใส่ได้แค่ OFF / WH (W -> WH, วันลาในช่วงหลายวัน -> OFF หรือคงค่าเดิมถ้าเป็น OFF/WH อยู่แล้ว) */
+/* วันอาทิตย์ + วันหยุดประจำปี ใส่ได้แค่ OFF / WH (W -> WH, วันลาในช่วงหลายวัน -> OFF หรือคงค่าเดิมถ้าเป็น OFF/WH อยู่แล้ว)
+   Got 2026-12-24 "วันหยุดตามนี้ ให้ใส่ได้ OFF หรือ WH เท่านั้น" -> รายการวันหยุดจาก config.HOLIDAYS (window.APP_HOLIDAYS) */
 const SUN_OK = ['OFF', 'WH'];
-const isSun = (d) => !!d && dow(d) === 0;
+const HOL = window.APP_HOLIDAYS || {};
+const holName = (d) => (!d ? '' : HOL[d] || (dow(d) === 0 ? 'วันอาทิตย์' : ''));
+const isSun = (d) => !!holName(d);         // ชื่อเดิม: ตอนนี้ = วันอาทิตย์ หรือวันหยุดประจำปี
 function sunFix(d, s, old) {
   if (!s || !isSun(d) || SUN_OK.includes(s)) return s;
   if (s === 'W') return 'WH';
@@ -806,7 +809,7 @@ function segHtml(kind, cur, field, only) {
     const col = kind === 'att' ? stColor(s) : vColor(s);
     const st = (kind === 'att' ? '' : `--c:var(${VST_VAR[s]});`) + (on ? 'background:' + col : '');
     const dis = only && !only.includes(s);
-    return `<button data-s="${esc(s)}" class="${on ? 'on' : ''}${on && kind === 'att' && DARK_INK[s] ? ' dark-ink' : ''}${dis ? ' nos' : ''}" style="${st}" title="${dis ? 'วันอาทิตย์ใส่ได้แค่ OFF หรือ WH' : esc(kind === 'att' ? ST_LABEL[s] : s)}"${dis ? ' disabled' : ''}>${esc(s)}</button>`;
+    return `<button data-s="${esc(s)}" class="${on ? 'on' : ''}${on && kind === 'att' && DARK_INK[s] ? ' dark-ink' : ''}${dis ? ' nos' : ''}" style="${st}" title="${dis ? 'วันหยุดใส่ได้แค่ OFF หรือ WH' : esc(kind === 'att' ? ST_LABEL[s] : s)}"${dis ? ' disabled' : ''}>${esc(s)}</button>`;
   }).join('') + '</div>';
 }
 
@@ -838,7 +841,9 @@ function renderDay(kind, onlyKey) {
 
   if (kind === 'att') {
     const sun = isSun(S.att.date), fb = $('attFillW');
-    fb.classList.toggle('hidden', sun); // วันอาทิตย์: วันที่ยังว่างไม่ต้องกรอก (Got 2026-11-30)
+    fb.classList.toggle('hidden', sun); // วันอาทิตย์ / วันหยุดประจำปี: วันที่ยังว่างไม่ต้องกรอก (Got 2026-11-30)
+    const hn = $('attHol');
+    if (hn) { hn.classList.toggle('hidden', !sun); hn.textContent = sun ? `${holName(S.att.date)} · วันหยุด ใส่ได้แค่ OFF หรือ WH (W จะบันทึกเป็น WH)` : ''; }
     const counts = {}; let none = 0;
     all.forEach((x) => { const s = eff(kind, x.key).status; if (s) counts[s] = (counts[s] || 0) + 1; else none++; });
     $('attChips').innerHTML = head +
@@ -967,7 +972,7 @@ async function changeDate(kind, date) {
 }
 
 function fillEmpty(kind, status) {
-  if (kind === 'att' && isSun(S.att.date)) return toast('วันอาทิตย์ไม่ต้องเติมวันที่ยังว่าง');
+  if (kind === 'att' && isSun(S.att.date)) return toast(holName(S.att.date) + ' (วันหยุด) ไม่ต้องเติมวันที่ยังว่าง');
   let n = 0;
   filtered(kind).forEach((x) => {
     const e = eff(kind, x.key), patch = {};
@@ -1046,7 +1051,7 @@ function stripHtml(x) {
   const cells = days.map((d) => {
     const [st, n] = amVal(x.key, d), w = dow(d);
     if (st) cnt[st] = (cnt[st] || 0) + 1; else if (d <= today) miss++;
-    const cls = ['md', (w === 0 || w === 6) && 'we', d === cur && 'cur', d === today && 'td', sel && sel.has(d) && 'sel', n && 'hn'].filter(Boolean).join(' ');
+    const cls = ['md', (w === 6 || isSun(d)) && 'we', d === cur && 'cur', d === today && 'td', sel && sel.has(d) && 'sel', n && 'hn'].filter(Boolean).join(' ');
     // ช่องละ 1 element (วัน/สถานะวาดด้วย CSS) ให้หน้าที่มี พขร. หลายร้อยคนยังลื่น
     return `<button type="button" class="${cls}${st ? (DARK_INK[st] ? ' dk' : '') : ' e'}" data-md="${d}" data-w="${TH_DOW[w]}" data-v="${st ? esc(st) : d <= today ? '–' : ''}"${st ? ` style="--c:var(--st-${esc(st)})"` : ''}>${+d.slice(8)}</button>`;
   }).join('');
@@ -1118,7 +1123,7 @@ function vStripHtml(x) {
     if (hs) ch[hs] = (ch[hs] || 0) + 1;
     if (tl && ts) ct[ts] = (ct[ts] || 0) + 1;
     if ((!hs || (tl && !ts)) && d <= today) miss++;
-    const cls = ['md vm', (w === 0 || w === 6) && 'we', d === cur && 'cur', d === today && 'td', sel && sel.has(d) && 'sel', (hn || (tl && tn)) && 'hn'].filter(Boolean).join(' ');
+    const cls = ['md vm', (w === 6 || isSun(d)) && 'we', d === cur && 'cur', d === today && 'td', sel && sel.has(d) && 'sel', (hn || (tl && tn)) && 'hn'].filter(Boolean).join(' ');
     return `<button type="button" class="${cls}" data-md="${d}" data-w="${TH_DOW[w]}">${+d.slice(8)}${badge(hs, d)}${tl ? badge(ts, d) : ''}</button>`;
   }).join('');
   const sum = (c) => VST.filter((st) => c[st]).map((st) => `<span class="vk ${vmK(st)}">${esc(VM_SHORT[st] || st)}</span>${esc(st)} <b>${c[st]}</b>`).join(' · ');
@@ -1168,7 +1173,7 @@ function openAsEd(ev, keep) {
   ed.innerHTML = `<div class="vh"><b>${esc(p.name)} · ${esc(label)}</b><button type="button" class="x" data-ax aria-label="ปิด">✕</button></div>
     <div class="muted vstep">1. เลือกสถานะ &nbsp;2. พิมพ์หมายเหตุ (ถ้ามี) &nbsp;3. กดบันทึก · แตะวันอื่นเพื่อเลือกเพิ่ม หรือลากเมาส์เลือกต่อกัน</div>
     ${segHtml('att', AS.pick, 'status', allSun ? SUN_OK : null)}
-    ${allSun ? '<div class="sunnote">วันอาทิตย์ใส่ได้แค่ OFF หรือ WH</div>' : anySun ? '<div class="sunnote">มีวันอาทิตย์ด้วย: W จะบันทึกเป็น WH, วันลาจะเป็น OFF</div>' : ''}
+    ${allSun ? '<div class="sunnote">วันหยุด (วันอาทิตย์ / วันหยุดประจำปี) ใส่ได้แค่ OFF หรือ WH</div>' : anySun ? '<div class="sunnote">มีวันหยุด (วันอาทิตย์ / วันหยุดประจำปี) ด้วย: W จะบันทึกเป็น WH, วันลาจะเป็น OFF</div>' : ''}
     <input type="text" id="asNote" placeholder="${sameN ? 'หมายเหตุ (ถ้ามี)' : 'หมายเหตุ (เว้นว่าง = คงหมายเหตุเดิมแต่ละวัน)'}" value="${esc(typed !== null ? typed : sameN ? vals[0][1] : '')}" autocomplete="off" enterkeyhint="done">
     <div class="vf"><button type="button" class="btn sm" data-aclr>ล้างวันที่เลือก</button>
       <span class="sp"></span><button type="button" class="btn" data-ax>ยกเลิก</button><button type="button" class="btn primary" data-asave${AS.pick ? '' : ' disabled'}>บันทึก</button></div>`;
@@ -1256,7 +1261,7 @@ async function asSave(status) {
       }
     });
     const conv = entries.filter((x) => x.status !== status);
-    toast(status ? `บันทึก ${status} แล้ว ${entries.length} วัน${conv.length ? ` (วันอาทิตย์ ${conv.length} วัน เป็น ${[...new Set(conv.map((x) => x.status))].join('/')})` : ''}` : `ล้างแล้ว ${entries.length} วัน`);
+    toast(status ? `บันทึก ${status} แล้ว ${entries.length} วัน${conv.length ? ` (วันหยุด ${conv.length} วัน เป็น ${[...new Set(conv.map((x) => x.status))].join('/')})` : ''}` : `ล้างแล้ว ${entries.length} วัน`);
     S.dash = null; S.cm.cache = {};
     closeAsEd();
     renderDay('att', key);
@@ -1535,7 +1540,7 @@ function renderC1(gridOnly) {
       const items = [['หัว', e.status, e.note, 'h'], ['หาง', e.tstatus, e.tnote, 't']].filter((x) => x[1] || x[2]).map(([l, s, nn, p]) => ({ l, s, c: s ? vgCol(s) : '', n: nn, p }));
       if (items.length) tip = tipAttr({ ...tbase, items });
     }
-    const cls = ['cell', d === today && 'today', w === 0 && 'sun', w === 6 && 'sat', c.sel.has(d) && 'sel', dirty && 'dirty'].filter(Boolean).join(' ');
+    const cls = ['cell', d === today && 'today', isSun(d) && 'sun', w === 6 && 'sat', c.sel.has(d) && 'sel', dirty && 'dirty'].filter(Boolean).join(' ');
     return `<div class="${cls}" data-d="${d}"${tip}><div class="dn"><b>${+d.slice(8)}</b></div>${body}</div>`;
   }).join('');
   if (!gridOnly) renderC1Editor();
@@ -1681,7 +1686,7 @@ function renderCm() {
     if (!d) return '<div class="cell blank"></div>';
     const list = (byDay[d] || []).sort((a, b) => (rank[a.s] - rank[b.s]) || a.label.localeCompare(b.label, 'th', { numeric: true }));
     const w = dow(d);
-    const cls = ['cell', d === today && 'today', w === 0 && 'sun', w === 6 && 'sat', !list.length && 'nodata'].filter(Boolean).join(' ');
+    const cls = ['cell', d === today && 'today', isSun(d) && 'sun', w === 6 && 'sat', !list.length && 'nodata'].filter(Boolean).join(' ');
     return `<div class="${cls}">
       <div class="dn"><b>${+d.slice(8)}</b><span class="wd">${TH_DOW[w]} ${TH_MONTH[+d.slice(5, 7) - 1]}</span>${list.length ? `<span class="cnt">${list.length} ${p ? 'คน' : 'คัน'}</span>` : ''}<a class="lnk go" data-go="${d}" title="ไปหน้าบันทึกวันนี้">บันทึก ›</a></div>
       <div class="lst">${list.map((x) => p
@@ -2028,7 +2033,7 @@ function openPgEd(e) {
       <button type="button" class="x" data-px aria-label="ปิด">✕</button></div>
     <div class="muted vstep">1. เลือกสถานะ &nbsp;2. พิมพ์หมายเหตุ (ถ้ามี) &nbsp;3. กดบันทึก</div>
     ${segHtml('att', PG_ED.pick, 'status', allSun ? SUN_OK : null)}
-    ${allSun ? '<div class="sunnote">วันอาทิตย์ใส่ได้แค่ OFF หรือ WH</div>' : anySun ? '<div class="sunnote">มีวันอาทิตย์ด้วย: W จะบันทึกเป็น WH, วันลาจะเป็น OFF</div>' : ''}
+    ${allSun ? '<div class="sunnote">วันหยุด (วันอาทิตย์ / วันหยุดประจำปี) ใส่ได้แค่ OFF หรือ WH</div>' : anySun ? '<div class="sunnote">มีวันหยุด (วันอาทิตย์ / วันหยุดประจำปี) ด้วย: W จะบันทึกเป็น WH, วันลาจะเป็น OFF</div>' : ''}
     <input type="text" id="pgEdNote" placeholder="${sameN ? 'หมายเหตุ (ถ้ามี)' : 'หมายเหตุ (เว้นว่าง = คงหมายเหตุเดิมแต่ละช่อง)'}" value="${esc(sameN ? cur[0][1] : '')}" autocomplete="off" enterkeyhint="done">
     <div class="vf"><button type="button" class="btn sm" data-pclr>ล้างช่องที่เลือก</button>
       <span class="sp"></span><button type="button" class="btn" data-px>ยกเลิก</button><button type="button" class="btn primary" data-psave${PG_ED.pick ? '' : ' disabled'}>บันทึก</button></div>
@@ -2102,7 +2107,7 @@ async function pgApply(status) {
     if (entries.some((x) => x.date === S.att.date || (S.am && S.am.ym === x.date.slice(0, 7)))) renderDay('att');
     S.cm.cache = {};
     const conv = entries.filter((x) => x.status !== status);
-    toast(status ? `บันทึก ${status} แล้ว ${entries.length} ช่อง${conv.length ? ` (วันอาทิตย์ ${conv.length} ช่อง เป็น ${[...new Set(conv.map((x) => x.status))].join('/')})` : ''}`
+    toast(status ? `บันทึก ${status} แล้ว ${entries.length} ช่อง${conv.length ? ` (วันหยุด ${conv.length} ช่อง เป็น ${[...new Set(conv.map((x) => x.status))].join('/')})` : ''}`
       : `ล้างแล้ว ${entries.length} ช่อง` + (r.deleted ? ` (ลบ ${r.deleted} รายการ)` : ''));
     if (w) S.pgScroll = [w.scrollLeft, w.scrollTop];
     closePgEd();

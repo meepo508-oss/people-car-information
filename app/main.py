@@ -92,7 +92,7 @@ def logout():
 @login_required
 def index():
     return render_template("index.html", user=current_user(), admin=is_admin(), dash_only=is_dash_only(),
-                           tms=tms.allowed(current_user()) and not is_dash_only())
+                           tms=tms.allowed(current_user()) and not is_dash_only(), holidays=config.HOLIDAYS)
 
 
 # ===================== API (เดิมคือ google.script.run) =====================

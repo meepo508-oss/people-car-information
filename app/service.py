@@ -509,14 +509,22 @@ def _hist_for(kind, pairs):
 SUNDAY_STATUSES = ("OFF", "WH")
 
 
+def holiday_name(d):
+    """วันอาทิตย์ / วันหยุดประจำปี (config.HOLIDAYS) -> ชื่อวันหยุด · วันทำงาน = "" """
+    if d in config.HOLIDAYS:
+        return config.HOLIDAYS[d]
+    return "วันอาทิตย์" if date.fromisoformat(d).weekday() == 6 else ""
+
+
 def sunday_status(d, status):
-    """วันอาทิตย์ใส่ได้แค่ OFF / WH (W = ทำงานวันอาทิตย์ -> WH)"""
-    if not status or date.fromisoformat(d).weekday() != 6:
+    """วันอาทิตย์ + วันหยุดประจำปี ใส่ได้แค่ OFF / WH (W = ทำงานวันหยุด -> WH)"""
+    hol = holiday_name(d) if status else ""
+    if not hol:
         return status
     if status == "W":
         return "WH"
     if status not in SUNDAY_STATUSES:
-        raise AppError(f"วันอาทิตย์ ({d}) ใส่ได้แค่ OFF หรือ WH")
+        raise AppError(f"{hol} ({d}) เป็นวันหยุด ใส่ได้แค่ OFF หรือ WH")
     return status
 
 
