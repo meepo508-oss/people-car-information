@@ -29,7 +29,7 @@ from urllib.request import Request, urlopen
 from . import config, db
 from .service import TZ, AppError, master_cfg, now_, read_master, str_
 from .sheets import Sheets, SheetsError
-from .tms import _fmt, _guard, _load, _pdt, _pump_header, _save, _t, parse_when
+from .tms import _fmt, _guard, _load, _pdt, _pump_header, _save, _t, archive_table, parse_when
 
 NEAR_MAX, MID_MAX = 200, 400            # กม.: ใกล้ 1-200 / กลาง 201-400 / ไกล 401+
 BAND_TH = {"near": "ใกล้", "mid": "กลาง", "far": "ไกล"}
@@ -172,7 +172,18 @@ def parse_km(rows):
     return {"trips": trips, "stations": [[o, n, round(k)] for (o, n), k in sorted(st.items())]}, bad
 
 
-def upload_km(user, name, rows, names=None):
+TAB_PUMP, TAB_KM = "จัดรถ : ตารางปั๊ม", "จัดรถ : KM"      # แท็บในชีต TMS (Got 2026-12-24 "เอาข้อมูลไปฝากไว้ ชีต TMS ถ้าอัพใหม่ก็ลบของเก่า")
+KM_HEAD = ["Reference", "เบอร์รถ", "วันที่", "เวลา", "กม. ขาเดียว (Distance)", "กิโลวิ่ง", "ปลายทาง", "ต้นทาง / Plan Pt"]
+
+
+def _km_row(r):
+    r = [str_(x) for x in (list(r) + [""] * 8)[:8]]
+    d = r[2].split("-")
+    num = lambda x: x if _n(x) is None else _n(x)  # noqa: E731
+    return [r[0], _vno(r[1]), "/".join(reversed(d)) if len(d) == 3 else r[2], r[3], num(r[4]), num(r[5]), r[6], r[7]]
+
+
+def upload_km(user, name, rows, names=None, sh=None):
     """names = รายชื่อปลายทางไม่ซ้ำ (แถวส่งมาเป็นลำดับในรายชื่อนี้ ให้ข้อมูลเล็กลง)"""
     _guard(user)
     if isinstance(names, list) and isinstance(rows, list):
@@ -189,7 +200,9 @@ def upload_km(user, name, rows, names=None):
     info = {"name": str_(name)[:120], "trips": len(data["trips"]), "vehicles": len({t[0] for t in data["trips"]}),
             "from": min(days), "to": max(days), "bad": bad, "nokm": sum(1 for t in data["trips"] if not t[3])}
     _save("dsp_km", data, info, user)
-    return state(user)
+    ar = archive_table(user, TAB_KM, [KM_HEAD] + [_km_row(r) for r in rows if isinstance(r, list)], "ไฟล์ KM (จัดรถ)", info["name"],
+                       info["trips"], f"{info['from']} ถึง {info['to']}", "", sh)
+    return {**state(user), "archive": ar}
 
 
 # ===================== อัพตารางปั๊ม =====================
@@ -258,7 +271,16 @@ def parse_pump_open(raw, name):
     raise AppError("ไม่พบตารางปั๊มในไฟล์นี้ (ต้องมีหัว ลำดับ / เวลาถึงปั๊ม / ปลายทาง / เบอร์รถ)")
 
 
-def upload_pump(user, name, b64):
+def _sheet_rows(raw, title):
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    try:
+        return [list(r) for r in wb[title].iter_rows(values_only=True, max_row=3000)]
+    finally:
+        wb.close()
+
+
+def upload_pump(user, name, b64, sh=None):
     _guard(user)
     try:
         raw = base64.b64decode(str_(b64), validate=True)
@@ -274,12 +296,14 @@ def upload_pump(user, name, b64):
             "vehicles": len(p["vehicles"]), "nd1": sum(1 for v in p["vehicles"] if v["nd"] == 1),
             "nd2": sum(1 for v in p["vehicles"] if v["nd"] >= 2)}
     _save("dsp_pump", {**p, "b64": base64.b64encode(raw).decode()}, info, user)
-    return state(user)
+    ar = archive_table(user, TAB_PUMP, _sheet_rows(raw, p["sheet"]), "ตารางปั๊ม (จัดรถ)", info["name"], info["trips"], p["date"], p["round"], sh)
+    return {**state(user), "archive": ar}
 
 
 def state(user):
     _guard(user)
-    out = {"posUrl": f"https://docs.google.com/spreadsheets/d/{config.POS_SHEET_ID}/edit", "svc": config.service_account_email()}
+    out = {"storeUrl": f"https://docs.google.com/spreadsheets/d/{config.TMS_STORE_SHEET_ID}/edit" if config.TMS_STORE_SHEET_ID else "",
+           "posUrl": f"https://docs.google.com/spreadsheets/d/{config.POS_SHEET_ID}/edit", "svc": config.service_account_email()}
     for k in ("dsp_km", "dsp_pump"):
         r = db.one("select at, by, info from tms_store where k=%s", (k,))
         out[k[4:]] = {**(r["info"] or {}), "at": str_(r["at"])[:16], "by": str_(r["by"])} if r else None

@@ -2198,6 +2198,32 @@ def test_dispatch_pair_costs():
     assert "เฉียดเวลา" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 25, 0, 30)})
 
 
+def test_dispatch_archive(fake, monkeypatch):
+    """Got 2026-12-24: ตารางปั๊ม + KM ฝากไว้ในชีต TMS อัพใหม่ = ลบของเก่า / แท็บของ TMS ไม่ถูกแตะ"""
+    import base64
+    from app import dispatch as D
+    from app import tms
+    from tests import tms_fixture as F
+    old = [["เก่า"] * 12 for _ in range(60)]
+    store = FakeSheets([FakeSheet(1, "ตารางปั๊ม", [["ของ TMS"]]), FakeSheet(2, D.TAB_KM, old)])
+    st = D.upload_km("Got", "KM.xlsx", DSP_KM, sh=store)
+    t = store.get(D.TAB_KM, "A1:Z")
+    assert st["archive"]["ok"] and t[0] == D.KM_HEAD and len(t) == 1 + len(DSP_KM) and not any("เก่า" in r for r in t)
+    assert t[4][:5] == ["R3", "902", "22/12/2026", "01:00", "500"] and t[8][2] == "ไม่มีวันที่"
+    b = base64.b64encode(dsp_pump_xlsx()).decode()
+    for n in ("ปั๊ม 25.12.2026 รอบ1.xlsx", "ปั๊ม 26.12.2026 รอบ2.xlsx"):
+        st = D.upload_pump("Got", n, b, sh=store)
+    p = store.get(D.TAB_PUMP, "A1:Z")
+    assert st["archive"]["tabs"] == [D.TAB_PUMP] and p[0] == ["ตารางจัดส่ง งานปั๊ม"] and len(p) == 13
+    assert p[5][5] == "ใกล้หนึ่ง+ใกล้สอง2 ด่วน" and p[9][7:9] == ["901", "ก หนึ่ง"]
+    assert store.get("ตารางปั๊ม", "A1:Z") == [["ของ TMS"]]
+    log = store.get(tms.ARCHIVE_LOG, "A1:H")
+    assert [r[2] for r in log[1:]] == ["ไฟล์ KM (จัดรถ)", "ตารางปั๊ม (จัดรถ)", "ตารางปั๊ม (จัดรถ)"] and log[3][5:] == ["2026-12-26", "2", D.TAB_PUMP]
+    tms_patch(monkeypatch, F.plan_book())                       # เขียนชีตไม่ได้ = ยังใช้จัดรถได้ แค่เตือน
+    st = D.upload_km("Got", "KM.xlsx", DSP_KM)
+    assert st["km"]["trips"] == 5 and not st["archive"]["ok"] and "Editor" in st["archive"]["msg"]
+
+
 def test_dispatch_low_sr_only_if_running():
     """ปั๊มศรีราชา กม. น้อยเพราะจอดหายไปนาน ไม่นับว่าน้อย"""
     from app import dispatch as D

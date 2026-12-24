@@ -667,7 +667,7 @@ ARCHIVE_TAB = {"z12": "ZOILE12", "z30": "ZOILE30", "pump": "ตารางป�
 ARCHIVE_LOG = "ประวัติอัพไฟล์"
 ARCHIVE_LOG_HEAD = ["เวลาอัพ", "ผู้อัพ", "ชนิดไฟล์", "ชื่อไฟล์", "จำนวนแถว", "วันที่โหลด", "รอบ", "แท็บที่เก็บ"]
 ARCHIVE_CHUNK_CELLS = 40_000
-ARCHIVE_MAX_CELLS = 400_000          # ชีตหนึ่งไฟล์รับได้ 10 ล้านช่อง / ไฟล์ ZOILE30 ปกติ ~2,500 แถว × 50 คอลัมน์
+ARCHIVE_MAX_CELLS = 500_000          # ชีตหนึ่งไฟล์รับได้ 10 ล้านช่อง / ไฟล์ ZOILE30 ปกติ ~2,500 แถว × 50 คอลัมน์
 
 
 def _cellv(v):
@@ -767,11 +767,34 @@ def archive_uploads(user, raws, found, pump, sh=None, tsched=None):
         sh.append(ARCHIVE_LOG, log)
         return {"ok": True, "tabs": tabs, "url": url}
     except (SheetsError, AppError) as e:
-        msg = str(e)
-        if "(403)" in msg or "(404)" in msg:
-            msg = (f"บัญชีบริการยังไม่มีสิทธิ์แก้ไขชีตเก็บข้อมูล — เปิดชีต > แชร์ > ใส่อีเมล "
-                   f"{config.service_account_email() or 'ของบัญชีบริการ'} แล้วเลือก \"เอดิเตอร์\" (Editor)")
-        return {"ok": False, "msg": msg, "url": url}
+        return {"ok": False, "msg": _archive_msg(e), "url": url}
+
+
+def _archive_msg(e):
+    msg = str(e)
+    if "(403)" in msg or "(404)" in msg:
+        msg = (f"บัญชีบริการยังไม่มีสิทธิ์แก้ไขชีตเก็บข้อมูล — เปิดชีต > แชร์ > ใส่อีเมล "
+               f"{config.service_account_email() or 'ของบัญชีบริการ'} แล้วเลือก \"เอดิเตอร์\" (Editor)")
+    return msg
+
+
+def archive_table(user, title, rows, kind, name, n, d="", rnd="", sh=None):
+    """เก็บตาราง 1 แท็บลงชีต TMS (ลบของเก่าทั้งแท็บแล้วเขียนใหม่) + ต่อท้ายประวัติอัพไฟล์ / เขียนไม่ได้ = แค่แจ้งเตือน"""
+    sid = config.TMS_STORE_SHEET_ID
+    if not sid:
+        return None
+    url = f"https://docs.google.com/spreadsheets/d/{sid}/edit"
+    try:
+        sh = sh or Sheets(sid)
+        table, w = _table(rows)
+        if len(table) * max(w, 1) > ARCHIVE_MAX_CELLS:
+            raise SheetsError(f"ไฟล์ {title} ใหญ่เกิน {ARCHIVE_MAX_CELLS:,} ช่อง")
+        _write_tab(sh, title, table, w)
+        sh.ensure_sheet(ARCHIVE_LOG, ARCHIVE_LOG_HEAD)
+        sh.append(ARCHIVE_LOG, [[datetime.now(TZ).strftime("%d/%m/%Y %H:%M:%S"), user, kind, name, n, d, rnd, title]])
+        return {"ok": True, "tabs": [title], "url": url}
+    except (SheetsError, AppError) as e:
+        return {"ok": False, "msg": _archive_msg(e), "url": url}
 
 
 def pull_zoile(user, sh=None):

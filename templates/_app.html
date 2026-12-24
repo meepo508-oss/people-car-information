@@ -5409,7 +5409,7 @@ function dspSetup() {
   $('dspSetup').innerHTML =
     tmsStep(1, 'ตารางปั๊ม (ปลายทางข้างบน · เบอร์รถรอจัดข้างล่าง)', p ? 'done' : 'now', `<div class="tms-row">${up('pump', p ? 'เปลี่ยนไฟล์ตารางปั๊ม' : 'เลือกไฟล์ตารางปั๊ม')}</div>` +
       (p ? li('ok', `<b>${esc(p.name)}</b><br>${thDate(p.date)} รอบ ${esc(p.round)} · ${tmsN(p.trips)} เที่ยว (ยังไม่มีรถ ${tmsN(p.open)}) · รถรอจัด ${tmsN(p.vehicles)} คัน (ขับ 2 คน ${tmsN(p.nd2)} / ขับ 1 คน ${tmsN(p.nd1)}) <span class="muted">· อัพ ${esc(atTxt(p.at))}</span>`) : '')) +
-    tmsStep(2, 'ไฟล์ KM (ประวัติว่ารถแต่ละคันไปไหนมาบ้าง)', k ? 'done' : p ? 'now' : 'wait', `<div class="tms-row">${up('km', k ? 'เปลี่ยนไฟล์ KM' : 'เลือกไฟล์ KM')}<span class="muted tms-hint">ไฟล์ที่ส่งออกจาก SAP ใช้ได้เลย ไม่ต้องเพิ่มคอลัมน์ · ไฟล์ใหญ่ได้ ระบบอ่านในเครื่องนี้</span></div>` +
+    tmsStep(2, 'ไฟล์ KM (ประวัติว่ารถแต่ละคันไปไหนมาบ้าง)', k ? 'done' : p ? 'now' : 'wait', `<div class="tms-row">${up('km', k ? 'เปลี่ยนไฟล์ KM' : 'เลือกไฟล์ KM')}<span class="muted tms-hint">ไฟล์ที่ส่งออกจาก SAP ใช้ได้เลย ไม่ต้องเพิ่มคอลัมน์ · ไฟล์ใหญ่ได้ ระบบอ่านในเครื่องนี้${s.storeUrl ? ` · ทั้ง 2 ไฟล์เก็บไว้ใน<a class="lnk" href="${esc(s.storeUrl)}" target="_blank" rel="noopener">ชีต TMS ↗</a> อัพใหม่ = แทนของเก่า` : ''}</span></div>` +
       (k ? li('ok', `<b>${esc(k.name)}</b><br>${tmsN(k.trips)} เที่ยว ${tmsN(k.vehicles)} คัน · ${thDate(k.from)} – ${thDate(k.to)}${k.bad ? ` · ข้าม ${tmsN(k.bad)} แถวที่ข้อมูลไม่ครบ` : ''} <span class="muted">· อัพ ${esc(atTxt(k.at))}</span>`) : '')) +
     tmsStep(3, 'จัดรถ', ready ? 'now' : 'wait', `<div class="tms-row"><span class="muted tms-hint">กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401+ · ขับ 1 คนไม่ไปสายไกล · ขับ 1 คนสลับใกล้-กลาง · ปั๊มศรีราชาไปใกล้ได้ตลอด (สลับระยะ) · เวลากลับ = ถนนสายหลักแบบรถบรรทุก ÷ 40 กม./ชม. พิกัดสดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></span>
       <button type="button" class="btn primary tms-go" id="dspGo"${ready ? '' : ' disabled'}>🚛 จัดรถให้</button></div>`);
@@ -5426,7 +5426,9 @@ async function dspUpload(list, want) {
   });
   if (!ok) return;
   DSP.R = null; DSP.kms = {}; $('dspOut').innerHTML = ''; dspSetup();
-  toast('อัพไฟล์แล้ว: ' + f.name);
+  const ar = DSP.st.archive;
+  if (ar && !ar.ok) toast('อัพไฟล์แล้ว แต่เก็บลงชีต TMS ไม่ได้: ' + ar.msg, true);
+  else toast('อัพไฟล์แล้ว: ' + f.name + (ar ? ` · เก็บลงชีต TMS แล้ว (แท็บ ${ar.tabs.join(', ')})` : ''));
 }
 const dspAssign = () => Object.fromEntries(DSP.R.rows.filter((r) => !r.fixed && r.vno).map((r) => [r.row, r.vno]));
 async function dspBuild(assign) {
