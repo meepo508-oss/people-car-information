@@ -32,7 +32,8 @@
       <button data-tab="assign"><span class="ic" aria-hidden="true">🔄</span>พขร.ประจำรถ</button>
       <button data-tab="jobs"><span class="ic" aria-hidden="true">📤</span>อัพงานการทำงาน รถ/คน</button>
       <button data-tab="route"><span class="ic" aria-hidden="true">🛣️</span>เช็คการพ่วง</button>
-      {% if tms %}<button data-tab="tms" title="วางแผนงานขนส่ง (แทนชีต Planning Upload Template) · เห็นเฉพาะยูสที่ได้รับสิทธิ์"><span class="ic" aria-hidden="true">🧭</span>TMS</button>{% endif %}
+      {% if tms %}<button data-tab="tms" class="tms-hid" title="วางแผนงานขนส่ง (แทนชีต Planning Upload Template) · เห็นเฉพาะยูสที่ได้รับสิทธิ์"><span class="ic" aria-hidden="true">🧭</span>TMS</button>
+      <button type="button" class="tabs-tri" id="tmsTri" aria-expanded="false" aria-label="แสดงเมนู TMS" title="แสดงเมนู TMS">▲</button>{% endif %}
     </nav>
   </header>
 

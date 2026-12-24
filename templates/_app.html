@@ -5306,6 +5306,26 @@ function showTab(t) {
 
 document.addEventListener('DOMContentLoaded', () => {
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
+  // Got 2026-12-24 "TMS ของยูส Got ให้ทำแอบ อยู่ข้างล่าง เป็นสามเหลี่ยมเล็กๆให้กด กดขึ้นแสดงขึ้นมา กดลงเอาแอบ"
+  // ปุ่ม ▲ ใต้เมนู = แสดงแท็บ TMS / ▼ = ซ่อน (จำไว้ในเครื่องนี้) · ซ่อนตอนเปิดหน้า TMS อยู่ = กลับหน้าแรก
+  const tri = $('tmsTri');
+  if (tri) {
+    const setTri = (show) => {
+      document.querySelector('#tabs button[data-tab="tms"]').classList.toggle('tms-hid', !show);
+      tri.textContent = show ? '▼' : '▲';
+      tri.setAttribute('aria-expanded', show ? 'true' : 'false');
+      tri.title = show ? 'ซ่อนเมนู TMS' : 'แสดงเมนู TMS'; tri.setAttribute('aria-label', tri.title);
+      try { localStorage.setItem('tmsShow', show ? '1' : ''); } catch (_) { /* โหมดส่วนตัว */ }
+    };
+    let show0 = false;
+    try { show0 = localStorage.getItem('tmsShow') === '1'; } catch (_) { /* โหมดส่วนตัว */ }
+    setTri(show0);
+    tri.addEventListener('click', () => {
+      const show = tri.getAttribute('aria-expanded') !== 'true';
+      setTri(show);
+      if (!show && S.tab === 'tms') showTab('att');
+    });
+  }
   bindDayList('att'); bindDayList('veh'); bindAssign(); bindAsStrip();
   bindC1(); bindCm(); bindJobs(); bindRoute(); bindTms(); bindCwBar();
   document.querySelectorAll('[data-shift]').forEach((b) => b.addEventListener('click', () => {

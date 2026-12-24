@@ -1029,4 +1029,9 @@ table.tms-t td.tms-msg{min-width:300px;max-width:460px}
 .tms-chip.warn{border-color:var(--warn);background:var(--warn-bg)}
 .tms-chip.ok{border-color:var(--ok)} .tms-chip.ok b{color:var(--ok)}
 @media (max-width:800px){.tms-cats,.tms-steps{grid-template-columns:1fr}.tms-cat{min-height:0}.tms-go{margin-left:0;width:100%}.tms-view{margin-left:0}}
+/* Got 2026-12-24: แท็บ TMS ซ่อนไว้ กดสามเหลี่ยมเล็กๆ ใต้เมนูเพื่อแสดง / ซ่อน */
+nav.tabs button.tms-hid{display:none}
+nav.tabs button.tabs-tri{flex:0 0 auto;width:auto;align-self:center;justify-content:center;padding:2px 10px;min-height:0;font-size:11px;line-height:1.4;
+  border:1px solid transparent;background:transparent;box-shadow:none;color:var(--muted,#888);border-radius:8px;opacity:.7}
+nav.tabs button.tabs-tri:hover{opacity:1;background:var(--surface-2);border-color:var(--line-strong);filter:none}
 </style>
