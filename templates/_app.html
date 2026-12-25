@@ -3492,8 +3492,8 @@ const peopleAddCols = () => { const col = S.boot.people.col; return [col.NAME, c
 
 /* ---------- รูปแบบ เบอร์โทร / บัตรประชาชน ---------- */
 const MASKS = {
-  phone: { groups: [3, 7], ph: '081-2345678', re: /^\d{3}-\d{7}$/, msg: 'เบอร์โทรต้องเป็น ***-******* (10 หลัก)' },
-  idcard: { groups: [1, 4, 5, 2, 1], ph: '1-2345-67890-12-3', re: /^\d-\d{4}-\d{5}-\d{2}-\d$/, msg: 'เลขบัตรประชาชนต้องเป็น *-****-*****-**-* (13 หลัก)' }
+  phone: { groups: [3, 7], re: /^\d{3}-\d{7}$/, msg: 'เบอร์โทรต้องเป็น ***-******* (10 หลัก)' },
+  idcard: { groups: [1, 4, 5, 2, 1], re: /^\d-\d{4}-\d{5}-\d{2}-\d$/, msg: 'เลขบัตรประชาชนต้องเป็น *-****-*****-**-* (13 หลัก)' }
 };
 function maskOf(kind, c) {
   if (kind !== 'people') return null;
@@ -3530,10 +3530,10 @@ function openEditor(kind, row, isNew) {
     const mk = maskOf(kind, c);
     const help = dv ? 'คำนวณให้อัตโนมัติ (จากหน้า พขร.ประจำรถ / ข้อมูลรถ)'
       : ro ? (isNew ? 'สูตร (คำนวณให้อัตโนมัติ)' : 'สูตร (แก้ไม่ได้)')
-      : mk ? 'รูปแบบ ' + mk.ph + ' (พิมพ์แค่ตัวเลข ขีดใส่ให้เอง)'
+      : mk ? 'พิมพ์แค่ตัวเลข ขีดใส่ให้เอง'
       : isCard(c) ? 'วว/ดด/ปปปป หรือข้อความ เช่น ' + esc(m.headers[c] || '') : '';
     return `<div class="field"><label for="ed${c}">${esc(m.headers[c] || colLetter(c))}${req.includes(c) ? ' <span class="req">*</span>' : ''}</label>
-      <input id="ed${c}" data-c="${c}" value="${esc(src.cells[c])}" data-orig="${esc(src.cells[c])}"${mk ? ` data-mask="${mk === MASKS.phone ? 'phone' : 'idcard'}" inputmode="numeric" placeholder="${mk.ph}"` : ''} ${ro ? `readonly title="${dv ? 'คำนวณจากหน้า พขร.ประจำรถ / ข้อมูลรถ แก้ตรงนี้ไม่ได้' : 'เป็นสูตรในชีต แก้ไม่ได้ (ค่าจะอัปเดตหลังส่งไปชีต)'}"` : ''}>
+      <input id="ed${c}" data-c="${c}" value="${esc(src.cells[c])}" data-orig="${esc(src.cells[c])}"${mk ? ` data-mask="${mk === MASKS.phone ? 'phone' : 'idcard'}" inputmode="numeric"` : ''} ${ro ? `readonly title="${dv ? 'คำนวณจากหน้า พขร.ประจำรถ / ข้อมูลรถ แก้ตรงนี้ไม่ได้' : 'เป็นสูตรในชีต แก้ไม่ได้ (ค่าจะอัปเดตหลังส่งไปชีต)'}"` : ''}>
       ${help ? `<div class="help">${help}</div>` : ''}</div>`;
   };
   if (isNew && kind === 'assign') {

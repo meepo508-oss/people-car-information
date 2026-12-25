@@ -709,7 +709,7 @@ def check_format(kind, cfg, c, v):
     if not v or kind != "people":
         return
     if c == col_i(cfg, "PHONE") and not PHONE_RE.match(v):
-        raise AppError("เบอร์โทรต้องเป็นรูปแบบ ***-******* (เช่น 081-2345678)")
+        raise AppError("เบอร์โทรต้องเป็นรูปแบบ ***-******* (10 หลัก)")
     if c == col_i(cfg, "IDCARD") and not IDCARD_RE.match(v):
         raise AppError("เลขบัตรประชาชนต้องเป็นรูปแบบ *-****-*****-**-* (13 หลัก)")
 
