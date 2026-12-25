@@ -2401,6 +2401,17 @@ def test_dispatch_arranged_gone_twin_and_base(fake):
     assert [(c["row"], c["old"]["vno"], c["new"]["vno"], c["why"][0]) for c in R["changes"]] == [(6, "902", "903", "แก้เอง"), (7, "903", "902", "แก้เอง")]
 
 
+def test_dispatch_arranged_sap_ref_is_own_trip(fake):
+    """ใบงาน SAP ของเที่ยวเดิม (ชื่อปั๊มมี 1 ต่อท้าย) ไม่ใช่ "มีเที่ยววันนี้แล้ว" / คนละปลายทาง = เตือน"""
+    D = dsp_setup(dsp_arranged({6: 902, 7: 901, 8: 903}))
+    D.upload_km("Got", "b.xlsx", [["N1", "901", "2026-12-25", "17:00", "500", "", "PTC-STA-ไกลหนึ่ง1", "1219"],
+                                  ["N2", "903", "2026-12-25", "01:00", "80", "", "PTC-STA-ที่อื่น", "1219"]])
+    R = D.build("Got", assign={"6": "901", "7": "902"}, sh=DspSheet(), now=datetime(2026, 12, 24, 20))
+    w = {r["row"]: r["w"] for r in R["rows"]}
+    assert any("ของเที่ยวเดิม ต้องแก้ใน SAP" in x[1] for x in w[6]) and all(x[2] != "มีเที่ยววันนี้แล้ว" for x in w[6])
+    assert any(x[2] == "มีเที่ยววันนี้แล้ว" for x in w[8]) and [c["sap"] for c in R["changes"]] == [["901"], ["901"]]
+
+
 def test_dispatch_xlsx_swaps_trip_rows(fake):
     from openpyxl import load_workbook
     raw = dsp_arranged({6: 902, 7: 901, 8: 903})

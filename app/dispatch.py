@@ -889,6 +889,11 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None):
         gone = {t["vno"] for t in todo if t["gone"] and not past}
         got = {t["row"]: t["vno"] for t in todo if t["vno"] in gone}
         got |= arrange([t for t in todo if t["row"] not in got], [v for v in pool if v["vno"] not in gone], haspos)
+    dest = {t["row"]: {name_key(x).removesuffix("1") for x in t["dests"]} for t in trips}
+
+    def own(v):
+        """เที่ยววันนี้ในไฟล์ KM = ใบงานของเที่ยวที่รถคันนี้อยู่ในตารางปั๊มเอง (SAP เติมเลข 1 ท้ายชื่อปั๊มบางแห่ง)"""
+        return any(name_key(x["to"]).removesuffix("1") in dest.get(v.get("trip"), ()) for x in today[v["vno"]])
     rows, rep, moves = [], {"near": 0, "far": 0}, []
     for t in trips:
         v = by.get(got.get(t["row"], ""))
@@ -914,8 +919,8 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None):
                 rep[t["band"]] += 1
             if not v["hist"] and lastday:
                 w.append(["warn", "ไม่มีประวัติรถคันนี้ในไฟล์ KM", "ไม่มีประวัติ"])
-            if v["today"] and kept and {name_key(x["to"]) for x in today[v["vno"]]} & {name_key(x) for x in t["dests"]}:
-                w.append(["info", f"มีใบงานใน SAP แล้ว ({', '.join(v['today'][:3])}) ถ้าเปลี่ยนรถต้องแก้ใน SAP ด้วย", ""])
+            if v["today"] and own(v):
+                w.append(["info", f"มีใบงานใน SAP แล้ว ({', '.join(v['today'][:3])}) " + ("ถ้าเปลี่ยนรถต้องแก้ใน SAP ด้วย" if kept else "ของเที่ยวเดิม ต้องแก้ใน SAP ด้วย"), ""])
             elif v["today"]:
                 w.append(["warn", f"รถคันนี้มีเที่ยววันที่ {_dth(d)} ในไฟล์ KM แล้ว ({', '.join(v['today'][:3])})", "มีเที่ยววันนี้แล้ว"])
             if not haspos or (kept and t["gone"]):
