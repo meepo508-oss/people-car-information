@@ -2336,6 +2336,103 @@ def test_dispatch_xlsx_keeps_formulas(fake, client, monkeypatch):
     assert client.post("/api/dispatch.xlsx", json={"assign": {}}).status_code == 400
 
 
+def dsp_arranged(assign, **kw):
+    """ตารางปั๊มที่ใส่รถมาแล้ว (แบบไฟล์ 26 ธ.ค. ของ Got)"""
+    from app import dispatch as D
+    raw = dsp_pump_xlsx(**kw)
+    return D.fill_xlsx(raw, D.parse_pump_open(raw, "x 25.12.2026 รอบ1.xlsx"), {str(k): str(v) for k, v in assign.items()})
+
+
+def test_dispatch_fixes_arranged_file(fake):
+    """ไฟล์ที่ใส่รถมาแล้ว: แก้เฉพาะเที่ยวที่ผิดกฎ บอก เดิม -> ใหม่ (Got 2026-12-25)"""
+    D = dsp_setup(dsp_arranged({6: 902, 7: 901, 8: 903}))        # 901 ขับ 1 คน ไปสายไกล = ผิด
+    now = datetime(2026, 12, 24, 20)
+    R = D.build("Got", sh=DspSheet(), now=now)
+    rows = {r["row"]: r for r in R["rows"]}
+    assert R["file"] == 3 and R["sum"]["bad"] == 0 and rows[7]["old"] == "901" and rows[7]["vno"] in ("902", "903")
+    C = {c["row"]: c for c in R["changes"]}
+    assert len(C) == 2 and C[7]["old"] == {"vno": "901", "n": ["ก หนึ่ง"]} and C[7]["new"]["vno"] == rows[7]["vno"]
+    other = next(r for r in C if r != 7)
+    assert C[other]["new"]["vno"] == "901" and C[7]["g"] == C[other]["g"] and C[7]["oldTo"] == C[other]["job"]
+    assert C[7]["why"][0] == "รถ 901 ขับ 1 คน ไปสายไกลไม่ได้" and "สลับเพื่อแก้ รถ 901" in C[other]["why"][0]
+    assert "(ช้าลง 16:00 ชม.)" in C[7]["why"][1] and "(เร็วขึ้น 16:00 ชม.)" in C[other]["why"][1]
+    # ใช้ของเดิม = กลับเป็นไฟล์เดิม แล้วขึ้นแดงให้เห็น / แถวที่ไม่ส่งมา = รถเดิม
+    for a in ({}, {"6": "902", "7": "901", "8": "903"}):
+        B = D.build("Got", assign=a, sh=DspSheet(), now=now)
+        assert not B["changes"] and B["sum"]["bad"] == 1 and [r["vno"] for r in B["rows"]] == ["902", "901", "903"]
+    # แก้เอง: เอารถจากข้างล่างมาแทน / เอารถออก
+    B = D.build("Got", assign={"6": "904", "7": "902", "8": ""}, sh=DspSheet(), now=now)
+    C = {c["row"]: c for c in B["changes"]}
+    assert (C[6]["new"]["vno"], C[7]["new"]["vno"], C[8]["new"]["vno"], C[8]["oldTo"]) == ("904", "902", "", "") and C[8]["why"] == ["แก้เอง"]
+    assert C[6]["g"] == C[7]["g"] != C[8]["g"]
+    # ไม่ผิดกฎ = ไม่แตะ
+    D = dsp_setup(dsp_arranged({6: 901, 7: 903, 8: 902}))
+    R = D.build("Got", kms={"6": 190}, sh=DspSheet(), now=now)
+    keep = [c for c in R["changes"] if not any("ซ้ำ" in c2["why"][0] for c2 in R["changes"] if c2["g"] == c["g"])]
+    assert not keep
+
+
+def test_dispatch_arranged_gone_twin_and_base(fake):
+    D = dsp_setup(dsp_arranged({6: 902, 7: 901, 8: 903}))
+    late = datetime(2026, 12, 25, 18)                                    # เลยเวลาโหลดทุกเที่ยวแล้ว
+    R = D.build("Got", sh=DspSheet(), now=late)
+    assert R["gone"] == 3 and not R["changes"] and all("ไม่ทันโหลด" != x[2] for r in R["rows"] for x in r["w"])
+    R = D.build("Got", opts={"past": True}, sh=DspSheet(), now=late)
+    assert R["past"] and {c["row"] for c in R["changes"]} >= {7}
+    # รถเดียวกัน 2 เที่ยวในไฟล์ = ไม่แก้ แต่เตือน และโหลดไฟล์ได้
+    from openpyxl import load_workbook
+    raw = dsp_arranged({6: 902, 7: 901, 8: 903})
+    wb = load_workbook(io.BytesIO(raw))
+    wb["PTC"]["H8"] = 902
+    b = io.BytesIO()
+    wb.save(b)
+    D = dsp_setup(b.getvalue())
+    R = D.build("Got", sh=DspSheet(), now=datetime(2026, 12, 24, 20))
+    rows = {r["row"]: r for r in R["rows"]}
+    assert rows[6]["fixed"] and rows[8]["fixed"] and rows[6]["w"][0][2] == "รถซ้ำในไฟล์" and any("2 เที่ยวในไฟล์" in x for x in R["notes"])
+    assert D.export("Got", {"7": "904"})[0]
+    with pytest.raises(service.AppError, match="2 เที่ยว"):
+        D.export("Got", {"7": "902"})
+    # ไฟล์ที่ยังไม่มีรถ: จัดใหม่ไม่นับเป็นการแก้ / แก้เองหลังระบบจัด = เดิมคือที่ระบบจัดให้
+    D = dsp_setup()
+    now = datetime(2026, 12, 24, 20)
+    assert D.build("Got", sh=DspSheet(), now=now)["changes"] == []
+    R = D.build("Got", assign={"6": "903", "7": "902", "8": "901"}, opts={"base": {"6": "902", "7": "903", "8": "901"}}, sh=DspSheet(), now=now)
+    assert [(c["row"], c["old"]["vno"], c["new"]["vno"], c["why"][0]) for c in R["changes"]] == [(6, "902", "903", "แก้เอง"), (7, "903", "902", "แก้เอง")]
+
+
+def test_dispatch_xlsx_swaps_trip_rows(fake):
+    from openpyxl import load_workbook
+    raw = dsp_arranged({6: 902, 7: 901, 8: 903})
+    D = dsp_setup(raw)
+    val = lambda b: load_workbook(io.BytesIO(b), data_only=True)["PTC"]  # noqa: E731
+    frm = lambda b: {c.coordinate: c.value for r in load_workbook(io.BytesIO(b))["PTC"].iter_rows() for c in r if str(c.value).startswith("=")}  # noqa: E731
+    a = val(raw)
+    get = lambda w, r: tuple(w[f"{c}{r}"].value for c in "HKLIJ")  # noqa: E731
+    out = D.export("Got", {"6": "901", "7": "902", "8": "903"})[0]
+    v = val(out)
+    assert get(v, 6) == get(a, 7) and get(v, 7) == get(a, 6) and get(v, 8) == get(a, 8) and frm(raw) == frm(out)
+    assert all(v[f"{c}{r}"].value == a[f"{c}{r}"].value for r in range(6, 14) for c in "ABCDEF")
+    # รถข้างล่างขึ้นมาแทน = คันเดิมลงไปอยู่แถวนั้น (ไม่หายจากไฟล์)
+    v = val(D.export("Got", {"7": "904"})[0])
+    row = next(r for r in range(9, 14) if a[f"H{r}"].value == 904)
+    assert get(v, 7) == get(a, row) and get(v, row) == get(a, 7) and get(v, 6) == get(a, 6)
+    # ส่งรถเดิมมาครบ = ไฟล์เหมือนเดิม
+    same = val(D.export("Got", {"6": "902", "7": "901", "8": "903"})[0])
+    assert [[c.value for c in r] for r in same.iter_rows()] == [[c.value for c in r] for r in a.iter_rows()]
+
+
+def test_dispatch_km_keeps_other_days(fake):
+    """ไฟล์ KM ที่มีแค่วันเดียว ไม่ลบเที่ยวของวันก่อนหน้า / วันที่ซ้ำใช้ไฟล์ใหม่ / เกิน 62 วันตัดทิ้ง"""
+    from app import dispatch as D
+    day = lambda ref, v, d, km: [ref, v, d, "01:00", str(km), "", "PTC-STA-ใกล้หนึ่ง1", "1219"]  # noqa: E731
+    D.upload_km("Got", "a.xlsx", [day("A1", "1", "2026-10-01", 100), day("A2", "1", "2026-12-24", 100), day("A3", "1", "2026-12-25", 300)])
+    r = D.upload_km("Got", "b.xlsx", [day("B1", "1", "2026-12-25", 150), day("B2", "2", "2026-12-26", 500)])["km"]
+    data = D._load("dsp_km")[0]
+    assert [t[5] for t in data["trips"]] == ["A2", "B1", "B2"] and (r["from"], r["to"], r["trips"]) == ("2026-12-24", "2026-12-26", 3)
+    assert r["file"] == {"from": "2026-12-25", "to": "2026-12-26", "trips": 2} and data["stations"][0][2] == 100
+
+
 # ===================== เรียงในแอป = เรียงในชีต (Got 2026-12-25) =====================
 def _col(fake, title, letter, a, b):
     return [(r + [""])[0] for r in fake.get(title, f"{letter}{a}:{letter}{b}")]

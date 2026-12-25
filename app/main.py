@@ -140,7 +140,7 @@ API = {
     "dspState": lambda: dispatch.state(_u()),
     "dspUploadPump": lambda name, data: dispatch.upload_pump(_u(), name, data),
     "dspUploadKm": lambda name, rows, names=None: dispatch.upload_km(_u(), name, rows, names),
-    "dspBuild": lambda kms=None, assign=None: dispatch.build(_u(), kms, assign),
+    "dspBuild": lambda kms=None, assign=None, opts=None: dispatch.build(_u(), kms, assign, opts),
 }
 
 

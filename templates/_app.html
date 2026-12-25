@@ -5344,7 +5344,7 @@ function bindTms() {
 /* ============================== จัดรถ (Got 2026-12-24) ==============================
    ① ตารางปั๊ม (ปลายทางข้างบน / เบอร์รถรอจัดข้างล่าง)  ② ไฟล์ KM (1 Reference = 1 เที่ยว)  ③ จัดรถ
    ไฟล์ KM ~7 MB ใหญ่เกินที่เซิร์ฟเวอร์รับ (4.5 MB) จึงอ่านในเบราว์เซอร์ แล้วส่งเฉพาะช่องที่ใช้ */
-const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, f: 'all', open: new Set() };
+const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, base: {}, past: false, man: false, f: 'all', open: new Set() };
 const DSP_BAND = { near: 'ใกล้', mid: 'กลาง', far: 'ไกล' };
 const dspChip = (b, t) => (b ? `<span class="dsp-b ${b}">${esc(t || DSP_BAND[b])}</span>` : '<span class="dsp-b none">?</span>');
 
@@ -5457,15 +5457,17 @@ function dspSetup() {
       <div class="dsp-ft"><b>${title}</b><div>${x ? main : '<span class="muted">ยังไม่มีไฟล์</span>'}</div><small class="muted"${x ? ` title="${esc(x.name)}"` : ''}>${x ? sub : ''}</small></div>
       <label class="btn jfile${x ? ' sm' : ' primary'}">${x ? 'เปลี่ยนไฟล์' : '📂 เลือกไฟล์'}<input type="file" class="dsp-file" data-want="${w}" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label></div>`;
   $('dspSetup').innerHTML = `<div class="dsp-fs">
-    ${box(1, 'pump', 'ตารางปั๊ม', p, p && `${thDate(p.date)} รอบ ${esc(p.round)}`, p && `${tmsN(p.trips)} เที่ยว · รถรอจัด ${tmsN(p.vehicles)} คัน · อัพ ${esc(atTxt(p.at))}`)}
-    ${box(2, 'km', 'ไฟล์ KM', k, k && `ถึงวันที่ ${thDate(k.to)}`, k && `${tmsN(k.trips)} เที่ยว · ${tmsN(k.vehicles)} คัน${k.bad ? ` · ข้าม ${tmsN(k.bad)} แถวที่ไม่ครบ` : ''} · อัพ ${esc(atTxt(k.at))}`)}
-    <button type="button" class="btn primary dsp-go" id="dspGo"${ready ? '' : ' disabled'}>${DSP.R ? '🔄 จัดใหม่ทั้งหมด' : '🚛 จัดรถให้'}</button></div>
+    ${box(1, 'pump', 'ตารางปั๊ม', p, p && `${thDate(p.date)} รอบ ${esc(p.round)}`, p && `${tmsN(p.trips)} เที่ยว · ${p.open < p.trips ? `ใส่รถมาแล้ว ${tmsN(p.trips - p.open)} เที่ยว · ` : ''}${p.vehicles ? `รถรอจัด ${tmsN(p.vehicles)} คัน · ` : ''}อัพ ${esc(atTxt(p.at))}`)}
+    ${box(2, 'km', 'ไฟล์ KM', k, k && `${thDate(k.from)} – ${thDate(k.to)}`, k && `${tmsN(k.trips)} เที่ยว · ${tmsN(k.vehicles)} คัน${k.bad ? ` · ข้าม ${tmsN(k.bad)} แถวที่ไม่ครบ` : ''} · อัพ ${esc(atTxt(k.at))}`)}
+    <button type="button" class="btn primary dsp-go" id="dspGo"${ready ? '' : ' disabled'}>${p && !p.open ? (DSP.R ? '🔄 ตรวจและแก้ใหม่' : '🔍 ตรวจและแก้ให้') : DSP.R ? '🔄 จัดใหม่ทั้งหมด' : '🚛 จัดรถให้'}</button></div>
     <details class="dsp-rule"><summary>ดูกฎที่ระบบใช้จัดรถ</summary><ul>
       <li>กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401 ขึ้นไป และไม่ให้สายซ้ำติดกัน</li>
       <li>ขับ 1 คน: ไม่ไปสายไกล สลับใกล้-กลาง · ปั๊มศรีราชาไปใกล้ได้ตลอด แต่สลับระยะสั้น-ยาว</li>
       <li>เวลาโหลดของปลายทางไม่เปลี่ยน ระบบเลือกรถที่ตั้งเวลาไว้ใกล้ที่สุด หรือกลับมาใกล้ฟลีตที่สุด</li>
       <li>เวลากลับ = ถนนสายหลักของรถบรรทุก ÷ 40 กม./ชม. ใช้พิกัดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></li>
-      ${s.storeUrl ? `<li>ไฟล์ที่อัพเก็บไว้ใน<a class="lnk" href="${esc(s.storeUrl)}" target="_blank" rel="noopener">ชีต TMS ↗</a> อัพใหม่ = แทนของเก่า</li>` : ''}</ul></details>`;
+      <li>ไฟล์ที่ใส่รถมาแล้ว: ตรวจตามกฎเดียวกัน แก้เฉพาะเที่ยวที่ผิดกฎโดยสลับทีละคู่ และบอก เดิม → ใหม่ เที่ยวที่เลยเวลาโหลดแล้วไม่แก้</li>
+      <li>ไฟล์ KM อัพเฉพาะวันใหม่ก็ได้ ระบบจำเที่ยวเก่าไว้ 60 วัน เพื่อเช็คสายซ้ำ</li>
+      ${s.storeUrl ? `<li>ไฟล์ที่อัพเก็บไว้ใน<a class="lnk" href="${esc(s.storeUrl)}" target="_blank" rel="noopener">ชีต TMS ↗</a> อัพใหม่ = แทนไฟล์เก่าในชีต</li>` : ''}</ul></details>`;
 }
 async function dspUpload(list, want) {
   const f = [...(list || [])][0]; if (!f) return;
@@ -5478,23 +5480,59 @@ async function dspUpload(list, want) {
     }
   });
   if (!ok) return;
-  DSP.R = null; DSP.kms = {}; DSP.f = 'all'; DSP.open.clear(); $('dspOut').innerHTML = ''; dspSetup();
+  DSP.R = null; DSP.kms = {}; DSP.base = {}; DSP.past = false; DSP.f = 'all'; DSP.open.clear(); $('dspOut').innerHTML = ''; dspSetup();
   const ar = DSP.st.archive;
   if (ar && !ar.ok) toast('อัพไฟล์แล้ว แต่เก็บลงชีต TMS ไม่ได้: ' + ar.msg, true);
   else toast('อัพไฟล์แล้ว: ' + f.name + (ar ? ` · เก็บลงชีต TMS แล้ว (แท็บ ${ar.tabs.join(', ')})` : ''));
 }
-const dspAssign = () => Object.fromEntries(DSP.R.rows.filter((r) => !r.fixed && r.vno).map((r) => [r.row, r.vno]));
+const dspAssign = () => Object.fromEntries(DSP.R.rows.filter((r) => !r.fixed && (r.vno || r.file)).map((r) => [r.row, r.vno]));   // ว่างในเที่ยวที่ไฟล์มีรถ = เอารถออก
 async function dspBuild(assign) {
-  const ok = await dspRun(assign ? 'กำลังตรวจกฎใหม่…' : 'กำลังดึงพิกัดรถและจัดรถ…', async () => { DSP.R = await call('dspBuild', DSP.kms, assign || null); });
-  if (ok && !assign) { DSP.f = 'all'; DSP.open = new Set(DSP.R.rows.filter((r) => !r.km && !r.fixed).map((r) => String(r.row))); dspSetup(); }
+  const ok = await dspRun(assign ? 'กำลังตรวจกฎใหม่…' : 'กำลังดึงพิกัดรถและจัดรถ…', async () => { DSP.R = await call('dspBuild', DSP.kms, assign || null, { past: DSP.past, base: DSP.base }); });
+  if (ok) DSP.man = !!assign;
+  if (ok && !assign) {
+    DSP.base = Object.fromEntries(DSP.R.rows.filter((r) => !r.file && r.vno).map((r) => [r.row, r.vno]));   // ที่ระบบจัดให้ = "เดิม" ของการแก้เอง
+    DSP.f = 'all'; DSP.open = new Set(DSP.R.rows.filter((r) => !r.km && !r.fixed).map((r) => String(r.row))); dspSetup();
+  }
   if (ok) dspRender();
   return ok;
 }
+/** รายการที่แก้ เดิม -> ใหม่ (Got 2026-12-25 "แก้ให้ดูหน่อย แล้วบอกแก้จากเก่าเป็นใหม่") */
+const dspHm = (t) => (t ? t.slice(11, 16) : '-');
+function dspChanges(R) {
+  const C = R.changes || [];
+  const gone = R.gone && !R.past ? `<div class="dsp-gone">${R.gone} เที่ยวเลยเวลาโหลดแล้ว ระบบไม่แก้ให้ เพราะรถน่าจะออกไปแล้ว <button type="button" class="btn sm" id="dspPast">ตรวจเที่ยวพวกนี้ด้วย</button></div>`
+    : R.past ? '<div class="dsp-gone">กำลังตรวจทุกเที่ยว รวมเที่ยวที่เลยเวลาโหลดแล้ว (ไม่ใช้พิกัดรถตอนนี้)</div>' : '';
+  if (!C.length) {
+    const n = R.file - (R.past ? 0 : R.gone);
+    const t = DSP.man ? `ใช้รถเดิมตามไฟล์ทั้ง ${R.file} เที่ยว` : `✓ ตรวจรถที่ใส่มาในไฟล์ ${n} เที่ยวแล้ว ${R.sum.bad || R.sum.warn ? 'ไม่มีเที่ยวที่สลับรถแล้วดีขึ้น ดูเที่ยวที่มีป้ายเตือนข้างล่าง' : 'ไม่มีเที่ยวที่ต้องแก้'}`;
+    return (R.file && (DSP.man || n) ? `<div class="dsp-same">${t}</div>` : '') + gone;
+  }
+  const car = (c, k) => `<b class="${k}">${c.vno ? esc(c.vno) : 'ไม่มีรถ'}</b><small>${c.n.map(esc).join('<br>')}</small>`;
+  let g = -1;
+  const rows = C.map((c) => {
+    const first = c.g !== g; g = c.g;
+    return `<tr class="${first ? 'g' : ''}" data-row="${c.row}"><td data-h="เที่ยว"><b>${esc(c.job)}</b><small>${esc(c.raw)}</small></td>
+      <td data-h="โหลด" class="nw">${dspHm(c.tload)}<small>${c.km ? tmsN(Math.round(c.km)) + ' กม.' : ''}</small></td>
+      <td data-h="เดิม" class="o">${car(c.old, 'old')}</td><td class="ar" aria-label="เปลี่ยนเป็น">→</td><td data-h="ใหม่" class="w">${car(c.new, 'new')}</td>
+      <td data-h="เพราะ">${c.why.map(esc).join('<br>')}${c.oldTo ? `<small>รถ ${esc(c.old.vno)} ไป ${esc(c.oldTo)} แทน</small>` : c.old.vno ? `<small>รถ ${esc(c.old.vno)} ไม่มีงานแล้ว</small>` : ''}${c.sap.length ? `<small class="sap">รถ ${c.sap.map(esc).join(', ')} มีใบงานใน SAP แล้ว ต้องแก้ใน SAP ด้วย</small>` : ''}</td>
+      ${first ? `<td rowspan="${C.filter((x) => x.g === c.g).length}" class="bk"><button type="button" class="btn sm dsp-back" data-g="${c.g}">↩ ใช้ของเดิม</button></td>` : ''}</tr>`;
+  }).join('');
+  return `<section class="dsp-chg"><div class="dsp-ch"><h4>แก้แล้ว ${C.length} เที่ยว <span>เดิม → ใหม่</span></h4>
+      <button type="button" class="btn sm" id="dspCopy">📋 คัดลอกรายการ</button><button type="button" class="btn sm" id="dspBackAll">↩ ใช้ของเดิมทั้งหมด</button></div>
+    <table class="dsp-ct"><thead><tr><th>เที่ยว</th><th>โหลด</th><th>เดิม</th><th></th><th>ใหม่</th><th>แก้เพราะ</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>${gone}`;
+}
+const dspChangeText = (R) => `แก้รถ ตารางปั๊ม ${thDate(R.date)} รอบ ${R.round}\n` + R.changes.map((c, i) => `${i + 1}. ${c.job} ${c.raw} (โหลด ${dspHm(c.tload)})\n   เดิม ${c.old.vno || 'ไม่มีรถ'} → ใหม่ ${c.new.vno || 'ไม่มีรถ'}${c.new.n.length ? ` (${c.new.n.join(', ')})` : ''}\n   ${c.why.join(' · ')}`).join('\n');
+/** คืนรถเดิมของกลุ่มที่สลับกัน (null = ทุกกลุ่ม) */
+function dspBack(g) {
+  const a = dspAssign();
+  DSP.R.changes.filter((c) => g === null || c.g === g).forEach((c) => { a[c.row] = c.old.vno; });
+  return dspBuild(a);
+}
 function dspRender() {
   const R = DSP.R; if (!R) return;
-  const s = R.sum, V = Object.fromEntries(R.vehicles.map((v) => [v.vno, v])), moved = new Set(R.moves.map((m) => m.row));
+  const s = R.sum, V = Object.fromEntries(R.vehicles.map((v) => [v.vno, v])), moved = new Set(R.moves.map((m) => m.row)), chg = new Map((R.changes || []).map((c) => [c.row, c]));
   const lv = (r) => (r.w.some((x) => x[0] === 'bad') ? 'bad' : r.w.some((x) => x[0] === 'warn') ? 'warn' : '');
-  const show = { all: () => true, bad: (r) => lv(r) === 'bad', warn: (r) => lv(r) === 'warn', move: (r) => moved.has(r.row) };
+  const show = { all: () => true, bad: (r) => lv(r) === 'bad', warn: (r) => lv(r) === 'warn', move: (r) => moved.has(r.row), chg: (r) => chg.has(r.row) };
   const tm = (t) => `${t.slice(11, 16)} น. (${+t.slice(8, 10)}/${+t.slice(5, 7)})`;
   const free = R.vehicles.filter((v) => !v.fixed);
   const opts = (r) => `<option value="">เลือกรถ</option>` + free.map((v) => `<option value="${esc(v.vno)}"${v.vno === r.vno ? ' selected' : ''}>${esc(v.vno)}${v.vno === r.vno ? '' : ` · ขับ ${v.nd}${v.hist.length ? ' · ล่าสุด' + (DSP_BAND[v.hist[v.hist.length - 1].band] || '?') : ''}${v.used ? '' : ' · ว่าง'}`}</option>`).join('');
@@ -5513,7 +5551,7 @@ function dspRender() {
       <div class="dsp-kmc"><span class="dsp-b ${r.band || 'none'}">${r.km ? `${DSP_BAND[r.band]} ${tmsN(Math.round(r.km))} กม.` : 'ไม่รู้ กม.'}</span></div>
       <div class="dsp-car">${r.fixed ? `<b class="dsp-fx">${esc(r.vno)}</b>` : `<select class="dsp-v${r.vno ? '' : ' no'}" aria-label="เบอร์รถ">${opts(r)}</select>`}</div>
       <div class="dsp-who">${names(v, r) || '<span class="muted">-</span>'}</div>
-      <div class="dsp-tags">${tags.map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('') || '<span class="tms-okt">✓ ผ่าน</span>'}</div>
+      <div class="dsp-tags">${chg.has(r.row) ? `<span class="dsp-t chg">เดิม ${esc(chg.get(r.row).old.vno || 'ไม่มีรถ')} → ${esc(r.vno || 'ไม่มีรถ')}</span>` : ''}${tags.map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('') || (chg.has(r.row) ? '' : '<span class="tms-okt">✓ ผ่าน</span>')}</div>
       <button type="button" class="dsp-more" aria-expanded="${op}">รายละเอียด</button></div>
       <div class="dsp-jd">${r.w.length ? `<div class="dsp-ws">${r.w.map((x) => `<div class="${x[0]}">${esc(x[1])}</div>`).join('')}</div>` : ''}
         <div class="dsp-dg">${dl('กม. ขาเดียว', `<input class="tms-code dsp-km" inputmode="numeric" value="${r.km || ''}" placeholder="กม." aria-label="กม. ขาเดียว"> <span class="muted">${r.how ? esc(r.how) : 'แก้ได้ถ้าไม่ตรง'}</span>`)}${v ? car(v) : ''}</div></div></div>`;
@@ -5524,9 +5562,10 @@ function dspRender() {
   const left = free.filter((v) => !v.used);
   $('dspOut').innerHTML = `<div class="card dsp-res">
     <div class="tms-rh"><h3>ผลจัดรถ ${thDate(R.date)} รอบ ${esc(R.round)}</h3><button type="button" class="btn primary dsp-dlb" id="dspDl"${s.done ? '' : ' disabled'}>⬇ โหลดตารางปั๊ม (Excel)</button></div>
-    <div class="dsp-tiles">${tile('all', `${s.done}/${s.trips}`, 'จัดแล้ว', 'ok')}${tile('bad', s.bad, 'ต้องแก้', s.bad ? 'bad' : '')}${tile('warn', s.warn, 'ควรเช็ค', s.warn ? 'warn' : '')}${tile('move', moved.size, 'รถตั้งไว้เวลาอื่น', '')}</div>
+    <div class="dsp-tiles">${tile('all', `${s.done}/${s.trips}`, 'จัดแล้ว', 'ok')}${tile('bad', s.bad, 'ต้องแก้', s.bad ? 'bad' : '')}${tile('warn', s.warn, 'ควรเช็ค', s.warn ? 'warn' : '')}${R.file || chg.size ? tile('chg', chg.size, 'แก้จากเดิม', chg.size ? 'chg' : '') : ''}${moved.size || !R.file ? tile('move', moved.size, 'รถตั้งไว้เวลาอื่น', '') : ''}</div>
     <div class="dsp-sum muted">ใกล้ ${s.band.near} · กลาง ${s.band.mid} · ไกล ${s.band.far} เที่ยว · ใกล้ซ้ำ ${s.repeat.near} · ไกลซ้ำ ${s.repeat.far} · รถเหลือ ${s.left} คัน</div>
     ${R.notes.length ? `<div class="tms-notes">${R.notes.map((x) => `<div>⚠️ ${esc(x)}</div>`).join('')}</div>` : ''}
+    ${dspChanges(R)}
     ${body || '<div class="tms-empty">ไม่มีรายการในกลุ่มนี้</div>'}
     ${left.length ? `<section class="dsp-g"><h4>รถที่ยังไม่ได้งาน<span class="n">${left.length} คัน</span></h4>${left.map((v) => `<details class="dsp-lf"><summary><b>${esc(v.vno)}</b> ขับ ${v.nd} คน <span class="muted">${[v.n1, v.n2].filter(Boolean).map(esc).join(', ')}${v.tload ? ` · ตั้งไว้ ${v.tload.slice(11, 16)}` : ''}</span></summary><div class="dsp-dg">${car(v)}</div></details>`).join('')}</section>` : ''}</div>`;
 }
@@ -5541,12 +5580,16 @@ async function dspDownload() {
 function bindDsp() {
   const box = $('dspSetup'), out = $('dspOut'); if (!box) return;
   box.addEventListener('change', (e) => { if (e.target.classList.contains('dsp-file')) { dspUpload(e.target.files, e.target.dataset.want); e.target.value = ''; } });
-  box.addEventListener('click', (e) => { if (e.target.closest('#dspGo')) dspBuild(); });
+  box.addEventListener('click', (e) => { if (e.target.closest('#dspGo')) { DSP.past = false; dspBuild(); } });
   ['dragenter', 'dragover'].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.add('drag'); }));
   ['dragleave', 'drop'].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.remove('drag'); }));
   box.addEventListener('drop', async (e) => { for (const f of [...((e.dataTransfer && e.dataTransfer.files) || [])]) await dspUpload([f]); });
   out.addEventListener('click', (e) => { 
     if (e.target.closest('#dspDl')) return dspDownload();
+    if (e.target.closest('#dspPast')) { DSP.past = true; return dspBuild(); }
+    if (e.target.closest('#dspBackAll')) return dspBack(null);
+    const bk = e.target.closest('.dsp-back'); if (bk) return dspBack(+bk.dataset.g);
+    if (e.target.closest('#dspCopy')) return navigator.clipboard.writeText(dspChangeText(DSP.R)).then(() => toast('คัดลอกรายการแล้ว วางใน LINE ได้เลย'), () => toast('เบราว์เซอร์ไม่ให้คัดลอก', true));
     const f = e.target.closest('.dsp-tile'); if (f) { DSP.f = f.dataset.f; return dspRender(); }
     const m = e.target.closest('.dsp-more'); if (!m) return;
     const j = m.closest('.dsp-j'), op = j.classList.toggle('op');
@@ -5558,8 +5601,8 @@ function bindDsp() {
     const id = tr.dataset.row, a = dspAssign();
     if (e.target.classList.contains('dsp-v')) {
       const v = e.target.value, old = a[id], other = v && Object.keys(a).find((k) => a[k] === v && k !== id);
-      if (v) a[id] = v; else delete a[id];
-      if (other) { if (old) a[other] = old; else delete a[other]; toast(old ? `สลับรถ ${v} กับ ${old} แล้ว` : `ย้ายรถ ${v} มาเที่ยวนี้แล้ว`); }
+      a[id] = v;
+      if (other) { a[other] = old || ''; toast(old ? `สลับรถ ${v} กับ ${old} แล้ว` : `ย้ายรถ ${v} มาเที่ยวนี้แล้ว`); }
     } else if (e.target.classList.contains('dsp-km')) {
       const k = parseFloat(String(e.target.value).replace(/,/g, '')); if (k > 0) DSP.kms[id] = k; else delete DSP.kms[id];
     } else return;
