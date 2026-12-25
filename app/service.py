@@ -246,6 +246,7 @@ def get_bootstrap(user, att_date="", veh_date=""):
     ratio = get_ratio_targets(); mark("ratio")
     att = get_attendance(att_date); mark("attLog")
     veh = get_vehicle_log(veh_date); mark("vehLog")
+    from .sync import sort_prev
     return {
         "user": user,
         "today": today,
@@ -259,6 +260,7 @@ def get_bootstrap(user, att_date="", veh_date=""):
         "day": {"att": {"date": att_date, "saved": att}, "veh": {"date": veh_date, "saved": veh}},
         "needsImport": not (people["loaded"] and vehicles["loaded"]),
         "removed": get_removed_people(),
+        "sortPrev": sort_prev(),   # เรียงแถวในชีตครั้งล่าสุด (ปุ่มคืนลำดับเดิม)
         "perf": perf,
     }
 
@@ -723,6 +725,15 @@ def _audit(rows):
         db.execute("insert into audit_log (at, by, sheet, row_no, col, header, old, new) values (%s,%s,%s,%s,%s,%s,%s,%s)", a)
 
 
+def _master_row(kind, cfg, row, key):
+    """แถวของ key ในเว็บ: ลองเลขแถวที่หน้าเว็บส่งมาก่อน ถ้าไม่ใช่แล้ว (มีคนเรียงแถวระหว่างเปิดหน้าค้าง) หาจาก key เจอแถวเดียว = ใช้แถวนั้น"""
+    r = db.one("select * from master_rows where kind=%s and row_no=%s for update", (kind, row))
+    if r and row_key(kind, cfg, (list(r["cells"]) + [""] * cfg["LAST_COL"])[:cfg["LAST_COL"]]) == key:
+        return r
+    hits = db.query("select * from master_rows where kind=%s and key=%s for update", (kind, str_(key))) if str_(key) else []
+    return hits[0] if len(hits) == 1 else r
+
+
 def update_master_row(user, kind, row, expected_key, changes, layout=None):
     cfg, meta = master_cfg(kind)
     check_layout_sig(meta, layout)
@@ -736,9 +747,10 @@ def update_master_row(user, kind, row, expected_key, changes, layout=None):
     headers = ((meta["headers"] if meta else []) + [""] * n)[:n]
     sheet_name = meta["sheet_name"] if meta else ""
     with db.transaction():
-        r = db.one("select * from master_rows where kind=%s and row_no=%s for update", (kind, row))
+        r = _master_row(kind, cfg, row, expected_key)
         if not r:
             raise AppError("ไม่พบแถวนี้ กรุณากด \"โหลดใหม่\" แล้วลองอีกครั้ง")
+        row = r["row_no"]
         cells = (list(r["cells"]) + [""] * n)[:n]
         if row_key(kind, cfg, cells) != expected_key:
             raise AppError('ข้อมูลแถวนี้ถูกเปลี่ยน/เรียงใหม่ระหว่างแก้ไข กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
@@ -906,9 +918,10 @@ def delete_master_row(user, kind, row, expected_key, info=None):
     sheet_name = meta["sheet_name"] if meta else ""
     with db.transaction():
         db.execute("select pg_advisory_xact_lock(hashtext('master_' || %s))", (kind,))
-        r = db.one("select * from master_rows where kind=%s and row_no=%s for update", (kind, row))
+        r = _master_row(kind, cfg, row, expected_key)
         if not r:
             raise AppError('ไม่พบแถวนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+        row = r["row_no"]
         cells = (list(r["cells"]) + [""] * n)[:n]
         if row_key(kind, cfg, cells) != expected_key:
             raise AppError('ข้อมูลแถวนี้ถูกเปลี่ยน/เรียงใหม่ระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
@@ -979,9 +992,10 @@ def remove_person(user, row, expected_key, info=None):
     if row < data_start(meta):
         raise AppError("เลขแถวไม่ถูกต้อง")
     n = cfg["LAST_COL"]
-    r = db.one("select * from master_rows where kind='people' and row_no=%s", (row,))
+    r = _master_row("people", cfg, row, expected_key)
     if not r:
         raise AppError('ไม่พบแถวนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')
+    row = r["row_no"]
     cells = (list(r["cells"]) + [""] * n)[:n]
     if row_key("people", cfg, cells) != expected_key:
         raise AppError('ข้อมูลแถวนี้ถูกเปลี่ยน/เรียงใหม่ระหว่างนี้ กรุณากด "โหลดใหม่" แล้วลองอีกครั้ง')

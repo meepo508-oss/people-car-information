@@ -118,6 +118,7 @@ API = {
     "saveRatioTargets": lambda t: service.save_ratio_targets(_u(), t),
     "updateMasterRow": lambda k, r, key, ch, lay=None: service.update_master_row(_u(), k, r, key, ch, lay),
     "addMasterRow": lambda k, top, v, lay=None: service.add_master_row(_u(), k, top, v, lay),
+    "sortMaster": lambda k, keys=None, lay=None, c=None, d=1: sync.sort_master(_u(), k, keys, lay, c, d),
     "deleteMasterRow": lambda k, r, key, info=None: _admin_only(service.delete_master_row, _u(), k, r, key, info),
     "deleteAssignVehicle": lambda v, keys: _admin_only(service.delete_assign_vehicle, _u(), v, keys),
     "assignDriver": lambda r, key, name: service.assign_driver(_u(), r, key, name),
@@ -153,6 +154,7 @@ def _dash_only_view(fn, res):
         res["assign"] = {**res["assign"], "rows": []}
         res["day"]["att"]["saved"] = {}
         res["removed"] = []
+        res["sortPrev"] = {}
         res["dashOnly"] = True
     elif fn == "getDashboard":
         res["attendance"] = []

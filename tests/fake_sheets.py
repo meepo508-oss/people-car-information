@@ -36,6 +36,7 @@ class FakeSheet:
         for r in rows or []:
             self.rows.append([self.mk(v) for v in r])
         self.row_count = max(len(self.rows), 2)
+        self.merges, self.filter = [], None
 
     @staticmethod
     def mk(v, raw=False):
@@ -102,6 +103,10 @@ class FakeSheets(Sheets):
         return {"sheets": [{"properties": {"sheetId": s.sid, "title": s.title,
                                            "gridProperties": {"rowCount": s.row_count, "columnCount": s.cols}}}
                            for s in self.book.values()]}
+
+    def sheet_extra(self, gid):
+        s = self._by_sid(gid)
+        return {"cols": s.cols, "merges": s.merges, "filter": s.filter}
 
     def _by_sid(self, sid):
         return next(s for s in self.book.values() if s.sid == sid)
@@ -205,6 +210,24 @@ class FakeSheets(Sheets):
                 del sh.rows[sh.row_count:]
                 replies.append({})
                 continue
+            if kind in ("clearBasicFilter", "setBasicFilter"):
+                rng = body.get("filter", {}).get("range") or body
+                self._by_sid(rng["sheetId"]).filter = body.get("filter")
+                replies.append({})
+                continue
+            if (body.get("range") or body).get("dimension") == "COLUMNS":
+                sh = self._by_sid((body.get("range") or body)["sheetId"])
+                if kind == "appendDimension":
+                    sh.cols += body["length"]
+                else:
+                    assert kind == "deleteDimension", kind
+                    a, b = body["range"]["startIndex"], body["range"]["endIndex"]
+                    assert b <= sh.cols, "ลบคอลัมน์ที่ไม่มี"
+                    for r in sh.rows:
+                        del r[a:b]
+                    sh.cols -= b - a
+                replies.append({})
+                continue
             rng = body.get("range") or body.get("destination")
             sh = self._by_sid(rng["sheetId"] if rng else body["sheetId"])
             if kind == "insertDimension":
@@ -219,6 +242,12 @@ class FakeSheets(Sheets):
                 sh.row_count -= rng["endIndex"] - rng["startIndex"]
             elif kind == "appendDimension":
                 sh.row_count += body["length"]
+            elif kind == "sortRange" and "endRowIndex" in rng:   # เรียงเฉพาะช่วงแถว (ทั้งแถว) ตามตัวเลข
+                assert not sh.filter, "เรียงทั้งที่ยังมีตัวกรอง (แถวที่ซ่อนอาจไม่ถูกเรียง)"
+                assert rng["startColumnIndex"] == 0 and rng["endColumnIndex"] == sh.cols, "ต้องเรียงทั้งแถว"
+                (spec,), a, b = body["sortSpecs"], rng["startRowIndex"], rng["endRowIndex"]
+                num = lambda row: row[spec["dimensionIndex"]]["userEnteredValue"]["numberValue"]  # noqa: E731
+                sh.rows[a:b] = sorted(sh.rows[a:b], key=num)
             elif kind == "sortRange":
                 r0 = rng.get("startRowIndex", 0)
                 keyf = lambda row: tuple(render(row[x["dimensionIndex"]] if x["dimensionIndex"] < len(row) else {},  # noqa: E731

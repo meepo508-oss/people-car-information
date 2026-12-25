@@ -120,6 +120,15 @@ class Sheets:
             return None
         return [str(x.get("userEnteredValue", "")) for x in cond.get("values", [])]
 
+    def sheet_extra(self, gid):
+        """ช่องที่ผสาน + ตัวกรอง + ขนาดของชีต (อ่านสดทุกครั้ง ใช้ก่อนเรียงแถว)"""
+        r = self._req("GET", "", params={"fields": "sheets(properties(sheetId,gridProperties),merges,basicFilter)"})
+        for s in r.get("sheets", []):
+            if s["properties"]["sheetId"] == gid:
+                return {"cols": s["properties"]["gridProperties"]["columnCount"], "merges": s.get("merges") or [],
+                        "filter": s.get("basicFilter")}
+        raise SheetsError(f"ไม่พบชีต gid={gid}")
+
     def ensure_sheet(self, name, headers):
         """สร้างชีตบันทึก (ถ้ายังไม่มี) พร้อมหัวตาราง"""
         p = self.sheet_by_name(name)

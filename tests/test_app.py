@@ -2334,3 +2334,103 @@ def test_dispatch_xlsx_keeps_formulas(fake, client, monkeypatch):
     assert client.post("/api/dispatch.xlsx", json={"assign": {"6": "901", "7": "901"}}).status_code == 400
     assert client.post("/api/dispatch.xlsx", json={"assign": {"6": "901"}, "at": "เก่า"}).status_code == 400
     assert client.post("/api/dispatch.xlsx", json={"assign": {}}).status_code == 400
+
+
+# ===================== เรียงในแอป = เรียงในชีต (Got 2026-12-25) =====================
+def _col(fake, title, letter, a, b):
+    return [(r + [""])[0] for r in fake.get(title, f"{letter}{a}:{letter}{b}")]
+
+
+def test_sort_sheet_people_whole_rows_undo_and_stale_page(fake):
+    sh = fake.book["ข้อมูลคน"]
+    lay = service.read_master("people")["layout"]
+    before = {r[6]["userEnteredValue"]["stringValue"] if r[6] else "มานี": [dict(c) for c in r] for r in sh.rows[3:6]}
+    cols = sh.cols
+    sh.filter = {"range": {"sheetId": sh.sid, "startRowIndex": 2, "endRowIndex": 6}, "sortSpecs": [{"dimensionIndex": 1}],
+                 "filterSpecs": [{"columnIndex": 0, "filterCriteria": {}},
+                                 {"columnIndex": 3, "filterCriteria": {"hiddenValues": ["R01"]}}]}
+    keys = [r["key"] for r in service.read_master("people")["rows"]]
+    want = [keys[2], keys[1], keys[0]]
+    r = sync.sort_master("Got", "people", want, lay, 5, -1, sh=fake)
+    assert r["changed"] and not r["warn"] and r["n"] == 3
+    assert [x["key"] for x in r["people"]["rows"]] == want and [x["row"] for x in r["people"]["rows"]] == [4, 5, 6]
+    assert _col(fake, "ข้อมูลคน", "F", 1, 6) == ["", "", "ชื่อ-สกุล", "มานี มีนา", "สมศักดิ์ รักงาน", "สมชาย ใจดี"]
+    # ทั้งแถวไปด้วยกัน (ค่า + รูปแบบวันที่) · คอลัมน์ชั่วคราวถูกลบ · ตัวกรองกลับมาเหมือนเดิมแต่ไม่สั่งเรียงซ้ำ
+    assert sh.rows[5][:20] == before["E001"][:20] and sh.rows[4][:20] == before["E002"][:20]
+    assert sh.cols == cols and all(len(x) <= cols for x in sh.rows)
+    assert sh.filter == {"range": {"sheetId": sh.sid, "startRowIndex": 2, "endRowIndex": 6},
+                         "filterSpecs": [{"columnIndex": 3, "filterCriteria": {"hiddenValues": ["R01"]}}]}
+    a = db.one("select * from audit_log order by id desc limit 1")
+    assert a["by"] == "Got" and a["header"] == "(เรียงแถว)" and a["new"] == "ชื่อ-สกุล มากไปน้อย" and a["row_no"] is None
+    assert r["sortPrev"]["people"]["by"] == "Got" and service.get_bootstrap("x")["sortPrev"] == r["sortPrev"]
+
+    # หน้าเว็บที่เปิดค้างไว้ก่อนเรียง (ยังคิดว่า E001 อยู่แถว 4): แก้ถูกคน
+    res = service.update_master_row("admin", "people", 4, "E001", {"7": "081-7777777"}, lay)
+    assert res["row"] == 6
+    flush(fake)
+    assert fake.get("ข้อมูลคน", "F6:H6")[0] == ["สมชาย ใจดี", "E001", "081-7777777"]
+    assert fake.get("ข้อมูลคน", "F4:H4")[0] == ["มานี มีนา"]
+
+    # คืนลำดับเดิม: ข้อมูลที่แก้หลังเรียงยังอยู่
+    r = sync.sort_master("Got", "people", None, lay, sh=fake)
+    assert [x["key"] for x in r["people"]["rows"]] == keys and r["sortPrev"] == {}
+    assert _col(fake, "ข้อมูลคน", "H", 4, 4) == ["081-7777777"]
+    with pytest.raises(service.AppError, match="ไม่มีลำดับเดิม"):
+        sync.sort_master("Got", "people", None, lay, sh=fake)
+
+    # เรียงเหมือนเดิมอยู่แล้ว = ไม่เขียนชีต
+    fake.calls.clear()
+    assert sync.sort_master("Got", "people", keys, lay, sh=fake)["changed"] is False
+    assert not [c for c in fake.calls if c[0] == "batch_update"]
+
+
+def test_sort_sheet_vehicles_summary_rows_stay_and_pending_edit_goes_first(fake):
+    sh = fake.book["ข้อมูลรถ"]
+    sh.rows.insert(4, [])                                                    # แถวว่างกลางตาราง
+    sh.rows += [[FakeSheet.mk(v) for v in ("หน.เอ", "R10", "70-9999")], [], [{}, FakeSheet.mk("สำรอง")]]
+    sh.row_count = len(sh.rows)
+    sh.merges = [{"startRowIndex": 0, "endRowIndex": 2}, {"startRowIndex": 8, "endRowIndex": 9}]   # หัวตาราง / แถวสรุป
+    sync.import_masters(fake)
+    lay = service.read_master("vehicles")["layout"]
+    r2 = next(r for r in service.read_master("vehicles")["rows"] if r["key"] == "R02")
+    service.update_master_row("admin", "vehicles", r2["row"], "R02", {"2": "70-3334"}, lay)   # ยังไม่ได้ส่งไปชีต
+    # หน้าเว็บยังไม่รู้จัก R10 (เพิ่งเพิ่มในชีต) -> อยู่บนสุด ไม่หาย
+    r = sync.sort_master("Got", "vehicles", ["R02", "R01"], lay, 1, 1, sh=fake)
+    assert [(x["row"], x["key"]) for x in r["vehicles"]["rows"]] == [(4, "R10"), (5, "R02"), (6, "R01")]
+    assert [x["cells"][2] for x in r["vehicles"]["rows"]] == ["70-9999", "70-3334", "70-1111"]
+    assert fake.get("ข้อมูลรถ", "B7:B9") == [[], [], ["สำรอง"]]
+    assert db.one("select count(*) as n from sync_queue where done_at is null")["n"] == 0
+
+
+def test_sort_sheet_refuses_when_unsafe(fake):
+    p = service.read_master("people")
+    keys = [r["key"] for r in p["rows"]]
+    sh = fake.book["ข้อมูลคน"]
+    snap = [[dict(c) for c in r] for r in sh.rows]
+    sh.merges = [{"startRowIndex": 4, "endRowIndex": 6}]
+    with pytest.raises(service.AppError, match="ผสาน"):
+        sync.sort_master("Got", "people", keys[::-1], p["layout"], sh=fake)
+    sh.merges = []
+    sh.rows[4][1] = FakeSheet.mk("=ARRAYFORMULA(D5:D)")
+    with pytest.raises(service.AppError, match="ARRAYFORMULA"):
+        sync.sort_master("Got", "people", keys[::-1], p["layout"], sh=fake)
+    sh.rows[4][1] = snap[4][1]
+    for bad in ([], "x", [1]):
+        with pytest.raises(service.AppError, match="ลำดับไม่ถูกต้อง"):
+            sync.sort_master("Got", "people", bad, p["layout"], sh=fake)
+    with pytest.raises(service.AppError, match="เรียงในชีตได้เฉพาะ"):
+        sync.sort_master("Got", "assign", ["x"], sh=fake)
+    with pytest.raises(service.AppError, match="โหลดใหม่"):
+        sync.sort_master("Got", "people", keys, "old-layout", sh=fake)
+    assert sh.rows == snap
+    assert sync._try_lock()   # ไม่ผ่านก็ต้องปล่อยล็อก
+    sync._unlock()
+
+
+def test_sort_api_dash_only_blocked(client, monkeypatch):
+    c = client
+    monkeypatch.setattr(config, "DASH_USERS", "ช่าง:pw9")
+    with c.session_transaction() as s:
+        s["user"] = "ช่าง"
+    assert c.post("/api/call/sortMaster", json=["people", ["x"]]).status_code == 403
+    assert c.post("/api/call/getBootstrap", json=[]).get_json()["result"]["sortPrev"] == {}

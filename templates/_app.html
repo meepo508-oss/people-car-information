@@ -118,7 +118,7 @@ async function refreshMasters() {
   if (busy) { toast('มีการแก้รายชื่อคน/รถในชีต · กดปุ่มโหลดใหม่ (🔄) เมื่อบันทึกเสร็จ เพื่อดูค่าล่าสุด'); return; }
   try {
     const b = await call('getBootstrap', S.att.date || '', S.veh.date || '');
-    const boot = Object.assign({}, S.boot, { people: b.people, vehicles: b.vehicles, assign: b.assign, removed: b.removed, needsImport: b.needsImport });
+    const boot = Object.assign({}, S.boot, { people: b.people, vehicles: b.vehicles, assign: b.assign, removed: b.removed, sortPrev: b.sortPrev, needsImport: b.needsImport });
     buildMaster(boot);
     S.masterDirty = true;
     if (!window.APP_DASH_ONLY) { renderDay('att'); renderDay('veh'); }
@@ -3184,17 +3184,58 @@ function masterRows(kind, exceptCol) {
   return masterList(kind).filter((x) => (!sup || (sup === '-' ? !x.sup : x.sup === sup)) &&
     (!q || x.cells.join(' ').toLowerCase().includes(q)) && cols.every((c) => f[c].has(cellToken(kind, x, c))));
 }
+/** [กลุ่ม, ค่า] กลุ่ม 0 = วันที่ / ตัวเลข, 1 = ข้อความ, 2 = ว่าง (ว่างอยู่ท้ายเสมอ ไม่ว่าจะเรียงทางไหน) */
 function sortKey(kind, x, c) {
-  if (!isCardCol(kind, c)) return x.cells[c];
-  const ci = cardInfo(x.cells[c]);
-  return !ci ? 1e9 : ci.left == null ? 1e8 : ci.left;
+  const v = String(x.cells[c] == null ? '' : x.cells[c]).trim();
+  if (!v) return [2, ''];
+  if (isCardCol(kind, c)) { const ci = cardInfo(v); return !ci ? [2, ''] : [0, ci.left == null ? 1e8 : ci.left]; }
+  const d = parseDMY(v);   // วันเข้างาน / วันออกงาน: เรียงตามวันจริง ไม่ใช่ตามตัวอักษร
+  return d ? [0, d] : [1, v];
 }
-function cmpRows(kind, c, a, b) {
-  const ka = sortKey(kind, a, c), kb = sortKey(kind, b, c);
-  if (typeof ka === 'number') return ka - kb;
-  if (ka === '' && kb !== '') return 1;   // ค่าว่างไว้ท้ายเสมอ
-  if (kb === '' && ka !== '') return -1;
-  return ka.localeCompare(kb, 'th', { numeric: true });
+function cmpRows(kind, c, a, b, dir) {
+  const [ga, ka] = sortKey(kind, a, c), [gb, kb] = sortKey(kind, b, c);
+  if (ga !== gb) return ga - gb;
+  const r = typeof ka === 'number' ? ka - kb : ka.localeCompare(kb, 'th', { numeric: true });
+  if (r) return r * dir;
+  // เบอร์รถเดียวกัน: พขร.1 มาก่อน พขร.2
+  return kind === 'people' && c === S.boot.people.col.VNO ? (parseFloat(a.seq) || 99) - (parseFloat(b.seq) || 99) : 0;
+}
+
+/* ---------- เรียงในแอป = เรียงในชีตด้วย (Got 2026-12-25) ---------- */
+/** ติ๊ก "เรียงในชีตด้วย" จำในเครื่อง · ยังไม่เคยเลือก: ผู้ดูแล = ติ๊กไว้ / คนอื่น = ไม่ติ๊ก (เรียงเพื่อดูเฉยๆ จะได้ไม่เปลี่ยนชีตของทุกคน) */
+function sortPush(v) {
+  try {
+    if (v != null) localStorage.setItem('sortSheet', v ? '1' : '0');
+    const s = localStorage.getItem('sortSheet');
+    return s == null ? !!window.APP_ADMIN : s === '1';
+  } catch (e) { return v != null ? v : !!window.APP_ADMIN; }
+}
+let sortBusy = '';
+/** ปุ่ม "คืนลำดับเดิมในชีต" (ใช้บอกว่ากำลังเรียงอยู่ด้วย) */
+function renderUnsort(kind) {
+  const b = $(kind === 'people' ? 'pUnsort' : 'vUnsort'), pv = (S.boot.sortPrev || {})[kind], on = sortBusy === kind;
+  b.classList.toggle('hidden', !on && !pv); b.disabled = !!sortBusy;
+  b.textContent = on ? '⏳ กำลังเรียงในชีต…' : '↩ คืนลำดับเดิมในชีต';
+  b.title = pv ? `เรียงล่าสุด: ${pv.label} โดย ${pv.by} เมื่อ ${pv.at}` : '';
+}
+/** sort = {c, dir} หรือ null = คืนลำดับก่อนเรียงครั้งล่าสุด · เรียงทุกแถวในชีต (รวมแถวที่กรองซ่อนอยู่) */
+async function sortSheet(kind, sort) {
+  if (sortBusy) { toast('กำลังเรียงในชีตอยู่ รอสักครู่', true); return; }
+  const m = S.boot[kind], src = kind === 'people' ? S.people : S.vehicles;
+  const keys = sort ? src.slice().sort((a, b) => cmpRows(kind, sort.c, a, b, sort.dir)).map((x) => x.key) : null;
+  sortBusy = kind; renderUnsort('people'); renderUnsort('vehicles');
+  try {
+    const r = await call('sortMaster', kind, keys, m.layout, sort ? sort.c : null, sort ? sort.dir : 1);
+    sortBusy = '';
+    if (sort) sort.sheet = true; else MF[kind].sort = null;
+    buildMaster(Object.assign({}, S.boot, { people: r.people, vehicles: r.vehicles, assign: r.assign, sortPrev: r.sortPrev }));
+    renderDay('att'); renderDay('veh');
+    S.masterDirty = true;
+    if (S.tab === 'people' || S.tab === 'vehicles') renderMasterTables();
+    if (S.tab === 'assign') renderAssign();
+    toast(r.warn || (!sort ? 'คืนลำดับเดิมในชีตแล้ว' : r.changed ? `เรียงในชีต "${m.sheetName}" แล้ว ${r.n} แถว` : 'ในชีตเรียงแบบนี้อยู่แล้ว'), !!r.warn);
+  } catch (e) { toast('เรียงในชีตไม่สำเร็จ: ' + errMsg(e), true); }
+  finally { sortBusy = ''; renderUnsort('people'); renderUnsort('vehicles'); }
 }
 
 function openFilter(kind, c, btn) {
@@ -3211,6 +3252,7 @@ function openFilter(kind, c, btn) {
         .map((v) => ({ v, label: v === '' ? '(ว่าง)' : v, n: counts.get(v) }));
   const cur = MF[kind].f[c];
   const sort = MF[kind].sort;
+  const canPush = !(kind === 'people' && S.pView === 'gone');   // หน้า "พนักงานที่ออก" เรียงดูอย่างเดียว
   const pop = $('fpop');
   pop.innerHTML = `
     <div class="fp-h">${esc(m.headers[c] || colLetter(c))}</div>
@@ -3218,6 +3260,7 @@ function openFilter(kind, c, btn) {
       <button class="btn sm${sort && sort.c === c && sort.dir === 1 ? ' on' : ''}" data-sort="1">${card ? 'ใกล้หมดก่อน' : 'เรียง ก→ฮ / 0→9'}</button>
       <button class="btn sm${sort && sort.c === c && sort.dir === -1 ? ' on' : ''}" data-sort="-1">${card ? 'ไกลสุดก่อน' : 'เรียง ฮ→ก / 9→0'}</button>
     </div>
+    ${canPush ? `<label class="fp-sheet" title="เรียงทุกแถวในชีต &quot;${esc(m.sheetName)}&quot; ให้ทุกคน ข้อมูลไปทั้งแถว · ไม่ติ๊ก = เรียงดูในหน้าจอนี้อย่างเดียว"><input type="checkbox" id="fpSheet"${sortPush() ? ' checked' : ''}> เรียงใน Google Sheet ด้วย</label>` : ''}
     ${opts.length > 8 ? '<div class="fp-s"><input type="search" placeholder="ค้นหาค่าในคอลัมน์"></div>' : '<div style="height:8px"></div>'}
     <div class="fp-a"><a data-all="1">เลือกทั้งหมด</a><a data-all="0">ล้าง</a></div>
     <div class="fp-l">${opts.map((o, i) => `<label data-txt="${esc(o.label.toLowerCase())}"><input type="checkbox" data-i="${i}" ${!cur || cur.has(o.v) ? 'checked' : ''}><span class="v">${esc(o.label)}</span><span class="n">${o.n}</span></label>`).join('') || '<div class="muted" style="padding:8px">ไม่มีข้อมูล</div>'}</div>
@@ -3243,8 +3286,13 @@ function openFilter(kind, c, btn) {
     const s = e.target.closest('[data-sort]');
     if (s) {
       const dir = +s.dataset.sort;
-      MF[kind].sort = sort && sort.c === c && sort.dir === dir ? null : { c, dir };
-      closeFilter(); renderMaster(kind); return;
+      const same = sort && sort.c === c && sort.dir === dir, box = $('fpSheet'), push = !!(box && box.checked);
+      if (box) sortPush(push);
+      const go = push && !(same && sort.sheet);   // เรียงในจอไว้แล้วแต่ยังไม่ได้เรียงในชีต: กดซ้ำ = ส่งไปชีต
+      MF[kind].sort = same && !go ? null : { c, dir };
+      closeFilter(); renderMaster(kind);
+      if (go) sortSheet(kind, MF[kind].sort);
+      return;
     }
     const act = e.target.closest('[data-act]');
     if (!act) return;
@@ -3444,7 +3492,8 @@ function renderMaster(kind) {
   const list = masterList(kind);
   let rows = masterRows(kind, -1);
   const sort = MF[kind].sort;
-  if (sort) rows = rows.slice().sort((a, b) => cmpRows(kind, sort.c, a, b) * sort.dir);
+  if (sort) rows = rows.slice().sort((a, b) => cmpRows(kind, sort.c, a, b, sort.dir));
+  renderUnsort(kind);
   const nf = Object.keys(MF[kind].f).length, sup = $(kind === 'people' ? 'pSup' : 'vSup').value;
   $(kind === 'people' ? 'pCount' : 'vCount').textContent = `${rows.length} / ${list.length} รายการ${nf ? ` · กรอง ${nf} คอลัมน์` : ''}`;
   $(kind === 'people' ? 'pClear' : 'vClear').classList.toggle('hidden', !nf && !sort && !sup);
@@ -5636,6 +5685,10 @@ document.addEventListener('DOMContentLoaded', () => {
   ['pClear', 'vClear'].forEach((id) => $(id).addEventListener('click', () => {
     const kind = id === 'pClear' ? 'people' : 'vehicles';
     MF[kind] = { f: {}, sort: null }; $(kind === 'people' ? 'pSup' : 'vSup').value = ''; renderMaster(kind);
+  }));
+  ['pUnsort', 'vUnsort'].forEach((id) => $(id).addEventListener('click', async () => {
+    const kind = id === 'pUnsort' ? 'people' : 'vehicles', pv = (S.boot.sortPrev || {})[kind]; if (!pv) return;
+    if (await askConfirm(`คืนลำดับแถวในชีต "${S.boot[kind].sheetName}" กลับเป็นก่อนเรียงครั้งล่าสุด?\n\nเรียงล่าสุด: ${pv.label} โดย ${pv.by} เมื่อ ${pv.at}\nข้อมูลที่แก้หลังจากนั้นยังอยู่ครบ`, 'คืนลำดับเดิม')) sortSheet(kind, null);
   }));
   document.addEventListener('mousedown', (e) => {
     if (!$('fpop').classList.contains('hidden') && !e.target.closest('#fpop') && !e.target.closest('.fbtn')) { closeFilter(); $('fpop').dataset.at = ''; }

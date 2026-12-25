@@ -11,7 +11,8 @@ from datetime import date, timedelta
 from psycopg.types.json import Jsonb
 
 from . import config, db
-from .service import AppError, cfg_from_headers, is_vehicle_row, master_cfg, norm_header, now_, row_key, str_
+from .service import (AppError, cfg_from_headers, check_layout_sig, is_vehicle_row, master_cfg, norm_header, now_,
+                      read_master, row_key, str_)
 from .sheets import Sheets, SheetsError, col_letter
 
 EPOCH = date(1899, 12, 30)
@@ -830,6 +831,152 @@ def pull_masters_if_stale(max_age=MASTER_PULL_AGE, sh=None):
         return out
     finally:
         _unlock()
+
+
+# ===================== เรียงแถวในชีตตามที่เรียงในเว็บ (Got 2026-12-25) =====================
+SORT_KINDS = ("people", "vehicles")
+SORT_KEEP_DAYS = 7      # ปุ่ม "คืนลำดับเดิม" ใช้ได้กี่วันหลังเรียง
+SORT_WAIT = 20          # วินาทีที่รอ เมื่อมีงานอื่นกำลังส่งไปชีต
+
+
+def _pending_master():
+    return db.one("select count(*) as n from sync_queue where done_at is null and op = any(%s)", (list(MASTER_OPS),))["n"]
+
+
+def _filter_req(f):
+    """ตัวกรองของชีต -> คำสั่งใส่กลับ (ไม่ใส่ sortSpecs กลับ เพราะ Google จะเรียงแถวตามนั้นอีกรอบ)"""
+    specs = [x for x in f.get("filterSpecs") or [] if x.get("filterCriteria")]
+    return {"setBasicFilter": {"filter": {"range": f["range"], **({"filterSpecs": specs} if specs else {})}}}
+
+
+def _sort_sheet(sh, kind, want):
+    """เรียงแถวข้อมูลในชีตให้ key เรียงตาม want: ย้ายทั้งแถว (ค่า สี โน้ต ไปด้วยกัน) แถวเหนือ/ใต้ข้อมูลไม่ขยับ
+    วิธี: เพิ่มคอลัมน์ชั่วคราวท้ายชีต ใส่ลำดับ > สั่ง Google เรียงทั้งแถว > ลบคอลัมน์ชั่วคราว ในคำสั่งเดียว (ไม่ผ่าน = ชีตไม่เปลี่ยนเลย)
+    -> (ลำดับเดิม, ลำดับใหม่, เปลี่ยนไหม) ลำดับ = รายการ key"""
+    p, title, hrow, _, cfg = live_master(sh, kind)
+    sid, n = p["sheetId"], cfg["LAST_COL"]
+    extra = sh.sheet_extra(sid)
+    rng = f"A{hrow + 1}:{col_letter(max(extra['cols'], n))}"
+    disp, form = sh.get(title, rng, "FORMATTED_VALUE"), sh.get(title, rng, "FORMULA")
+    kc = (cfg["COL"]["NAME"] if kind == "people" else cfg["COL"]["VNO"]) - 1
+    keys = []
+    for d in disp:
+        d = [str_(x) for x in pad(d, n)]
+        ok = d[kc] and (kind != "vehicles" or is_vehicle_row(cfg, d))
+        keys.append(row_key(kind, cfg, d) if ok else None)
+    while keys and keys[-1] is None:   # แถวว่าง / แถวสรุปใต้ข้อมูล ไม่ขยับ
+        keys.pop()
+    old = [k for k in keys if k is not None]
+    if any(_is_f(x) and (ARRAY_FN.search(x) or x.startswith("={")) for r in form[:len(keys)] for x in r):
+        raise AppError(f'ชีต "{title}" มีสูตรแบบหลายช่อง (ARRAYFORMULA) อยู่ในแถวข้อมูล เรียงแล้วค่าจะเพี้ยน จึงยังไม่เรียง')
+    r0, r1 = hrow, hrow + len(keys)   # แถวข้อมูล (เริ่ม 0, ไม่รวมตัวท้าย)
+    if any(m.get("startRowIndex", 0) < r1 and m.get("endRowIndex", r1) > r0 for m in extra["merges"]):
+        raise AppError(f'ชีต "{title}" มีช่องที่ผสานกัน (merge) อยู่ในแถวข้อมูล Google เรียงให้ไม่ได้ ยกเลิกการผสานช่องก่อน')
+    slot = {}
+    for i, k in enumerate(want):
+        slot.setdefault(k, []).append(i)
+    rank = []
+    for i, k in enumerate(keys):
+        if k is None:
+            rank.append((2, i))               # แถวว่างกลางตาราง ไปอยู่ท้ายสุด
+        elif slot.get(k):
+            rank.append((1, slot[k].pop(0)))
+        else:
+            rank.append((0, i))               # เพิ่งเพิ่มในชีต หน้าเว็บยังไม่เห็น: ไว้บนสุด (เหมือนเพิ่มคนใหม่)
+    order = sorted(range(len(keys)), key=rank.__getitem__)
+    new = [keys[i] for i in order if keys[i] is not None]
+    if order == list(range(len(keys))):
+        return old, new, False
+    pos = {i: x + 1 for x, i in enumerate(order)}
+    w = sh.sheet_extra(sid)["cols"]           # อ่านซ้ำก่อนเขียน เผื่อมีคนเพิ่งเพิ่มคอลัมน์
+    f = extra["filter"]
+    if f and not any(x.get("filterCriteria") for x in f.get("filterSpecs") or []):
+        f = None                              # มีตัวกรองแต่ไม่ได้ซ่อนแถวไหน ไม่ต้องยุ่ง
+    reqs = [{"appendDimension": {"sheetId": sid, "dimension": "COLUMNS", "length": 1}}]
+    if f:                                     # แถวที่ถูกกรองซ่อนไว้ต้องถูกเรียงด้วย: เอาตัวกรองออกก่อน แล้วใส่กลับ
+        reqs.append({"clearBasicFilter": {"sheetId": sid}})
+    reqs += [
+        {"updateCells": {"range": {"sheetId": sid, "startRowIndex": r0, "endRowIndex": r1,
+                                   "startColumnIndex": w, "endColumnIndex": w + 1},
+                         "rows": [{"values": [{"userEnteredValue": {"numberValue": pos[i]}}]} for i in range(len(keys))],
+                         "fields": "userEnteredValue"}},
+        {"sortRange": {"range": {"sheetId": sid, "startRowIndex": r0, "endRowIndex": r1,
+                                 "startColumnIndex": 0, "endColumnIndex": w + 1},
+                       "sortSpecs": [{"dimensionIndex": w, "sortOrder": "ASCENDING"}]}},
+        {"deleteDimension": {"range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": w, "endIndex": w + 1}}}]
+    if f:
+        reqs.append(_filter_req(f))
+    sh.batch_update(reqs)
+    return old, new, True
+
+
+def sort_prev():
+    """ลำดับก่อนเรียงครั้งล่าสุดที่ยังคืนได้ -> {kind: {"at", "by", "label"}}"""
+    lim = (date.fromisoformat(now_()[:10]) - timedelta(days=SORT_KEEP_DAYS)).isoformat()
+    return {r["k"][5:]: {"at": r["at"][:16], "by": r["by"], "label": (r["info"] or {}).get("label", "")}
+            for r in db.query("select k, at, by, info from tms_store where k = any(%s) and at >= %s",
+                              (["sort_" + k for k in SORT_KINDS], lim))}
+
+
+def sort_master(user, kind, keys=None, layout=None, c=None, direction=1, sh=None):
+    """เรียงแถวในชีตข้อมูลคน / ข้อมูลรถ ตามลำดับที่เรียงในเว็บ แล้วดึงกลับมา (เลขแถวในเว็บ = ในชีต)
+    keys = รายการ key ทั้งตารางตามลำดับที่ต้องการ · None = คืนลำดับก่อนเรียงครั้งล่าสุด"""
+    if kind not in SORT_KINDS:
+        raise AppError("เรียงในชีตได้เฉพาะ ข้อมูลคน / ข้อมูลรถ")
+    if sh is None and not config.sheets_enabled():
+        raise AppError("ยังไม่ได้ตั้งค่าการเชื่อมต่อ Google Sheet")
+    _, meta = master_cfg(kind)
+    if not meta:
+        raise AppError("ยังไม่ได้ดึงข้อมูลจากชีต")
+    check_layout_sig(meta, layout)
+    undo = keys is None
+    if undo:
+        r = db.one("select data from tms_store where k=%s", ("sort_" + kind,)) if kind in sort_prev() else None
+        if not r:
+            raise AppError("ไม่มีลำดับเดิมให้คืนแล้ว")
+        keys, label = r["data"]["keys"], "คืนลำดับเดิม"
+    else:
+        if not isinstance(keys, list) or not 0 < len(keys) <= 5000 or not all(isinstance(k, str) for k in keys):
+            raise AppError("ข้อมูลลำดับไม่ถูกต้อง กรุณากดโหลดใหม่แล้วลองอีกครั้ง")
+        hdr = meta["headers"]
+        name = str_(hdr[c]) if isinstance(c, int) and 0 <= c < len(hdr) else ""
+        label = f"{name or 'ลำดับในเว็บ'} {'มากไปน้อย' if direction == -1 else 'น้อยไปมาก'}"
+    sh = sh or Sheets()
+    if _pending_master():   # ที่แก้ในเว็บแต่ยังไม่ถึงชีต ต้องส่งก่อน ไม่งั้นดึงกลับมาแล้วของที่แก้หาย
+        flush(time_budget=20, sh=sh)
+    t = time.time()
+    while not _try_lock():
+        if time.time() - t > SORT_WAIT:
+            raise AppError("มีการส่งข้อมูลไปชีตอยู่ ลองเรียงอีกครั้งในอีกสักครู่")
+        time.sleep(1)
+    try:
+        if _pending_master():
+            raise AppError("ยังมีการแก้รายชื่อที่ยังส่งไปชีตไม่เสร็จ (ดูป้าย Sheet มุมขวาบน) จึงยังไม่เรียง")
+        old, new, moved = _sort_sheet(sh, kind, keys)
+        if moved:
+            at = now_()
+            with db.transaction():
+                if undo:
+                    db.execute("delete from tms_store where k=%s", ("sort_" + kind,))
+                else:
+                    db.execute("insert into tms_store (k, at, by, info, data) values (%s,%s,%s,%s,%s) on conflict (k) "
+                               "do update set at=excluded.at, by=excluded.by, info=excluded.info, data=excluded.data",
+                               ("sort_" + kind, at, user, Jsonb({"label": label}), Jsonb({"keys": old})))
+                db.execute("insert into audit_log (at, by, sheet, row_no, col, header, old, new) "
+                           "values (%s,%s,%s,null,%s,%s,%s,%s)", (at, user, meta["sheet_name"], "แถว", "(เรียงแถว)", "", label))
+            try:
+                _append_audit(sh, [[at, user, meta["sheet_name"], "", "แถว", "(เรียงแถว)", "", label]])
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()   # ประวัติลงชีตไม่ได้ ไม่ถือว่าเรียงไม่สำเร็จ
+        elif undo:
+            db.execute("delete from tms_store where k=%s", ("sort_" + kind,))
+        import_masters(sh)
+    finally:
+        _unlock()
+    out = {k: read_master(k) for k in ("people", "vehicles", "assign")}
+    got = [r["key"] for r in out[kind]["rows"]]
+    return {**out, "changed": moved, "n": len(new), "label": label, "sortPrev": sort_prev(),
+            "warn": "" if got == new else "เรียงแล้ว แต่ลำดับในชีตไม่ตรงกับในเว็บทั้งหมด (อาจมีคนแก้ชีตพร้อมกัน) ลองเรียงอีกครั้ง"}
 
 
 def skip_first():
