@@ -2845,3 +2845,155 @@ def test_dispatch_now_and_gate_columns():
     # หลัง 21:00 ชีตล้างเวลา = ไม่ทราบ ไม่ใช่ "ยังไม่เข้า" / งานที่โหลดหลังจากนั้นยังดูได้
     late = datetime(2026, 12, 26, 21, 30)
     assert g("4", at=late)[:3] == ("none", "", "ชีตล้างเวลา 21:00 น.") and g("4", "2026-12-27 01:00", at=late)[0] == "no"
+
+
+TRIP_HEAD = ["แผนงาน", "รอบ", "กำหนดถึงจุดโหลด", "กำหนดส่งงาน", "Ref.", "Plant Code", "ชื่อที่ถูกพิมพ์ทับ", "ปั๊มของคลัง", "จุดโหลด", "เบอร์รถ", "เวลาถึงลานจอด", "เวลาเข้าโรงจ่าย", "เวลาออกโรงจ่าย",
+             "เวลาเข้าสถานี", "เวลาออกสถานี", "ชื่อ-สกุล 1", "ชื่อ-สกุล 2"]
+
+
+def trip_row(day, rnd, load, ref, st, v, yard="", enter="", out="", sin="", sout="", n1="ก หนึ่ง", n2="", depot="SR", plan=""):
+    return [day, rnd, load, plan, ref, "S1", st, depot, "TOP", v, yard, enter, out, sin, sout, n1, n2]
+
+
+class TripSheet:
+    def __init__(self, rows, title="12-Dec-2026"):
+        self.rows, self.title, self.asked = [TRIP_HEAD, *rows], title, []
+
+    def meta(self):
+        return {"sheets": [{"properties": {"title": self.title}}]}
+
+    def get(self, _t, rng):
+        self.asked.append(rng)
+        a = int(rng[1:].split(":")[0])
+        return [r[:1] for r in self.rows] if rng.startswith("A1:A") else self.rows[:1] if rng == "A1:Z1" else self.rows[a - 1:]
+
+
+def test_trips_sheet_read():
+    """Got 2026-12-27: ชีตรายงานสถานะรถส่งสถานี = ดูว่างานวันก่อนจบหรือยัง"""
+    from app import trips as J
+    assert J.when("26/12/2026 17:00") == datetime(2026, 12, 26, 17) and J.when("12/27/26 3:05") == datetime(2026, 12, 27, 3, 5)
+    assert J.when(" 11/12/2026 06:35:55") == datetime(2026, 12, 11, 6, 35) and J.when("19/20/2026 09:50") is None and J.when("") is None
+    assert J.tabs(["11-Nov-2026", "12-Dec-2026", "01-Jan-2026"], "2026-11-29", "2026-12-02") == ["11-Nov-2026", "12-Dec-2026"]
+    assert J.tabs(["01-Jan-2026", "12-Dec-2026"], "2026-12-30", "2027-01-02") == ["12-Dec-2026"]
+    old = trip_row("01/12/2026", "1", "01/12/2026 01:00", "R0", "เก่า", "9")
+    rows = [old, trip_row("24/12/2026", "1", "24/12/2026 01:00", "2612S1", "ก", "097", "23/12/2026 23:56", "24/12/2026 2:08:", "24/12/2026 02:46", "24/12/2026 09:00", ""),
+            trip_row("24/12/2026", "1", "24/12/2026 01:00", "2612S1", "ข", "097"), trip_row("24/12/2026", "1", "24/12/2026 01:00", "A2612S1", "ก", "097", sout="24/12/2026 10:00"),
+            trip_row("", "", "", "", "", ""), trip_row("28/12/2026", "1", "28/12/2026 01:00", "R9", "ค", "8")]
+    sh = TripSheet(rows)
+    got = J.read("2026-12-25", "2026-12-24", None, sh)
+    assert len(got) == 1 and got[0]["v"] == "97" and got[0]["st"] == [["ก", "2026-12-24 09:00", "2026-12-24 10:00", ""], ["ข", "", "", ""]] and got[0]["enter"] == "2026-12-24 02:08"
+    assert sh.asked[-1].startswith("A3:")                    # ไม่อ่านแถวเก่าทั้งเดือน
+    n = []
+    assert J.read("2027-01-02", "", n, sh) == [] and "ยังไม่มีแท็บของเดือน 01/2027" in n[0]
+    sh.rows = [[x if x != "เบอร์รถ" else "รถ" for x in TRIP_HEAD], *rows]
+    n = []
+    assert J.read("2026-12-25", "", n, sh) is None and "เบอร์รถ" in n[0]
+
+
+def test_trips_unfinished():
+    from app import trips as J
+    now, km = datetime(2026, 12, 27, 0, 0), lambda _o, n: {"ใกล้": 100, "กลาง": 200, "ไกล": 400, "ไกลสุด": 440}.get(n)
+
+    def trip(rnd="1", st=(("กลาง", "", ""),), load="2026-12-26 17:00", day="2026-12-26", **k):
+        return {"v": "1", "day": day, "rnd": rnd, "ref": "R" + rnd + day, "load": load, "depot": "SR", "org": "TOP", "yard": "", "enter": "", "out": "", "who": ["ก"], "st": [[*s, "", ""][:4] for s in st], **k}
+
+    def p(k, loc="ถนน อำเภอเมือง จังหวัดสระบุรี", **o):
+        return {"km": k, "line": k, "loc": loc, "old": False, "at": None, "here": [], "since": "", **o}
+
+    def go(trips, pos, nd=2):
+        r = J.unfinished(trips, pos, now, km, lambda _n: None, nd)
+        return [(x["stage"], x["left"], x["back"][5:]) for x in r]
+    full = {"yard": "2026-12-26 16:00", "enter": "2026-12-26 17:00", "out": "2026-12-26 18:00"}
+    # ออกโรงจ่ายแล้ว รถห่างฟลีต 100 กม. ไปปั๊ม 200 กม.: อีก 2:30 ถึง + ลง 1 ชม. + กลับ 5 ชม.
+    assert go([trip(**full)], p(100)) == [("ออกโรงจ่าย 18:00 ยังไม่ถึงปั๊ม", ["กลาง"], "12-27 08:30")]
+    # ขับ 1 คน ปั๊ม 400 กม. ต้องพักตามรอบ = กลับช้ากว่าขับ 2 คน
+    far = trip(st=(("ไกล", "", ""),), **full)
+    assert go([far], p(100), 1)[0][2] > go([far], p(100), 2)[0][2] == "12-27 18:30"
+    # มีเวลาออกปั๊มสุดท้าย = จบ / ส่งบางปั๊มแล้วและรถกลับมาฟลีต คลัง หรือใกล้กว่าปั๊มที่เหลือมาก = จบ แม้ชีตยังไม่ลงเวลา
+    half = trip(st=(("ไกล", "2026-12-26 12:00", "2026-12-26 13:00"), ("ไกลสุด", "", "")), **full)
+    assert go([trip(st=(("กลาง", "2026-12-26 20:00", "2026-12-26 21:00"),), **full)], p(100)) == []
+    assert go([half], p(0, "ขนส่งฟรีตศรีราชา/ ชลบุรี")) == go([half], p(170, "ลานจอด คลังน้ำมันหนองแค/ สระบุรี")) == go([half], p(150)) == []
+    assert go([half], p(420)) == [("ส่งแล้ว 1 จาก 2 ปั๊ม", ["ไกลสุด"], "12-27 12:30")]
+    assert go([half], p(300, "ไกลสุด/ ตำบล")) == [("อยู่ที่ ไกลสุด", ["ไกลสุด"], "12-27 12:00")]          # พิกัดอยู่ที่ปั๊มนั้น
+    # โหลดแล้วจอดรอที่ฟลีต = ยังไม่จบ / กลับมาจอดหลังออกโรงจ่ายนานพอไป-กลับ = จบ
+    home = "ขนส่งฟรีตศรีราชา/ ชลบุรี"
+    assert go([trip(**full)], p(0, home, since="26/12/2026, 19:00"))[0][1] == ["กลาง"]
+    assert go([trip(**{**full, "out": "2026-12-26 01:00"})], p(0, home, since="26/12/2026, 19:00")) == []
+    wait = trip(st=(("กลาง", "", "", "2026-12-27 09:00"),), **full)
+    assert go([wait], p(0, home, since="26/12/2026, 19:00")) == [("โหลดแล้ว จอดรอที่ฟลีต", ["กลาง"], "12-27 15:00")]      # ออกให้ถึงตามกำหนดส่ง
+    # ยังไม่เข้า / รอเข้า / อยู่ข้างใน
+    assert go([trip(yard="2026-12-26 23:30")], p(12))[0][0] == "รอเข้าโรงจ่าย ถึงลานจอด 23:30" and go([trip(yard="2026-12-26 22:00", enter="2026-12-26 23:30")], p(12))[0][0] == "อยู่ในโรงจ่าย เข้า 23:30"
+    assert go([trip()], p(0, home)) == [("ยังไม่ถึงจุดโหลด", ["กลาง"], "12-27 13:12")]
+    assert go([trip()], p(120))[0][0] == "ออกไปส่งแล้ว (ชีตยังไม่มีเวลา)"
+    assert go([trip(load="2026-12-25 01:00")], p(0, home)) == []                          # เก่าเกิน 36 ชม. ไม่มีเวลาเลย = ชีตไม่ได้ลง
+    # 2 เที่ยวต่อกัน: เที่ยวหลังนับต่อจากเที่ยวแรกกลับ / เที่ยวหลังเริ่มแล้ว = เที่ยวแรกจบแล้ว
+    two = go([trip("1", **full), trip("2", load="2026-12-27 01:00")], p(100))
+    assert [x[2] for x in two] == ["12-27 08:30", "12-27 22:42"]
+    assert go([trip("1", **full), trip("2", load="2026-12-26 20:00", yard="2026-12-26 23:50")], p(12)) == go([trip("2", load="2026-12-26 20:00", yard="2026-12-26 23:50")], p(12))
+    assert go([trip(**full)], None)[0][2] == "12-27 11:00"                                # ไม่มีพิกัด: คิดจากเริ่มออกตอนนี้
+    assert "งาน 26/12 รอบ 1 กลาง" in J.text(J.unfinished([trip(**full)], p(100), now, km, lambda _n: None, 2)[0])
+
+
+def test_dispatch_uses_unfinished_trips(fake):
+    """รถที่งานรอบก่อนยังไม่จบ ไม่ได้งานที่โหลดก่อนกลับถึง + เที่ยวในชีตรายงานนับเป็นเที่ยวล่าสุด"""
+    D = dsp_setup(dsp_pump_xlsx(dests=(("ใกล้หนึ่ง+ใกล้สอง2 ด่วน", 1), ("ไกลหนึ่ง", 17))))
+    now, no = datetime(2026, 12, 24, 20), lambda q: [None] * len(q)
+    go = lambda rows, **k: D.build("Got", sh=DspSheet(), now=now, road=no, trk=TripSheet(rows), **k)  # noqa: E731
+    base = D.build("Got", sh=DspSheet(), now=now, road=no)
+    assert base["sum"]["wait"] is None and {r["row"]: r["vno"] for r in base["rows"]}[7] == "903"
+    # 903 ได้เที่ยวไกล 17:00 / ถ้างาน 24/12 รอบ 2 (ปั๊ม 500 กม.) ยังไม่ไป = กลับไม่ทัน งานนี้จึงเปลี่ยนไปให้คันอื่น
+    old = trip_row("24/12/2026", "2", "24/12/2026 21:00", "2612S9", "ไกลหนึ่ง", "903", n1="ค หนึ่ง", n2="ค สอง")
+    R = go([old])
+    assert {r["row"]: r["vno"] for r in R["rows"]}[7] == "902"
+    v = {x["vno"]: x for x in R["vehicles"]}["903"]
+    assert v["pos"]["jobs"][0]["trip"] == "24/12 รอบ 2" and v["pos"]["back"] > "2026-12-25 20:00" and v["hist"][-1]["ref"] == "2612S9"
+    # เลือกคันนั้นเอง = เตือนแดง บอกว่ายังไม่จบงานไหน และเปลี่ยนรถครั้งต่อไปใช้ข้อมูลที่อ่านไว้ (ไม่ต้องอ่านชีตใหม่)
+    for k in ({"opts": {"fresh": True}}, {}):
+        B = D.build("Got", assign={"7": "903"}, sh=DspSheet(), now=now, road=no, trk=TripSheet([old] if k else []), **k)
+        r = next(r for r in B["rows"] if r["row"] == 7)
+        tags = [x[2] for x in r["w"]]
+        assert B["sum"]["wait"] == 1 and "ยังไม่จบงาน 24/12 รอบ 2" in tags and "ไม่ทันโหลด" in tags
+        assert r["arr"]["s"] == "go" and "ยังไม่จบงาน" in r["arr"]["x"] and r["gate"]["s"] == "no"
+    # จบแล้ว = จัดเหมือนเดิม แต่เที่ยวนั้นเป็นประวัติ (ไกลซ้ำ)
+    R = go([trip_row("24/12/2026", "1", "24/12/2026 01:00", "2612S8", "ไกลหนึ่ง", "902", "24/12/2026 00:10", "24/12/2026 01:00", "24/12/2026 02:00", "24/12/2026 08:00", "24/12/2026 09:00", "ข หนึ่ง", "ข สอง")])
+    v = {x["vno"]: x for x in R["vehicles"]}["902"]
+    assert R["sum"]["wait"] == 0 and not v["pos"].get("jobs") and [h["ref"] for h in v["hist"]][-1] == "2612S8"
+    # งานอื่นในวันเดียวกันที่ไม่มีในตารางปั๊ม = เตือน / งานรอบที่กำลังจัด = ไม่ใช่งานเก่า
+    R = go([trip_row("25/12/2026", "1", "25/12/2026 03:00", "2612S7", "ปั๊มลูกค้า", "902", depot="ลูกค้า"), trip_row("25/12/2026", "1", "25/12/2026 17:00", "2612S6", "ไกลหนึ่ง", "902")])
+    r = next(r for r in R["rows"] if r["vno"] == "902")
+    assert R["sum"]["wait"] == 0 and any(x[2] == "มีงานอื่นวันนี้" for x in r["w"])
+    # อ่านชีตไม่ได้ = จัดต่อได้ มีคำเตือน
+
+    class No(TripSheet):
+        def meta(self):
+            from app.sheets import SheetsError
+            raise SheetsError("Google Sheets ตอบกลับผิดพลาด (403): no")
+    R = D.build("Got", sh=DspSheet(), now=now, road=no, trk=No([]))
+    assert R["sum"]["wait"] is None and any("รายงานสถานะรถ" in n and "แชร์" in n for n in R["notes"]) and [r["vno"] for r in R["rows"]] == [r["vno"] for r in base["rows"]]
+
+
+def test_dispatch_gate_from_trip_sheet_after_wipe(fake):
+    """หลัง 21:00 ชีตพิกัดล้างเวลา: ใช้เวลาเข้าโรงจ่ายจากชีตรายงานของเที่ยวเดียวกัน"""
+    D = dsp_setup()
+    now = datetime(2026, 12, 25, 22)
+
+    class Late(DspSheet):
+        rows = [DspSheet.rows[0], *[["25/12/2026, 21:50:00", "ถนน อำเภอเมือง จังหวัดระยอง", v, "90", "02:15", ""] for v in ("901", "902", "903", "904")]]
+    go = lambda rows: next(r for r in D.build("Got", assign={"7": "902"}, opts={"fresh": True}, sh=Late(), now=now, road=lambda q: [None] * len(q), trk=TripSheet(rows))["rows"] if r["row"] == 7)  # noqa: E731
+    assert go([])["gate"]["s"] == "none"
+    r = go([trip_row("25/12/2026", "1", "25/12/2026 17:00", "2612S6", "ไกลหนึ่ง", "902", "25/12/2026 16:40", "25/12/2026 18:05", "25/12/2026 19:00")])
+    assert (r["gate"]["s"], r["gate"]["t"][-5:], r["arr"]["t"][-5:]) == ("done", "18:05", "16:40")
+    assert all(x[2] != "ไม่ทันโหลด" for x in r["w"])
+
+
+def test_dispatch_swap_never_makes_late(fake):
+    """แก้ ขับ 1 ไปไกล โดยไม่เอารถที่กลับไม่ทันไปใส่งานเช้า: สลับ 2 คันไม่ได้ = หมุน 3 คัน / ไม่มีทาง = คงเดิมแล้วเตือน"""
+    from app import dispatch as D
+    t = lambda row, km, h, v: {**dsp_t(km), "row": row, "vno": v, "org": "TOP SR", "tload": f"2026-12-27 {h:02d}:00"}  # noqa: E731
+    v = lambda n, nd, h: {**dsp_v(n, nd, [300 if nd == 2 else 100]), "back": datetime(2026, 12, 27, h), "trip": 1, "tload": "", "today": ""}  # noqa: E731
+    todo = [t(1, 450, 17, "1"), t(2, 100, 1, "2"), t(3, 150, 9, "3")]
+    one, two, three = v("1", 1, 7), v("2", 2, 0), v("3", 1, 0)
+    assert D.late_h(todo[1], one) == 7 and D.late_h(todo[2], one) == 0 and D.late_h(todo[0], two) == 0
+    assert D.arrange(todo, [one, two, three], True) == {1: "2", 2: "3", 3: "1"}
+    assert D.arrange(todo[:2], [one, two], True) == {1: "1", 2: "2"}                    # สลับแล้วงาน 01:00 ไปไม่ทัน = ไม่สลับ
+    assert D.arrange(todo[:2], [v("1", 1, 0), two], True) == {1: "2", 2: "1"}            # กลับทัน = สลับได้ตามเดิม
