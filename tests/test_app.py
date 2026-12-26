@@ -2175,6 +2175,11 @@ def test_dispatch_rules(fake):
     vs = [dsp_v("1", 1, [150]), dsp_v("2", 2, [500]), dsp_v("3", 2, [500]), dsp_v("4", 1, [150])]
     got = D.arrange(ts, vs, True)
     assert got[1] in ("1", "4") and {got[0], got[2]} == {"2", "3"}
+    # ปั๊มศรีราชาไปไกลเป็นคันสุดท้าย: ยอมไปกลาง ให้รถขับ 1 คันอื่นไปไกล แม้คันอื่นเข้ากับสายกลางมากกว่า / ไม่มีคันอื่น = ไปพร้อมป้ายเตือน
+    ts = [{**dsp_t(k), "row": i, "vno": "", "org": "TOP SR"} for i, k in enumerate((410, 300, 390))]
+    vs = [dsp_v("1", 1, [150], vtype=D.SR_TYPE), dsp_v("2", 1, [500]), dsp_v("3", 1, [150], vtype=D.SR_TYPE)]
+    assert D.arrange(ts, vs, True)[0] == "2"
+    assert D.arrange(ts[:1], vs[:1], True) == {0: "1"} and "ปั๊มศรีราชาไปไกล" in [x[2] for x in D.pair(ts[0], vs[0], True)[1]]
 
 
 def dsp_v(vno="1", nd=1, last=(), **kw):
