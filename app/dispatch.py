@@ -6,12 +6,12 @@
 - ชีต "สถานะรถ real-time" แท็บ DATA : พิกัดรถ -> ระยะถนนสายหลักกลับฟลีตศรีราชา (เส้นทางรถบรรทุก) ÷ 40 กม./ชม.
 
 กฎ (Got 2026-12-24 เรียงตามความสำคัญ) กม. = ขาเดียว ของปั๊มที่ไกลสุดในเที่ยว
-   สาย: ใกล้ 1-200 / กลาง 201-400 / ไกล 401-600 / ไกลมาก 601+ (ไกลมากใช้กฎเดียวกับไกล และไกล-ไกลมากติดกัน = ซ้ำ)
+   สาย: ใกล้ 1-200 / กลาง 201-400 / ไกล 401-600 / ไกลมาก 601+ (ไกลมากใช้กฎเดียวกับไกล + กระจายให้รถปั๊มขับ 2 คนได้ไปทุกคัน)
 0. ใส่รถให้ครบทุกเที่ยวก่อน แล้วเตือน เว้นว่างเฉพาะตอนรถไม่พอ (Got 2026-12-26)
 1. ขับ 1 คน เลี่ยงสายไกล ถ้ารถขับ 2 คนไม่พอ = ไปเที่ยวไกลที่กม. น้อยสุด ขึ้นแดง (ปั๊มศรีราชาเป็นคันสุดท้าย) ไปสายกลางได้ เลือกเที่ยวที่กม. น้อยสุดก่อน
 2. กลับถึงฟลีต + 1 ชม. = ถึงจุดโหลด (Got 2026-12-26) ช้ากว่าเวลาโหลด = เตือนแดง
    ขับ 1 คน: ขับ 4 ชม. พัก 30 นาที / ขับ 4 พัก 30 / ขับ 2 พัก 10 ชม. วนไป ใช้คิดทั้งเวลากลับและเวลาถึงปั๊ม / ขับ 2 คน ขับต่อเนื่องได้
-3. ไม่ให้สายเดิมซ้ำติดกัน (ใกล้-ใกล้ / ไกล-ไกล) โดยเฉพาะ 3 รอบ
+3. ไม่ให้สายเดิมซ้ำติดกัน (ใกล้-ใกล้ / ไกล-ไกล / ไกลมาก-ไกลมาก) โดยเฉพาะ 3 รอบ / ไกล-ไกลมากต่อกันได้ถ้าไม่มีคันที่เพิ่งไปใกล้-กลาง
    ขับ 1 คน = สลับ ใกล้ - กลาง
    ยกเว้นรถประเภท "ปั๊มศรีราชา" ไปสายใกล้ได้ตลอด แต่ให้สลับระยะสั้น / ยาวในสายใกล้
    และถ้ากม. น้อยกว่ากลุ่มทั้งที่วิ่งต่อเนื่อง (ไม่ใช่น้อยเพราะจอดหายไป) ขยับไปสายกลางบ้าง
@@ -47,7 +47,7 @@ from .sheets import Sheets, SheetsError
 from .tms import _fmt, _guard, _load, _pdt, _pump_header, _save, _t, archive_table, parse_when
 
 NEAR_MAX, MID_MAX, FAR_MAX = 200, 400, 600      # กม.: ใกล้ 1-200 / กลาง 201-400 / ไกล 401-600 / ไกลมาก 601+ (Got 2026-12-26)
-BAND_TH = {"near": "ใกล้", "mid": "กลาง", "far": "ไกล"}          # กลุ่มที่ใช้กับกฎ: ไกลมากใช้กฎเดียวกับไกลทุกข้อ ("เงื่อนไขยังเหมือนเดิม")
+BAND_TH = {"near": "ใกล้", "mid": "กลาง", "far": "ไกล"}          # กลุ่มที่ใช้กับกฎ: ไกลมากใช้กฎเดียวกับไกล ("เงื่อนไขยังเหมือนเดิม")
 KIND_TH = {**BAND_TH, "xfar": "ไกลมาก"}                          # สายที่แสดงให้คนดู
 # ไฟล์ KM ที่ส่งออกจาก SAP ตรงๆ ไม่มีช่อง "ต้นทาง" -> ดูจาก Transport Plan Pt (เทียบกับไฟล์ที่ทีมเติมต้นทางเอง 21,945 แถว ธ.ค. 2026)
 # 1133 / 1233 (Fleet SR) มีหลายต้นทางปนกัน จึงไม่ใช้เป็นระยะของปั๊ม
@@ -70,6 +70,8 @@ C_REPEAT, C_REPEAT3, C_MIDMID, C_EARLY = 2 * 10 ** 4, 5 * 10 ** 4, 4000, 3000
 C_LATER_H, C_EARLY_H, C_NOGPS, C_DOUBLE_NEAR, C_UNKNOWN = 400, 800, 3000, 1500, 2000
 C_MID_KM, C_SR_VARY, C_AWAY_KM, C_SLOTS = 150, 3000, 15, 1000
 C_FAR_KM = 500                          # จำเป็นต้องให้ขับ 1 คนไปไกล: เอาเที่ยวไกลที่ กม. น้อยสุด
+C_LONG2, C_LONG3 = 8000, 35000       # ไกล-ไกลมากต่อกัน = สลับสายแล้ว แต่ยังวิ่งยาวติดกัน ใช้เมื่อไม่มีคันที่เพิ่งไปใกล้/กลาง
+C_SHARE, SHARE_MAX, SHARE_DAYS = 3000, 5, 30     # ไกลมาก: ต่อเที่ยวที่ได้ไปมากกว่าคันอื่นใน 30 วัน (Got 2026-12-26 "กระจายแบ่งๆ พยายามให้ได้กันทุกคัน")
 C_SR_FAR = 2 * 10 ** 7                  # ปั๊มศรีราชาไปไกลเป็นคันสุดท้าย (Got 2026-12-26 "ทำไมรถปั๊มศรีราชา ถึงไปงานไกล")
 # แก้รถที่ใส่มาแล้ว: เปลี่ยน 1 เที่ยว / รถที่มีใบงานใน SAP วันนั้นแล้ว (เปลี่ยนแล้วต้องไปแก้ใน SAP ด้วย)
 C_CHANGE, C_HASREF = 5000, 3 * 10 ** 4
@@ -885,9 +887,15 @@ def pair(t, v, haspos):
             w.append(["warn", x + (f" จะถึงปั๊มช้ากว่าเวลาในไฟล์ {_hm(need - _hours(tl, tp))}" if tp else " ต้องพัก 10 ชม. ก่อนถึงปั๊ม"), "พักไม่พอ"])
         else:
             w.append(["info", x, ""])
-    # --- ไม่ให้สายซ้ำ ---
-    if b and last and last[-1] == b:
+    # --- ไม่ให้สายซ้ำ --- (ไกล / ไกลมาก = คนละสาย Got 2026-12-26 "พยายามสลับกัน อย่าให้ซ้ำสายเดิม ถ้าไม่จำเป็น")
+    k, kinds = kind(t["km"]), [kind(x["km"]) for x in h[-2:] if x["band"]]
+    if b == "far" and last and last[-1] == b and kinds[-1] != k:
         run = 2 if len(last) > 1 and last[0] == b else 1
+        c += C_LONG3 if run == 2 else C_LONG2
+        w.append(["warn", f"วิ่งไกล/ไกลมาก ติดกัน {run + 1} รอบ", f"วิ่งยาว {run + 1} รอบติด"] if run == 2 else
+                 ["info", f"สลับจากสาย{KIND_TH[kinds[-1]]}เป็นสาย{KIND_TH[k]}", ""])
+    elif b and last and last[-1] == b:
+        run = 2 if len(last) > 1 and kinds[0] == k else 1
         if b == "mid":
             c += C_REPEAT if v["nd"] <= 1 else C_MIDMID * run
             if v["nd"] <= 1 and not low:
@@ -898,7 +906,12 @@ def pair(t, v, haspos):
             w.append(["info", f"ปั๊มศรีราชา ไปใกล้ต่อได้ · เที่ยวก่อน {a:.0f} กม. → เที่ยวนี้ {t['km']:.0f} กม.", ""])
         else:
             c += C_REPEAT3 if run == 2 else C_REPEAT
-            w.append(["warn", f"สาย{BAND_TH[b]}ซ้ำติดกัน {run + 1} รอบ", f"{BAND_TH[b]}ซ้ำ {run + 1} รอบ"])
+            w.append(["warn", f"สาย{KIND_TH[k]}ซ้ำติดกัน {run + 1} รอบ", f"{KIND_TH[k]}ซ้ำ {run + 1} รอบ"])
+    # --- ไกลมาก: กระจายให้ได้ไปทุกคัน ---
+    if k == "xfar" and v["nd"] > 1 and v.get("share"):
+        n, lo = v["share"]
+        c += min(max(0, n - lo), SHARE_MAX) * C_SHARE
+        w.append(["info", f"ไกลมาก {SHARE_DAYS} วันล่าสุด คันนี้ไป {n:g} เที่ยว · รถขับ 2 คนที่ได้น้อยสุด {lo:g} เที่ยว", ""])
     # --- กม. สะสมเดือนนี้: คันที่วิ่งน้อยได้สายยาวก่อน ---
     if t["km"]:
         c += int(v["rank"] * min(t["km"], 900))
@@ -941,12 +954,12 @@ def move_reason(t, v, todo, pool):
         return None
     a, b = _pdt(v["tload"]), _pdt(t["tload"])
     hm = lambda x: _fmt(x)[-5:] + ("" if a.date() == b.date() else f" ({x.day}/{x.month})")  # noqa: E731
-    last = v["hist"][-1]["band"] if v["hist"] else ""
+    last, tk = kind(v["hist"][-1]["km"]) if v["hist"] else "", kind(t["km"])
     same = [x for x in todo if x["tload"] == v["tload"]]
     set_ = sum(1 for x in pool if x["tload"] == v["tload"])
     sr = v["vtype"] == SR_TYPE and not v["low"]
     far = [x for x in same if x["band"] == "far"]
-    again = [x for x in same if last in ("near", "far") and x["band"] == last and not (sr and last == "near")]
+    again = [x for x in same if last and last != "mid" and kind(x["km"]) == last and not (sr and last == "near")]
     why = []
     at = ready(v, t["org"])
     if at and at > a:
@@ -956,7 +969,7 @@ def move_reason(t, v, todo, pool):
     elif v["nd"] <= 1 and t["band"] != "far" and len(far) == len(same):
         why.append(f"งาน {hm(a)} เป็นสายไกลทั้ง {len(same)} เที่ยว ขับ 1 คนไปไม่ได้")
     elif again and len(again) == len(same):
-        why.append(f"งาน {hm(a)} เป็นสาย{BAND_TH[last]}ทั้ง {len(same)} เที่ยว ซึ่งคันนี้เพิ่งไปมา")
+        why.append(f"งาน {hm(a)} เป็นสาย{KIND_TH[last]}ทั้ง {len(same)} เที่ยว ซึ่งคันนี้เพิ่งไปมา")
     elif set_ > len(same):
         why.append(f"{hm(a)} ตั้งรถไว้ {set_} คัน แต่มีงาน {len(same)} เที่ยว")
     else:
@@ -964,10 +977,10 @@ def move_reason(t, v, todo, pool):
     n, m = sum(1 for x in todo if x["tload"] == t["tload"]), sum(1 for x in pool if x["tload"] == t["tload"])
     if n > m:
         why.append(f"{hm(b)} มีงาน {n} เที่ยว แต่ตั้งรถไว้ {m} คัน")
-    if last and t["band"] and last != t["band"]:
-        why.append(f"ได้สลับจากสาย{BAND_TH[last]}เป็นสาย{BAND_TH[t['band']]}")
+    if last and tk and last != tk:
+        why.append(f"ได้สลับจากสาย{KIND_TH[last]}เป็นสาย{KIND_TH[tk]}")
     early = b < a
-    if early and last and last == t["band"] and at and at <= b and not (sr and last == "near"):
+    if early and last and last == tk and at and at <= b and not (sr and last == "near"):
         why.append("จำเป็นต้องซ้ำสาย รถถึงเร็วจึงให้งานโหลดเร็ว")
     if early:
         p = v["pos"]
@@ -1278,7 +1291,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             work = (used, free)
         gap = parked([x["d"] for x in both], d, first)
         veh.append({**v, "hist": [{k: x[k] for k in ("d", "t", "km", "band", "to", "ref")} | {"kind": kind(x["km"])} | ({"v": x["v"]} if x["v"] != v["vno"] else {}) for x in both[-5:]],
-                    "all": both, "duty": work, "gap": gap, "away": gap >= PARKED_DAYS,
+                    "all": both, "mine": mine, "duty": work, "gap": gap, "away": gap >= PARKED_DAYS,
                     "crew": [{"n": n, "km": sum(x["km"] for x in y) * 2, "trips": len(y), "v": sorted({x["v"] for x in y})} for n in (v["n1"], v["n2"]) if n
                              for y in [[x for x in bywho.get(pkey(n), []) if x["d"][:7] == d[:7]]]] if bywho else [],
                     "dayKm": sum(x["km"] for x in minem) / max(1, len({x["d"] for x in minem})), "monKm": sum(x["km"] for x in mon) * 2, "vtype": vtype.get(v["vno"], ""), "mon": {b: sum(1 for x in mon if kind(x["km"]) == b) for b in KIND_TH},
@@ -1296,6 +1309,13 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         v["rank"] = .5
     for i, v in enumerate(order):
         v["rank"] = i / max(1, len(order) - 1)       # 0 = วิ่งน้อยสุด
+    since30 = (datetime.strptime(d, "%Y-%m-%d") - timedelta(days=SHARE_DAYS)).strftime("%Y-%m-%d")
+    two = [v for v in veh if v["nd"] > 1 and v["vtype"] != SR_TYPE]
+    for v in two:
+        v["share"] = sum(1 for x in v["mine"] if x["d"] >= since30 and kind(x["km"]) == "xfar")
+    here = [v["share"] for v in two if not v["away"]]
+    for v in two:                                 # รถที่จอดนานแล้วกลับมา = ค่ากลาง ไม่เร่งให้
+        v["share"] = (median(here) if v["away"] and here else v["share"], min(here, default=0))
     tl = [t["tload"][:10] for t in pump["trips"] if t["tload"]] + [d]
     chk = Checks(veh, d, max(tl + [t["tpump"][:10] for t in pump["trips"] if t["tpump"]]))
     trips = []
@@ -1342,7 +1362,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
     idle = [v for v in pool if v["vno"] not in got.values()]
     # คนที่ไปเป็นคนขับที่ 2 ได้: พขร. ของรถที่ยังไม่ได้งาน และไม่ได้ลา/หยุด
     helper = [f"{v['n1'] or v['n2']} (รถ {v['vno']})" for v in idle if v["nd"] and all(not x[2].startswith("พขร. ") for x in chk.get(v))]
-    rows, rep, moves = [], {"near": 0, "far": 0}, []
+    rows, rep, moves = [], {"near": 0, "far": 0, "xfar": 0}, []
     since = _pdt(pat) or now
     for t in trips:
         v = by.get(got.get(t["row"], ""))
@@ -1369,8 +1389,8 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
                 moves.append(mv)
                 w.append(["warn" if mv["early"] else "info", f"รถตั้งไว้ {mv['from'][-5:]} มารับงานโหลด {mv['to'][-5:]} เพราะ {mv['why']}" +
                           (" · เช็คเวลาพักคนขับ" if mv["early"] else ""), f"รถตั้งไว้ {mv['from'][-5:]}"])
-            if v["hist"] and t["band"] in rep and v["hist"][-1]["band"] == t["band"] and not (t["band"] == "near" and v["vtype"] == SR_TYPE):
-                rep[t["band"]] += 1
+            if v["hist"] and kind(t["km"]) in rep and kind(v["hist"][-1]["km"]) == kind(t["km"]) and not (t["band"] == "near" and v["vtype"] == SR_TYPE):
+                rep[kind(t["km"])] += 1
             if not (t["gone"] and not past):
                 w += chk.get(v, t)
                 w += over(v)
@@ -1404,7 +1424,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
     lv = [("bad" if any(x[0] == "bad" for x in r["w"]) else "warn" if any(x[0] == "warn" for x in r["w"]) else "ok") for r in rows]
     summ = {"trips": len(rows), "done": sum(1 for r in rows if r["vno"]), "empty": sum(1 for r in rows if not r["vno"]),
             "left": sum(1 for v in vout if not v["used"] and not v["fixed"]), "bad": lv.count("bad"), "warn": lv.count("warn"),
-            "band": {b: sum(1 for r in rows if r["kind"] == b) for b in KIND_TH}, "repeat": rep,
+            "band": {b: sum(1 for r in rows if r["kind"] == b) for b in KIND_TH}, "repeat": rep, "share": {"days": SHARE_DAYS, "all": len(two), "none": [v["vno"] for v in two if v["share"][0] == 0 and not v["away"]]},
             "arr": {k: sum(1 for r in rows if r["arr"] and r["arr"]["s"] == k) for k in ("at", "go", "home")} |
             {"late": sum(1 for r in rows if r["arr"] and r["arr"]["s"] in ("go", "home") and r["arr"]["lv"] == "bad")},
             "chk": {k: sum(1 for r in rows if any(x[2].startswith(p) for x in r["w"])) for k, p in

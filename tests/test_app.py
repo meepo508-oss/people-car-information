@@ -2126,10 +2126,18 @@ def dsp_setup(raw=None):
 def test_dispatch_rules(fake):
     from app import dispatch as D
     assert [D.band(x) for x in (None, 0, 1, 200, 201, 400, 401)] == ["", "", "near", "near", "mid", "mid", "far"]
-    # ไกล 401-600 / ไกลมาก 601+ (Got 2026-12-26 "เงื่อนไขยังเหมือนเดิม" = กฎเดียวกับไกล ไกล-ไกลมากติดกัน = ซ้ำ)
+    # ไกล 401-600 / ไกลมาก 601+ (Got 2026-12-26 "เงื่อนไขยังเหมือนเดิม" = กฎเดียวกับไกล แต่ซ้ำ = สายเดิมจริงๆ)
     assert [D.kind(x) for x in (None, 200, 400, 401, 600, 601)] == ["", "near", "mid", "far", "far", "xfar"] and D.band(601) == "far"
-    for last, km in (([500], 650), ([650], 500), ([650], 650)):
-        assert "ไกลซ้ำ 2 รอบ" in [x[2] for x in D.pair(dsp_t(km), dsp_v(nd=2, last=last), True)[1]]
+    tags = lambda km, *last: [x[2] for x in D.pair(dsp_t(km), dsp_v(nd=2, last=last), True)[1] if x[2]]  # noqa: E731
+    cost = lambda km, *last: D.pair(dsp_t(km), dsp_v(nd=2, last=last), True)[0]  # noqa: E731
+    assert tags(500, 500) == ["ไกลซ้ำ 2 รอบ"] and tags(650, 650) == ["ไกลมากซ้ำ 2 รอบ"] and tags(650, 650, 700) == ["ไกลมากซ้ำ 3 รอบ"]
+    assert not tags(650, 500) and not tags(500, 650) and tags(650, 700, 500) == ["วิ่งยาว 3 รอบติด"] and tags(500, 650, 500) == ["ไกลซ้ำ 2 รอบ"]
+    # สลับกับใกล้/กลางดีสุด > สลับไกล-ไกลมาก > ซ้ำสายเดิม
+    assert cost(650, 300) < cost(650, 500) < cost(650, 650) and cost(500, 100) < cost(500, 650) < cost(500, 500) and cost(650, 700, 500) < cost(650, 650, 700)
+    # ไกลมากกระจายให้ทุกคัน: คันที่ได้น้อยไปก่อน แต่ไม่ยอมให้ซ้ำสายเดิมเพราะเรื่องนี้
+    v = lambda n, last, share: dsp_v(n, 2, [last], share=(share, 0))  # noqa: E731
+    one = lambda *vs: D.arrange([{**dsp_t(650), "row": 1, "vno": "", "org": "TOP SR"}], list(vs), True)[1]  # noqa: E731
+    assert one(v("1", 300, 3), v("2", 300, 0), v("3", 300, 1)) == "2" and one(v("1", 300, 5), v("2", 650, 0)) == "1"
     w = D.pair(dsp_t(650), dsp_v(vtype=D.SR_TYPE), True)[1]
     assert ["bad", "ขับ 1 คน แต่เป็นสายไกลมาก (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"] in w and "ปั๊มศรีราชาไปไกล" in [x[2] for x in w]
     assert D.name_key("PTC-STA-บางซ้าย2(ถ.บางบัวทอง-ส") == "บางซ้าย2" and D.name_key("บจก.โชคดีออยล์จำกัด") == D.name_key("บริษัท โชคดี ออยล์ จำกัด")
@@ -2158,6 +2166,7 @@ def test_dispatch_rules(fake):
     X = D.build("Got", kms={"7": 700}, sh=DspSheet(), now=now)
     x = {r["row"]: r for r in X["rows"]}
     assert x[7]["kind"] == "xfar" and x[7]["vno"] == rows[7]["vno"] and X["sum"]["band"] == {"near": 1, "mid": 1, "far": 0, "xfar": 1}
+    assert X["sum"]["share"] == {"days": 30, "all": 2, "none": ["902", "903"]} and any("รถขับ 2 คนที่ได้น้อยสุด 0 เที่ยว" in q[1] for q in x[7]["w"])
     assert R["sum"]["band"] == {"near": 1, "mid": 1, "far": 1, "xfar": 0} and all(h["kind"] == D.kind(h["km"]) for v in R["vehicles"] for h in v["hist"])
     # เลือกเอง: ขับ 1 ไปไกล = แดง / พิมพ์กม. เอง / กลับไม่ทัน = แดง
     R = D.build("Got", kms={"8": 90}, assign={"7": "901", "8": "904"}, sh=DspSheet(), now=now)
