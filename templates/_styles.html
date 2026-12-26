@@ -1080,6 +1080,8 @@ table.tms-t td.tms-msg{min-width:300px;max-width:460px}
 .dsp-tb .c{text-align:center}
 .dsp-tb td small,#dspDw small{font-size:13px;color:var(--ink-2)} .dsp-tb td small{display:block;white-space:nowrap}
 .dsp-tb .ar{background:color-mix(in srgb,#1c7ed6 9%,var(--surface));white-space:nowrap}
+.dsp-tb .nw2,.dsp-tb .gt2{white-space:normal;min-width:92px} .dsp-tb td small.pl{white-space:normal;overflow-wrap:anywhere;max-width:150px;margin-inline:auto} .dsp-tb .st,.dsp-tb .gt{white-space:nowrap}
+.dsp-tb .ax{background:color-mix(in srgb,#1c7ed6 9%,var(--surface))} .dsp-tb .st.run{color:color-mix(in srgb,#1c7ed6 65%,var(--ink))} #tab-dsp .st.plant,#tab-dsp .gt.in,#tab-dsp .gt.done{color:color-mix(in srgb,var(--ok) 72%,var(--ink))} .dsp-tb .st.old,.dsp-tb .gt.none,.dsp-tb .gt.no{color:var(--ink-2)}
 .dsp-tb .dep{background:color-mix(in srgb,#22b8cf 24%,var(--surface));font-weight:700;font-size:16px;text-align:center;vertical-align:top;padding-top:10px}
 .dsp-tb tbody tr[data-row]{cursor:pointer}
 .dsp-tb tr.bad td:not(.dep){background:color-mix(in srgb,var(--bad-bg) 60%,var(--surface))}
@@ -1088,9 +1090,10 @@ table.tms-t td.tms-msg{min-width:300px;max-width:460px}
 .dsp-tb .tm{font-size:16px} .dsp-tb .vn{font-size:20px} .dsp-tb .dst{font-weight:600;overflow-wrap:break-word;min-width:150px} .dsp-tb .o1{white-space:nowrap}
 .dsp-tb .dv div,.dsp-tb .nm{white-space:nowrap} .dsp-tb .h3{display:flex;gap:3px} .dsp-tb .h3 .dsp-b{padding:1px 7px}
 .dsp-open{border:0;background:none;color:var(--accent);font:inherit;font-weight:600;cursor:pointer;min-height:40px;white-space:nowrap}
-@container (max-width:1300px){.dsp-tb .o2{display:none}}
-@container (max-width:1165px){.dsp-tb .o1,.dsp-tb .op,.dsp-tb th:last-child:empty{display:none} .dsp-tb th,.dsp-tb td{padding-inline:6px}}
-@container (max-width:1000px){.dsp-tb{font-size:14px} .dsp-tb th,.dsp-tb td{padding-inline:5px} .dsp-tb th{font-size:13px} .dsp-tb .dst{min-width:120px} .dsp-tb .dv div{white-space:normal} .dsp-tb .vn{font-size:18px} .dsp-tb td small{font-size:12.5px}}
+@container (max-width:1520px){.dsp-tb .o2{display:none}}
+@container (max-width:1400px){.dsp-tb .o1,.dsp-tb .op,.dsp-tb th:last-child:empty{display:none} .dsp-tb th,.dsp-tb td{padding-inline:6px}}
+@container (max-width:1165px){.dsp-tb .dv div,.dsp-tb .nm{white-space:normal} .dsp-tb .dst{overflow-wrap:anywhere;min-width:140px}}
+@container (max-width:1040px){.dsp-tb{font-size:14px} .dsp-tb th,.dsp-tb td{padding-inline:5px} .dsp-tb th{font-size:13px} .dsp-tb .dst{min-width:120px} .dsp-tb .dv div{white-space:normal} .dsp-tb .vn{font-size:18px} .dsp-tb td small{font-size:12.5px} .dsp-tb td.ar small{white-space:normal} .dsp-tb .dsp-t{white-space:normal}}
 #dspBd{position:fixed;inset:0;z-index:43;background:rgba(0,0,0,.28)} #dspBd[hidden]{display:none}
 #dspDw{position:fixed;inset:0 0 0 auto;z-index:44;border:0;padding:0;margin:0;width:min(560px,100%);height:100dvh;max-width:none;max-height:none;overflow:auto;background:var(--surface);color:var(--ink);box-shadow:-8px 0 32px rgba(0,0,0,.25);font-size:15px;line-height:1.5}
 #dspDw .bar{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;background:color-mix(in srgb,var(--accent) 82%,#000);color:#fff;padding:8px 16px}
@@ -1124,7 +1127,8 @@ table.tms-t td.tms-msg{min-width:300px;max-width:460px}
   .dsp-tb td.no,.dsp-tb td.at,.dsp-tb td.o1,.dsp-tb td.o2,.dsp-tb td.op{display:none}
   .dsp-tb td.ld1{grid-area:1/1;text-align:left} .dsp-tb td.dst{grid-area:1/2;min-width:0} .dsp-tb td.vc{grid-area:1/3;text-align:right}
   .dsp-tb td.ar{grid-area:2/1/3/3;text-align:left;font-size:14px;white-space:normal} .dsp-tb td.ar::before{content:"ถึงจุดโหลดจริง ";color:var(--ink-2)} .dsp-tb td.ar small{display:inline;margin-left:5px} .dsp-tb td.kmc{grid-area:2/3;text-align:right} .dsp-tb td.kmc br{display:none} .dsp-tb td.kmc b{margin-right:5px}
-  .dsp-tb td.dv{grid-area:3/1/4/4;font-size:14px} .dsp-tb td.dv div{display:inline-block;margin-right:10px} .dsp-tb td.rs{grid-area:4/1/5/4}
+  .dsp-tb td.ax{text-align:left;font-size:14px} .dsp-tb td.nw2{grid-area:3/1/4/4} .dsp-tb td.gt2{grid-area:4/1/5/4} .dsp-tb td.nw2::before{content:"ตอนนี้ ";color:var(--ink-2)} .dsp-tb td.gt2::before{content:"โรงจ่าย ";color:var(--ink-2)}
+  .dsp-tb td.ax small,.dsp-tb td.ax small.pl{display:inline;margin-left:5px} .dsp-tb td.dv{grid-area:5/1/6/4;font-size:14px} .dsp-tb td.dv div{display:inline-block;margin-right:10px} .dsp-tb td.rs{grid-area:6/1/7/4}
 }
 @media (max-width:760px){
   .dsp-ct,.dsp-ct tbody{display:block} .dsp-ct thead{display:none}

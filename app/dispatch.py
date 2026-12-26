@@ -88,6 +88,7 @@ KM_KEEP = 62                            # วัน: จำเที่ยวเ
 # จุดโหลดของแต่ละต้นทาง: พิกัดกลางของรถที่จอดอยู่จริงในชีตพิกัด 26 ธ.ค. 2026 + ชื่อโรงจ่ายที่ชีตเขียน
 LOADS = {"TOP SR": ((13.10993, 100.91335), "ไทยออยล์"), "คลังNK": ((14.36011, 100.87849), "หนองแค"), "คลังLLK": ((13.92421, 100.70233), "ลำลูกกา")}
 AT_LOAD_KM, HOME_KM = 2, 3              # กม.: ถือว่าอยู่ที่จุดโหลด / อยู่ที่ฟลีต
+WIPE_H = 21                             # น.: ชีตพิกัดล้างเวลาถึง/เข้าโรงจ่ายทุกวัน (resetCycleState)
 ARR_BEFORE, ARR_AFTER = 10, 12          # ชม.: เวลาเข้าคลังที่นับเป็นของเที่ยวนี้ (26 ธ.ค. รถเข้าก่อนเวลาในตารางได้ถึง 9:40 ชม. ช้าสุด 5 ชม.)
 PUMP_VER = 3                            # รูปแบบที่ parse_pump_open เก็บ
 
@@ -442,6 +443,7 @@ def parse_positions(rows, now):
                   "gps": _fmt(at) if at else "", "old": bool(at and now - at > timedelta(hours=3)) or not at,
                   "park": g(r, "park"), "since": g(r, "since"), "atDepot": bool(g(r, "depot")),
                   "in": [_fmt(x) for x in (_dmy(g(r, "depot")), _dmy(g(r, "enter"))) if x], "entered": bool(_dmy(g(r, "enter"))),
+                  "depotAt": _fmt(_dmy(g(r, "depot"))) if _dmy(g(r, "depot")) else "", "enterAt": _fmt(_dmy(g(r, "enter"))) if _dmy(g(r, "enter")) else "",
                   "plant": g(r, "plant").split("/")[0].strip()}
     return out
 
@@ -595,6 +597,70 @@ def arrive(t, v, now, live, since):
     if at < b + timedelta(hours=PREP):
         return out("go", at, "รถอยู่ใกล้จุดโหลดแล้ว คิดแบบตรงไปเลย ÷ 40 กม./ชม.")
     return out("go", at, ("ยังไปส่งเที่ยวก่อนอยู่ " if p.get("out") else "") + f"น่าจะกลับถึงฟลีต {_fmt(b)[-5:]} น.{_rest(p)} + {PREP} ชม. ถึงจุดโหลด")
+
+
+def place(loc):
+    """ชื่อที่สั้นๆ จากช่อง LocalLocation: ชื่อสถานที่หน้าเครื่องหมาย / หรือ อำเภอ + จังหวัด"""
+    a = loc.split("/")[0].strip() if "/" in loc else ""
+    if a and not a.isdigit():
+        return a
+    m = re.search(r"อำเภอ(\S+) จังหวัด(\S+)", loc)
+    b = re.search(r"เขต(\S+) กรุงเทพ", loc)
+    return f"อ.{m[1]} จ.{m[2]}" if m else f"เขต{b[1]} กทม." if b else loc.strip()[:40]
+
+
+def status(p, org):
+    """ช่อง "สถานะรถปัจจุบัน" (Got 2026-12-26 แสดงในแอปเท่านั้น): ตอนนี้รถทำอะไร อยู่ที่ไหน -> {s, x: ข้อความหลัก, at: สถานที่, t: ตั้งแต่กี่โมง, gps}
+    วิ่ง/จอด มาจากแท็บ "บันทึกจอดรถ" ที่จดทุก 5 นาที / รถที่ไม่มีในแท็บนั้น บอกได้แค่ว่าอยู่ที่ไหน"""
+    if not p:
+        return {"s": "none", "x": "ไม่มีพิกัด", "at": "", "t": "", "gps": ""}
+    q = {"at": place(p["loc"]), "t": "", "gps": p["gps"]}
+    if p["old"]:
+        return {**q, "s": "old", "x": "GPS ไม่ส่ง"}
+    rl = p.get("real") or {}
+    stop = rl.get("since", "") if rl.get("stop") and rl.get("seen") else ""        # จอดอยู่ก่อนเริ่มจด = ไม่รู้เวลาเริ่ม
+    if p["loc"].startswith("โรงจ่าย"):
+        return {**q, "s": "plant", "x": "อยู่ในโรงจ่าย"}
+    if rl.get("run"):
+        return {**q, "s": "run", "x": "กำลังวิ่ง"}
+    if p["km"] <= HOME_KM:
+        since = _dmy(p.get("since", ""))
+        return {**q, "s": "home", "x": "จอดอยู่ฟลีต", "t": _fmt(since) if since else stop}
+    if org in p.get("here", ()):
+        return {**q, "s": "load", "x": "อยู่จุดโหลด", "t": stop}
+    return {**q, "s": "stop", "x": "จอดอยู่", "t": stop} if rl.get("stop") else {**q, "s": "at", "x": "อยู่นอกฟลีต"}
+
+
+def gate(t, v, now, since):
+    """ช่อง "สถานะเข้าโรงจ่าย" ของเที่ยวนี้ (Got 2026-12-26 แสดงในแอปเท่านั้น) จากช่อง เข้าโรงจ่ายแล้ว / เวลาเข้าโรงจ่าย / ถึงจุดรับน้ำมัน ในชีตพิกัด
+    -> {s: in อยู่ข้างใน / done เข้าแล้วและออกมาแล้ว / wait รอเข้า / no ยังไม่เข้า / none ไม่ทราบ, t: เวลา, x: ข้อความเล็ก, lv}
+    นับเวลาเป็นของเที่ยวนี้ด้วยช่วงเดียวกับ arrive()"""
+    p, tl, org = v.get("pos"), _pdt(t["tload"]) if t["tload"] else None, t["org"]
+    if not p or not tl:
+        return {"s": "none", "t": "", "x": "ไม่มีพิกัด" if not p else "ไม่มีเวลาโหลด", "lv": ""}
+    name = LOADS.get(org, ((), ""))[1]
+    lo, hi, kept = tl - timedelta(hours=ARR_BEFORE), min(now, tl + timedelta(hours=ARR_AFTER)), v.get("trip") == t["row"]
+    ent, dep = (_pdt(p[k]) if p.get(k) else None for k in ("enterAt", "depotAt"))
+    mine = lambda x: bool(x and lo <= x <= hi and (kept or x >= since))  # noqa: E731
+    right = not p["plant"] or name in p["plant"]
+    plant = re.sub(r"^โรงจ่าย\s*", "", p["plant"])
+    inside = not p["old"] and p["loc"].startswith("โรงจ่าย") and name in p["loc"]
+    if mine(ent) and right:
+        return {"s": "in" if inside else "done", "t": _fmt(ent), "x": plant if inside else "ออกจากโรงจ่ายแล้ว" if not p["old"] else plant, "lv": "ok"}
+    if inside:
+        return {"s": "in", "t": "", "x": "อาจเป็นเที่ยวก่อน", "lv": ""}
+    lateby = f"เลยเวลาโหลด {_hm(_hours(tl, now))}" if now > tl else ""
+    if not p["old"] and org in p.get("here", ()):
+        return {"s": "wait", "t": _fmt(dep) if mine(dep) and right else "", "x": lateby or ("" if mine(dep) else "อาจเป็นเที่ยวก่อน"), "lv": "warn" if lateby else ""}
+    # ชีตพิกัดล้างเวลาทุกวัน 21:00 เที่ยวที่โหลดก่อนนั้นจึงไม่มีเวลาให้ดูแล้ว
+    wipe = now.replace(hour=WIPE_H, minute=0, second=0, microsecond=0)
+    wipe -= timedelta(days=now < wipe)
+    if not (ent and ent >= lo and right) and tl <= wipe + timedelta(hours=2) and now > tl:
+        return {"s": "none", "t": "", "x": f"ชีตล้างเวลา {WIPE_H}:00 น.", "lv": ""}
+    if p["old"]:
+        return {"s": "none", "t": "", "x": "GPS ไม่ส่ง", "lv": ""}
+    prev = f"ล่าสุดเข้า{'' if right else ' ' + plant} {_fmt(ent)[-5:]} ({ent.day}/{ent.month})" if ent else ""
+    return {"s": "no", "t": "", "x": lateby or prev, "lv": "warn" if lateby else ""}
 
 
 def drive(h, used=0):
@@ -1366,7 +1432,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
     since = _pdt(pat) or now
     for t in trips:
         v = by.get(got.get(t["row"], ""))
-        w, arr = [], None
+        w, arr, st, gt = [], None, None, None
         if t["fixed"]:
             w.append(["warn", f"รถ {t['vno']} อยู่ {count[t['vno']]} เที่ยวในไฟล์", "รถซ้ำในไฟล์"])
         elif not v:
@@ -1376,6 +1442,8 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             if t["band"] == "far" and v["nd"] == 1 and helper:
                 w.append(["info", "เพิ่มเป็นคนขับที่ 2 ได้ จากรถที่ยังไม่ได้งาน: " + ", ".join(helper[:6]), ""])
             arr = arrive(t, v, now, haspos, since) if pos is not None else None
+            if pos is not None:
+                st, gt = status(v["pos"], t["org"]), gate(t, v, now, since)
             if arr and arr["s"] in ("go", "home") and arr["lv"] == "bad" and all(x[2] != "ไม่ทันโหลด" for x in w):
                 w.append(["warn", f"รถน่าจะถึงจุดโหลด {arr['t'][-5:]} น. ช้ากว่าเวลาโหลด {_hm(arr['d'] / 60)}", "ถึงจุดโหลดช้า"])
             kept = v.get("trip") == t["row"]
@@ -1418,7 +1486,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             w.append(["warn", "ไม่รู้ กม. ของเที่ยวนี้", "ไม่รู้ กม."])
         rows.append({k: t[k] for k in ("row", "depot", "seq", "tload", "tpump", "raw", "km", "band", "how", "fixed", "hold", "old", "gone")} |
                     {"kind": kind(t["km"]), "file": bool(t["vno"]), "vno": t["vno"] if t["fixed"] else (v["vno"] if v else ""), "w": w, "n1": t["n1"], "n2": t["n2"],
-                     "arr": arr, "pick": t["pick"], "parts": t["parts"], "alts": [] if t["fixed"] or (t["gone"] and not past) else spares(t, v, trips, got, pool, haspos, chk)})
+                     "arr": arr, "now": st, "gate": gt, "pick": t["pick"], "parts": t["parts"], "alts": [] if t["fixed"] or (t["gone"] and not past) else spares(t, v, trips, got, pool, haspos, chk)})
     vout = [{k: v[k] for k in ("row", "vno", "tload", "n1", "n2", "nd", "k1", "k2", "vtype", "low", "slots", "vol", "plate", "hist", "monKm", "mon", "pos", "crew")} |
             {"used": v["vno"] in got.values(), "fixed": False, "chk": [] if v["vno"] in got.values() else chk.get(v)} for v in veh]
     lv = [("bad" if any(x[0] == "bad" for x in r["w"]) else "warn" if any(x[0] == "warn" for x in r["w"]) else "ok") for r in rows]
@@ -1427,6 +1495,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             "band": {b: sum(1 for r in rows if r["kind"] == b) for b in KIND_TH}, "repeat": rep, "share": {"days": SHARE_DAYS, "all": len(two), "none": [v["vno"] for v in two if v["share"][0] == 0 and not v["away"]]},
             "arr": {k: sum(1 for r in rows if r["arr"] and r["arr"]["s"] == k) for k in ("at", "go", "home")} |
             {"late": sum(1 for r in rows if r["arr"] and r["arr"]["s"] in ("go", "home") and r["arr"]["lv"] == "bad")},
+            "gate": {k: sum(1 for r in rows if r["gate"] and r["gate"]["s"] == k) for k in ("in", "done", "wait", "no")},
             "chk": {k: sum(1 for r in rows if any(x[2].startswith(p) for x in r["w"])) for k, p in
                     (("solo", "ขับ 1 ไปไกล"), ("leave", "พขร. "), ("car", "รถไม่พร้อม"), ("top", "บัตร TOP หมด"), ("soon", "บัตร TOP เหลือ"), ("run", "ทำงาน "), ("rest", "พักไม่พอ"))},
             "singleMid": sum(1 for r in rows if r["band"] == "mid" and by.get(r["vno"], {}).get("nd") == 1)}

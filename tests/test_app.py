@@ -2804,3 +2804,44 @@ def test_sort_api_dash_only_blocked(client, monkeypatch):
         s["user"] = "ช่าง"
     assert c.post("/api/call/sortMaster", json=["people", ["x"]]).status_code == 403
     assert c.post("/api/call/getBootstrap", json=[]).get_json()["result"]["sortPrev"] == {}
+
+
+def test_dispatch_now_and_gate_columns():
+    """Got 2026-12-26: 2 ช่องหลัง "รถถึงจุดโหลดจริง" = สถานะรถปัจจุบัน / สถานะเข้าโรงจ่าย"""
+    from app import dispatch as D
+    assert D.place("โรงจ่าย ไทยออยล์/ ตำบลทุ่งสุขลา อำเภอศรีราชา จังหวัดชลบุรี") == "โรงจ่าย ไทยออยล์"
+    assert D.place("304 ตำบลเมืองปัก อำเภอปักธงชัย จังหวัดนครราชสีมา") == "อ.ปักธงชัย จ.นครราชสีมา"
+    assert D.place("กาญจนาภิเษก แขวงทุ่งครุ เขตทุ่งครุ กรุงเทพมหานคร") == "เขตทุ่งครุ กทม." and D.place("") == ""
+    head = ["LicenseNO", "GPSDateTime", "Latitude", "Longitude", "LocalLocation", "เบอร์รถ", "KMจากปัจจุบันถึงฟลีต", "เวลาเดินทางถึงฟลีต", "เข้าโรงจ่ายแล้ว", "จอด ชม.:นาที", "เวลาจอดเริ่มต้น", "ถึงจุดรับน้ำมัน", "เวลาเข้าโรงจ่าย"]
+    now = datetime(2026, 12, 26, 18)
+    top, road, home = "โรงจ่าย ไทยออยล์/ ศรีราชา", "ตำบลแม่วะ อำเภอเถิน จังหวัดลำปาง", "ขนส่งฟรีตศรีราชา/ ชลบุรี"
+    row = lambda v, loc, km="11", plant="", since="", dep="", ent="", gps="26/12/2026, 17:58:00": ["x", gps, "13.1", "100.9", loc, v, km, "00:16", plant, "", since, dep, ent]  # noqa: E731
+    pos = D.parse_positions([head, row("1", top, plant=top, dep="26/12/2026, 16:20:00", ent="26/12/2026, 17:10:00"),
+                             row("2", road, "300", plant=top, dep="26/12/2026, 13:00:00", ent="26/12/2026, 14:30:00"),
+                             row("3", "ลานจอด ไทยออยล์/ ศรีราชา", dep="26/12/2026, 16:40:00"), row("4", home, "0", since="26/12/2026, 9:04:45"),
+                             row("5", road, "300", plant="โรงจ่าย คลังน้ำมันหนองแค/ สระบุรี", ent="26/12/2026, 9:47:00"),
+                             row("6", road, "300", gps="24/12/2026, 6:09:00"), row("7", road, "300", plant=top, ent="25/12/2026, 22:00:00"), row("8", top)], now)
+    for v, p in pos.items():
+        p.update(km=p["line"], here=["TOP SR"] if v in "138" else [])
+    pos["2"]["real"] = {"run": True, "stop": False, "since": "2026-12-26 17:55", "seen": True}
+    pos["5"]["real"] = {"run": False, "stop": True, "since": "2026-12-26 16:00", "seen": True}
+    pos["7"]["real"] = {"run": False, "stop": True, "since": "2026-12-26 14:26", "seen": False}
+    st = {v: (x["s"], x["at"], x["t"][-5:]) for v, p in pos.items() for x in [D.status(p, "TOP SR")]}
+    lp = "อ.เถิน จ.ลำปาง"
+    assert st == {"1": ("plant", "โรงจ่าย ไทยออยล์", ""), "2": ("run", lp, ""), "3": ("load", "ลานจอด ไทยออยล์", ""), "4": ("home", "ขนส่งฟรีตศรีราชา", "09:04"),
+                  "5": ("stop", lp, "16:00"), "6": ("old", lp, ""), "7": ("stop", lp, ""), "8": ("plant", "โรงจ่าย ไทยออยล์", "")}
+    assert D.status(None, "TOP SR")["s"] == "none" and D.status({**pos["4"], "real": {"run": True}}, "TOP SR")["s"] == "run"
+
+    def g(v, tl="2026-12-26 17:00", at=now, trip=1, since=now):
+        x = D.gate({"row": 1, "tload": tl, "org": "TOP SR"}, {"trip": trip, "pos": pos.get(v)}, at, since)
+        return x["s"], x["t"][-5:], x["x"], x["lv"]
+    assert g("1") == ("in", "17:10", "ไทยออยล์", "ok") and g("2") == ("done", "14:30", "ออกจากโรงจ่ายแล้ว", "ok")
+    assert g("1", trip=None) == ("in", "", "อาจเป็นเที่ยวก่อน", "") and g("8")[0] == "in"            # รถที่เพิ่งจัดให้ เวลาเข้าก่อนหน้าเป็นของเที่ยวก่อน
+    assert g("3") == ("wait", "16:40", "เลยเวลาโหลด 1:00 ชม.", "warn") and g("3", "2026-12-26 19:00") == ("wait", "16:40", "", "")
+    assert g("3", "2026-12-27 01:00", trip=None) == ("wait", "", "อาจเป็นเที่ยวก่อน", "")
+    assert g("4") == ("no", "", "เลยเวลาโหลด 1:00 ชม.", "warn") and g("4", "2026-12-27 01:00") == ("no", "", "", "")
+    assert g("5", "2026-12-26 19:00") == ("no", "", "ล่าสุดเข้า คลังน้ำมันหนองแค 09:47 (26/12)", "") and g("7", "2026-12-26 19:00") == ("no", "", "ล่าสุดเข้า 22:00 (25/12)", "")
+    assert g("6")[0] == g("9")[0] == g("4", "")[0] == "none"
+    # หลัง 21:00 ชีตล้างเวลา = ไม่ทราบ ไม่ใช่ "ยังไม่เข้า" / งานที่โหลดหลังจากนั้นยังดูได้
+    late = datetime(2026, 12, 26, 21, 30)
+    assert g("4", at=late)[:3] == ("none", "", "ชีตล้างเวลา 21:00 น.") and g("4", "2026-12-27 01:00", at=late)[0] == "no"
