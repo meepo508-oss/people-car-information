@@ -5345,7 +5345,7 @@ function bindTms() {
    ① ตารางปั๊ม (ปลายทางข้างบน / เบอร์รถรอจัดข้างล่าง)  ② ไฟล์ KM (1 Reference = 1 เที่ยว)  ③ จัดรถ
    ไฟล์ KM ~7 MB ใหญ่เกินที่เซิร์ฟเวอร์รับ (4.5 MB) จึงอ่านในเบราว์เซอร์ แล้วส่งเฉพาะช่องที่ใช้ */
 const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, base: {}, past: false, man: false, f: 'all', q: '', sel: null, list: [] };
-const DSP_BAND = { near: 'ใกล้', mid: 'กลาง', far: 'ไกล' };
+const DSP_BAND = { near: 'ใกล้', mid: 'กลาง', far: 'ไกล', xfar: 'ไกลมาก' };
 const dspChip = (b, t) => (b ? `<span class="dsp-b ${b}">${esc(t || DSP_BAND[b])}</span>` : '<span class="dsp-b none">?</span>');
 
 /** อ่าน .xlsx ในเบราว์เซอร์ (zip + inflate ของเบราว์เซอร์เอง) */
@@ -5461,7 +5461,7 @@ function dspSetup() {
     ${box(2, 'km', 'ไฟล์ KM', k, k && `${thDate(k.from)} – ${thDate(k.to)}`, k && `${tmsN(k.trips)} เที่ยว · ${tmsN(k.vehicles)} คัน${k.bad ? ` · ข้าม ${tmsN(k.bad)} แถวที่ไม่ครบ` : ''} · อัพ ${esc(atTxt(k.at))}`)}
     <button type="button" class="btn primary dsp-go" id="dspGo"${ready ? '' : ' disabled'}>${p && !p.open ? (DSP.R ? '🔄 ตรวจและแก้ใหม่' : '🔍 ตรวจและแก้ให้') : DSP.R ? '🔄 จัดใหม่ทั้งหมด' : '🚛 จัดรถให้'}</button></div>
     <details class="dsp-rule"><summary>ดูกฎที่ระบบใช้จัดรถ</summary><ul>
-      <li>กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401 ขึ้นไป และไม่ให้สายซ้ำติดกัน</li>
+      <li>กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401–600 · ไกลมาก 601 ขึ้นไป และไม่ให้สายซ้ำติดกัน · ไกลมากใช้กฎเดียวกับไกล และไกล-ไกลมากติดกันนับเป็นไกลซ้ำ</li>
       <li>ใส่รถให้ครบทุกเที่ยวก่อน แล้วเตือนเที่ยวที่ผิดกฎ เว้นว่างเฉพาะตอนรถไม่พอ</li>
       <li>ขับ 1 คน: เลี่ยงสายไกล ถ้ารถขับ 2 คนไม่พอ ให้ไปเที่ยวไกลที่ กม. น้อยสุดและขึ้นป้ายแดง · สลับใกล้-กลาง และคิดเวลาพัก ขับ 4 ชม. พัก 30 นาที ขับ 4 พัก 30 นาที ขับ 2 พัก 10 ชม. วนไป · ขับ 2 คน ขับต่อเนื่อง</li>
       <li>พัก 10 ชม. จอดที่ไหนก็นับ ดูจากแท็บ "บันทึกจอดรถ" ใน<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a>ที่จดทุก 5 นาที เฉพาะรถ Fleet SR คันที่ยังไม่มีข้อมูลจอดจริงใช้เวลาประมาณ กดที่เที่ยวเพื่อดูว่าใช้แบบไหน</li>
@@ -5560,7 +5560,7 @@ function dspRest(v) {
   return `${r.stop ? 'จอดอยู่' : r.run ? 'กำลังวิ่ง' : 'เพิ่งเริ่มจด'} ตั้งแต่ ${t(r.since)}<br>${L ? `ขับในรอบนี้ ${dspClock(r.used)} · ขับต่อเนื่อง ${dspClock(r.cont)}` : `ขับมาแล้วอย่างน้อย ${dspClock(r.used)}`}
     <br><small>${L ? `พักยาวล่าสุด ${t(L.from)} – ${L.to ? t(L.to) : 'ตอนนี้'} ที่ ${esc(L.loc.split('/')[0])}` : 'ยังไม่เคยเห็นจอดครบ 10 ชม. ตั้งแต่เริ่มจด จึงคิดเวลากลับแบบประมาณ'}<br>จาก GPS ล่าสุด ${dspHm(r.at)} น. เห็นว่ารถจอด ไม่รู้ว่าคนขับได้นอนไหม</small>`;
 }
-const dspHist = (v) => v.hist.slice(-3).reverse().map((h) => `<div>${dspChip(h.band)} ${esc(h.to)} ${tmsN(h.km)} กม. <small>${dspDm(h.d)}${h.v ? ` · ขับรถ ${esc(h.v)}` : ''}</small></div>`).join('') || 'ไม่มีประวัติ';
+const dspHist = (v) => v.hist.slice(-3).reverse().map((h) => `<div>${dspChip(h.kind)} ${esc(h.to)} ${tmsN(h.km)} กม. <small>${dspDm(h.d)}${h.v ? ` · ขับรถ ${esc(h.v)}` : ''}</small></div>`).join('') || 'ไม่มีประวัติ';
 function dspTel(name) {
   const k = String(name || '').replace(/\s/g, ''), m = S.boot && S.boot.people; if (!k || !m || m.col.PHONE == null) return '';
   const p = m.rows.find((x) => String(x.cells[m.col.NAME] || '').replace(/\s/g, '') === k); return p ? String(p.cells[m.col.PHONE] || '') : '';
@@ -5571,7 +5571,7 @@ const dspCar = (v) => {
   return `<dl>${d('ชื่อคนโหลด', v.n1 && esc(v.n1) + ld(v.k1) + tel(v.n1))}${d('ชื่อ-สกุล 2', v.n2 && esc(v.n2) + ld(v.k2) + tel(v.n2))}${d('ทะเบียน', esc(v.plate || ''))}
     ${d('ประเภท', [v.vtype && esc(v.vtype), `ขับ ${v.nd} คน`].filter(Boolean).join(' · '))}${d('ช่อง (ลิตร)', (v.vol || []).some((x) => x) ? `<div class="dsp-sl">${v.vol.map((x, i) => (x ? `<span>${i + 1}: ${tmsN(x)}</span>` : '')).join('')}</div>` : v.slots ? v.slots + ' ช่อง' : '')}
     ${d('ตอนนี้รถอยู่', dspWhere(v))}${d('กลับถึงฟลีต', v.pos && !v.pos.old && v.pos.km ? `${dspHm(v.pos.back)} น. ${dspDm(v.pos.back)}${v.pos.out ? `<br><small>น่าจะยังไปส่ง ${esc(v.pos.out)} อยู่</small>` : ''}` : '')}${d('เวลาขับ / พัก', dspRest(v))}${d('เวลาที่ตั้งให้รถ', v.tload ? `${dspHm(v.tload)} น. ${dspDm(v.tload)}` : '')}</dl>
-    <h4>ประวัติวิ่ง</h4><dl>${d('3 เที่ยวล่าสุด', dspHist(v))}${d('เดือนนี้', `${tmsN(v.monKm)} กม. ไป-กลับ<br><small>ใกล้ ${v.mon.near} · กลาง ${v.mon.mid} · ไกล ${v.mon.far} เที่ยว</small>`)}${(v.crew || []).map((c) => d(esc(c.n), `${tmsN(c.km)} กม. ไป-กลับ เดือนนี้<br><small>${c.trips} เที่ยว${c.v.length ? ` · รถ ${c.v.map(esc).join(', ')}` : ''}</small>`)).join('')}</dl>`;
+    <h4>ประวัติวิ่ง</h4><dl>${d('3 เที่ยวล่าสุด', dspHist(v))}${d('เดือนนี้', `${tmsN(v.monKm)} กม. ไป-กลับ<br><small>ใกล้ ${v.mon.near} · กลาง ${v.mon.mid} · ไกล ${v.mon.far} · ไกลมาก ${v.mon.xfar} เที่ยว</small>`)}${(v.crew || []).map((c) => d(esc(c.n), `${tmsN(c.km)} กม. ไป-กลับ เดือนนี้<br><small>${c.trips} เที่ยว${c.v.length ? ` · รถ ${c.v.map(esc).join(', ')}` : ''}</small>`)).join('')}</dl>`;
 };
 const dspTags = (r, c) => (c ? `<span class="dsp-t chg">เดิม ${esc(c.old.vno || 'ไม่มีรถ')} → ${esc(r.vno || 'ไม่มีรถ')}</span>` : '') + (r.w.filter((x) => x[2]).map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('') || (c ? '' : '<span class="dsp-t ok">✓ ผ่าน</span>'));
 function dspList() {
@@ -5587,8 +5587,8 @@ function dspList() {
       <td class="c no">${esc(r.seq)}</td><td class="c ld1"><b class="tm">${dspHm(r.tload)}</b><small>${dspDm(r.tload)}</small></td><td class="c ar">${dspArr(r)}</td><td class="c at">${dspHm(r.tpump)}<small>${dspDm(r.tpump)}</small></td>
       <td class="dst">${esc(r.raw).replace(/\+/g, '+<wbr>')}</td><td class="c vc">${r.vno ? `<b class="vn">${esc(r.vno)}</b>` : '<b class="vn late" title="ยังไม่มีรถ">–</b>'}</td>
       <td class="dv">${names(r).map(([n, k, j]) => `<div><span class="nm">${esc(n)}</span>${k ? ` <span class="dsp-ld" title="ช่อง พขร.${k}">${k}${j ? '' : ' โหลด'}</span>` : ''}</div>`).join('') || '-'}</td>
-      <td class="c kmc">${r.km ? `<b>${tmsN(Math.round(r.km))}</b><br>${dspChip(r.band)}` : `<input class="tms-code dsp-km" inputmode="numeric" placeholder="กม." aria-label="กม. ขาเดียว ${esc(r.raw)}">`}</td>
-      <td class="o2">${v ? `<div class="h3">${v.hist.slice(-3).reverse().map((h) => `<span title="${esc(`${dspDm(h.d)} ${h.to} ${Math.round(h.km)} กม.`)}">${dspChip(h.band)}</span>`).join('') || '-'}</div>` : '-'}</td>
+      <td class="c kmc">${r.km ? `<b>${tmsN(Math.round(r.km))}</b><br>${dspChip(r.kind)}` : `<input class="tms-code dsp-km" inputmode="numeric" placeholder="กม." aria-label="กม. ขาเดียว ${esc(r.raw)}">`}</td>
+      <td class="o2">${v ? `<div class="h3">${v.hist.slice(-3).reverse().map((h) => `<span title="${esc(`${dspDm(h.d)} ${h.to} ${Math.round(h.km)} กม.`)}">${dspChip(h.kind)}</span>`).join('') || '-'}</div>` : '-'}</td>
       <td class="c o1">${!p ? '-' : p.old ? '<small>พิกัดเก่า</small>' : p.km ? `${dspHm(p.back)}<small>${dspDm(p.back)}</small>` : 'อยู่ฟลีต'}</td>
       <td class="rs"><div class="dsp-tags">${dspTags(r, chg.get(r.row))}</div></td><td class="c op"><button type="button" class="dsp-open" aria-label="เปิดข้อมูล ${esc(r.raw)}">เปิดดู</button></td></tr>`;
   };
@@ -5604,16 +5604,16 @@ function dspDetail() {
   const way = !v || !a || a.s === 'none' ? '' : a.s === 'at' ? node(a.t ? dspHm(a.t) : 'ตอนนี้', a.t ? 'รถถึงจุดโหลด' : 'รถอยู่ที่จุดโหลด', a.t ? `${dspDm(a.t)} ${dspLate(a)}` : '', a.lv === 'bad' ? 'x' : '') + load + pump
     : node('ตอนนี้', v.pos.km ? esc(v.pos.loc.split('/')[0]) : 'อยู่ที่ฟลีต', v.pos.km ? `ห่างฟลีต ${tmsN(v.pos.km)} กม.` : '') + node('≈ ' + dspHm(a.t), a.s === 'home' ? 'ถึงจุดโหลดได้เร็วสุด' : 'รถถึงจุดโหลด', a.d > 0 ? `<span class="late">ช้า ${dspDur(a.d)}</span>` : `ก่อนเวลา ${dspDur(a.d)}`, a.lv === 'bad' ? 'x' : '') + load + pump;
   $('dspDw').innerHTML = `<div class="bar"><span>${esc(dspJob(r))}</span><button type="button" data-go="-1"${i > 0 ? '' : ' disabled'}>ก่อนหน้า</button><button type="button" data-go="1"${i > -1 && i < DSP.list.length - 1 ? '' : ' disabled'}>ถัดไป</button><button type="button" data-x>ปิด</button></div>
-    <div class="in" data-row="${r.row}"><h3>${esc(r.raw)}</h3><div>${r.km ? dspChip(r.band, `${DSP_BAND[r.band]} ${tmsN(Math.round(r.km))} กม.`) : dspChip('')} <small>ขาเดียว ถึงปั๊มที่ไกลสุด</small></div>
+    <div class="in" data-row="${r.row}"><h3>${esc(r.raw)}</h3><div>${r.km ? dspChip(r.kind, `${DSP_BAND[r.kind]} ${tmsN(Math.round(r.km))} กม.`) : dspChip('')} <small>ขาเดียว ถึงปั๊มที่ไกลสุด</small></div>
     ${c ? `<div class="msg chg"><b>เดิม ${esc(c.old.vno || 'ไม่มีรถ')} → ${esc(c.new.vno || 'ไม่มีรถ')}</b> ${c.why.map(esc).join(' · ')}</div>` : ''}
     ${lv === 'ok' ? '<div class="msg ok"><b>✓ ผ่าน</b> ไม่มีเรื่องต้องเช็ค</div>' : ''}${r.w.map((x) => `<div class="msg ${x[0]}">${x[2] ? `<b>${esc(x[2])}</b> ` : ''}${esc(x[1])}</div>`).join('')}
     ${way ? `<div class="way n${a.s === 'at' ? 3 : 4}">${way}</div><small>${esc(a.x)}</small>` : ''}
     <h4>งาน</h4><dl>${r.pick ? `<dt>จุดรับงาน</dt><dd>${esc(r.pick)}</dd>` : ''}<dt>เวลาถึงจุดโหลด</dt><dd>${dspDm(r.tload)} ${dspHm(r.tload)} น.</dd><dt>เวลาถึงปั๊ม</dt><dd>${dspDm(r.tpump)} ${dspHm(r.tpump)} น.</dd>
       <dt>ปั๊มที่ส่ง</dt><dd>${(r.parts || []).map((p, k) => `${k + 1}. ${esc(p.name)} <small>${p.km ? tmsN(p.km) + ' กม.' : 'ไม่รู้ กม.'}${p.how ? ` (${esc(p.how)})` : ''}</small>`).join('<br>')}</dd>
       <dt>กม. ที่ใช้จัด</dt><dd><input class="tms-code dsp-km" inputmode="numeric" value="${r.km || ''}" placeholder="กม." aria-label="กม. ขาเดียว"> <small>${r.how ? esc(r.how) : 'แก้ได้ถ้าไม่ตรง'}</small></dd></dl>
-    <h4>รถและคนขับ</h4><div class="car">${r.vno ? `<b>${esc(r.vno)}</b>` : ''}${r.fixed ? '<small>รถคันนี้อยู่ 2 เที่ยวในไฟล์ แก้ในไฟล์ก่อน</small>' : `<select class="dsp-v" aria-label="เปลี่ยนรถ"><option value="-">${r.vno ? 'เปลี่ยนรถ' : 'เลือกรถ'}</option>${free.map((x) => `<option value="${esc(x.vno)}">${esc(x.vno)} · ขับ ${x.nd}${x.hist.length ? ' · ล่าสุด' + (DSP_BAND[x.hist[x.hist.length - 1].band] || '?') : ''}${x.used ? '' : ' · ว่าง'}</option>`).join('')}${r.vno ? '<option value="">เอารถออก</option>' : ''}</select>`}</div>
+    <h4>รถและคนขับ</h4><div class="car">${r.vno ? `<b>${esc(r.vno)}</b>` : ''}${r.fixed ? '<small>รถคันนี้อยู่ 2 เที่ยวในไฟล์ แก้ในไฟล์ก่อน</small>' : `<select class="dsp-v" aria-label="เปลี่ยนรถ"><option value="-">${r.vno ? 'เปลี่ยนรถ' : 'เลือกรถ'}</option>${free.map((x) => `<option value="${esc(x.vno)}">${esc(x.vno)} · ขับ ${x.nd}${x.hist.length ? ' · ล่าสุด' + (DSP_BAND[x.hist[x.hist.length - 1].kind] || '?') : ''}${x.used ? '' : ' · ว่าง'}</option>`).join('')}${r.vno ? '<option value="">เอารถออก</option>' : ''}</select>`}</div>
     ${v ? dspCar(v) : ''}
-    ${r.fixed || (r.gone && !R.past) ? '' : `<h4>รถคันอื่นที่ไปแทนได้</h4>${r.alts.map((x) => { const o = V[x.vno], u = T[x.row]; return `<div class="alt"><b>${esc(x.vno)}</b><div>ขับ ${o.nd} คน${o.hist.length ? ` · ล่าสุดไป${DSP_BAND[o.hist[o.hist.length - 1].band] || '?'}` : ''}${o.tload ? ` · ตั้งไว้ ${dspHm(o.tload)}` : ''}${x.tags.length ? ` · <span class="tight">${x.tags.map(esc).join(', ')}</span>` : ''}<br><small>${u ? `ตอนนี้ได้งาน ${esc(dspJob(u))} ${esc(u.raw)} ถ้าเลือกจะสลับกัน` : 'ยังว่าง'}</small></div><button type="button" class="btn sm dsp-alt" data-v="${esc(x.vno)}">เลือก</button></div>`; }).join('') || '<p class="muted">ไม่มีรถที่ทันเวลาและถูกกฎ</p>'}`}</div>`;
+    ${r.fixed || (r.gone && !R.past) ? '' : `<h4>รถคันอื่นที่ไปแทนได้</h4>${r.alts.map((x) => { const o = V[x.vno], u = T[x.row]; return `<div class="alt"><b>${esc(x.vno)}</b><div>ขับ ${o.nd} คน${o.hist.length ? ` · ล่าสุดไป${DSP_BAND[o.hist[o.hist.length - 1].kind] || '?'}` : ''}${o.tload ? ` · ตั้งไว้ ${dspHm(o.tload)}` : ''}${x.tags.length ? ` · <span class="tight">${x.tags.map(esc).join(', ')}</span>` : ''}<br><small>${u ? `ตอนนี้ได้งาน ${esc(dspJob(u))} ${esc(u.raw)} ถ้าเลือกจะสลับกัน` : 'ยังว่าง'}</small></div><button type="button" class="btn sm dsp-alt" data-v="${esc(x.vno)}">เลือก</button></div>`; }).join('') || '<p class="muted">ไม่มีรถที่ทันเวลาและถูกกฎ</p>'}`}</div>`;
 }
 function dspOpenRow(id) {
   const dw = $('dspDw'), was = dw.open; DSP.sel = id; dspDetail(); $('dspList').querySelectorAll('tr.on').forEach((x) => x.classList.remove('on'));
@@ -5634,7 +5634,7 @@ function dspRender() {
   $('dspOut').innerHTML = `<div class="card dsp-res">
     <div class="tms-rh"><h3>ผลจัดรถ ${thDate(R.date)} รอบ ${esc(R.round)}</h3><button type="button" class="btn primary dsp-dlb" id="dspDl"${s.done ? '' : ' disabled'}>⬇ โหลดตารางปั๊ม (Excel)</button></div>
     <div class="dsp-tiles">${tile('all', `${s.done}/${s.trips}`, 'จัดแล้ว', 'ok')}${tile('bad', s.bad, 'ต้องแก้', s.bad ? 'bad' : '')}${tile('warn', s.warn, 'ควรเช็ค', s.warn ? 'warn' : '')}${R.file || chg ? tile('chg', chg, 'แก้จากเดิม', chg ? 'chg' : '') : ''}${moved || !R.file ? tile('move', moved, 'รถตั้งไว้เวลาอื่น', '') : ''}</div>
-    <div class="dsp-sum muted">ใกล้ ${s.band.near} · กลาง ${s.band.mid} · ไกล ${s.band.far} เที่ยว · ใกล้ซ้ำ ${s.repeat.near} · ไกลซ้ำ ${s.repeat.far} · รถเหลือ ${s.left} คัน</div>
+    <div class="dsp-sum muted">ใกล้ ${s.band.near} · กลาง ${s.band.mid} · ไกล ${s.band.far} · ไกลมาก ${s.band.xfar} เที่ยว · ใกล้ซ้ำ ${s.repeat.near} · ไกลซ้ำ ${s.repeat.far} · รถเหลือ ${s.left} คัน</div>
     <div class="dsp-ck"><b>แจ้งเตือน</b>${DSP_CHK.filter(([k]) => s.chk[k]).map(([k, l]) => `<button type="button" class="dsp-ckb dsp-t ${k === 'top' || k === 'solo' ? 'bad' : 'warn'}${DSP.f === k ? ' on' : ''}" data-f="${DSP.f === k ? 'all' : k}" aria-pressed="${DSP.f === k}">${l} ${s.chk[k]} เที่ยว</button>`).join('') || '<span class="muted">ไม่มีเรื่องลา รถไม่พร้อม บัตร TOP หรือเวลาพัก</span>'}</div>
     ${R.notes.length ? `<div class="tms-notes">${R.notes.map((x) => `<div>⚠️ ${esc(x)}</div>`).join('')}</div>` : ''}
     ${dspChanges(R)}

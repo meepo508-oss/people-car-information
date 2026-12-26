@@ -2126,6 +2126,12 @@ def dsp_setup(raw=None):
 def test_dispatch_rules(fake):
     from app import dispatch as D
     assert [D.band(x) for x in (None, 0, 1, 200, 201, 400, 401)] == ["", "", "near", "near", "mid", "mid", "far"]
+    # ไกล 401-600 / ไกลมาก 601+ (Got 2026-12-26 "เงื่อนไขยังเหมือนเดิม" = กฎเดียวกับไกล ไกล-ไกลมากติดกัน = ซ้ำ)
+    assert [D.kind(x) for x in (None, 200, 400, 401, 600, 601)] == ["", "near", "mid", "far", "far", "xfar"] and D.band(601) == "far"
+    for last, km in (([500], 650), ([650], 500), ([650], 650)):
+        assert "ไกลซ้ำ 2 รอบ" in [x[2] for x in D.pair(dsp_t(km), dsp_v(nd=2, last=last), True)[1]]
+    w = D.pair(dsp_t(650), dsp_v(vtype=D.SR_TYPE), True)[1]
+    assert ["bad", "ขับ 1 คน แต่เป็นสายไกลมาก (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"] in w and "ปั๊มศรีราชาไปไกล" in [x[2] for x in w]
     assert D.name_key("PTC-STA-บางซ้าย2(ถ.บางบัวทอง-ส") == "บางซ้าย2" and D.name_key("บจก.โชคดีออยล์จำกัด") == D.name_key("บริษัท โชคดี ออยล์ จำกัด")
     assert D.split_dest("วังน้อย+วังน้อย5(กม. 72) รอแก้ไขออเดอร์ 08.00 น.") == ["วังน้อย", "วังน้อย5(กม. 72)"]
     assert D.split_dest("บางปะกง3+บางปะกง  ด่วน 7ช่อง") == ["บางปะกง3", "บางปะกง"]
@@ -2149,6 +2155,10 @@ def test_dispatch_rules(fake):
     assert {x: r["vno"] for x, r in rows.items()} == {6: "902", 7: "903", 8: "901"}
     assert any("ขับ 1 คน ไปสายกลาง 300 กม." in x[1] for x in rows[8]["w"]) and all(x[0] == "info" for x in rows[7]["w"])
     assert R["sum"]["left"] == 1 and R["sum"]["bad"] == 0
+    X = D.build("Got", kms={"7": 700}, sh=DspSheet(), now=now)
+    x = {r["row"]: r for r in X["rows"]}
+    assert x[7]["kind"] == "xfar" and x[7]["vno"] == rows[7]["vno"] and X["sum"]["band"] == {"near": 1, "mid": 1, "far": 0, "xfar": 1}
+    assert R["sum"]["band"] == {"near": 1, "mid": 1, "far": 1, "xfar": 0} and all(h["kind"] == D.kind(h["km"]) for v in R["vehicles"] for h in v["hist"])
     # เลือกเอง: ขับ 1 ไปไกล = แดง / พิมพ์กม. เอง / กลับไม่ทัน = แดง
     R = D.build("Got", kms={"8": 90}, assign={"7": "901", "8": "904"}, sh=DspSheet(), now=now)
     rows = {r["row"]: r for r in R["rows"]}

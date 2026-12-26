@@ -6,7 +6,9 @@
 - ชีต "สถานะรถ real-time" แท็บ DATA : พิกัดรถ -> ระยะถนนสายหลักกลับฟลีตศรีราชา (เส้นทางรถบรรทุก) ÷ 40 กม./ชม.
 
 กฎ (Got 2026-12-24 เรียงตามความสำคัญ) กม. = ขาเดียว ของปั๊มที่ไกลสุดในเที่ยว
-1. ขับ 1 คน ไม่ไปสายไกลเด็ดขาด (จัดไม่ได้ = ปล่อยว่าง ขึ้นแดง) ไปสายกลางได้ เลือกเที่ยวที่กม. น้อยสุดก่อน
+   สาย: ใกล้ 1-200 / กลาง 201-400 / ไกล 401-600 / ไกลมาก 601+ (ไกลมากใช้กฎเดียวกับไกล และไกล-ไกลมากติดกัน = ซ้ำ)
+0. ใส่รถให้ครบทุกเที่ยวก่อน แล้วเตือน เว้นว่างเฉพาะตอนรถไม่พอ (Got 2026-12-26)
+1. ขับ 1 คน เลี่ยงสายไกล ถ้ารถขับ 2 คนไม่พอ = ไปเที่ยวไกลที่กม. น้อยสุด ขึ้นแดง (ปั๊มศรีราชาเป็นคันสุดท้าย) ไปสายกลางได้ เลือกเที่ยวที่กม. น้อยสุดก่อน
 2. กลับถึงฟลีต + 1 ชม. = ถึงจุดโหลด (Got 2026-12-26) ช้ากว่าเวลาโหลด = เตือนแดง
    ขับ 1 คน: ขับ 4 ชม. พัก 30 นาที / ขับ 4 พัก 30 / ขับ 2 พัก 10 ชม. วนไป ใช้คิดทั้งเวลากลับและเวลาถึงปั๊ม / ขับ 2 คน ขับต่อเนื่องได้
 3. ไม่ให้สายเดิมซ้ำติดกัน (ใกล้-ใกล้ / ไกล-ไกล) โดยเฉพาะ 3 รอบ
@@ -44,8 +46,9 @@ from .service import TZ, AppError, master_cfg, now_, read_master, str_
 from .sheets import Sheets, SheetsError
 from .tms import _fmt, _guard, _load, _pdt, _pump_header, _save, _t, archive_table, parse_when
 
-NEAR_MAX, MID_MAX = 200, 400            # กม.: ใกล้ 1-200 / กลาง 201-400 / ไกล 401+
-BAND_TH = {"near": "ใกล้", "mid": "กลาง", "far": "ไกล"}
+NEAR_MAX, MID_MAX, FAR_MAX = 200, 400, 600      # กม.: ใกล้ 1-200 / กลาง 201-400 / ไกล 401-600 / ไกลมาก 601+ (Got 2026-12-26)
+BAND_TH = {"near": "ใกล้", "mid": "กลาง", "far": "ไกล"}          # กลุ่มที่ใช้กับกฎ: ไกลมากใช้กฎเดียวกับไกลทุกข้อ ("เงื่อนไขยังเหมือนเดิม")
+KIND_TH = {**BAND_TH, "xfar": "ไกลมาก"}                          # สายที่แสดงให้คนดู
 # ไฟล์ KM ที่ส่งออกจาก SAP ตรงๆ ไม่มีช่อง "ต้นทาง" -> ดูจาก Transport Plan Pt (เทียบกับไฟล์ที่ทีมเติมต้นทางเอง 21,945 แถว ธ.ค. 2026)
 # 1133 / 1233 (Fleet SR) มีหลายต้นทางปนกัน จึงไม่ใช้เป็นระยะของปั๊ม
 ORG_TPP = {"1119": "TOP SR", "1219": "TOP SR", "1113": "คลังNK", "1213": "คลังNK"}
@@ -102,6 +105,10 @@ def _vno(v):
 
 def band(km):
     return "" if not km else "near" if km <= NEAR_MAX else "mid" if km <= MID_MAX else "far"
+
+
+def kind(km):
+    return "xfar" if km and km > FAR_MAX else band(km)
 
 
 # ===================== ชื่อปั๊ม -> กม. =====================
@@ -808,11 +815,11 @@ def pair(t, v, haspos):
     sr, low = v.get("vtype") == SR_TYPE, v.get("low")
     if sr and b == "far":
         c += C_SR_FAR
-        w.append(["warn", "รถปั๊มศรีราชา ไปสายไกล (ปกติไปใกล้-กลาง) เพราะรถคันอื่นไม่พอ", "ปั๊มศรีราชาไปไกล"])
+        w.append(["warn", f"รถปั๊มศรีราชา ไปสาย{KIND_TH[kind(t['km'])]} (ปกติไปใกล้-กลาง) เพราะรถคันอื่นไม่พอ", "ปั๊มศรีราชาไปไกล"])
     if v["nd"] <= 1:
         if b == "far":
             c += FORBID + int((t["km"] - MID_MAX) * C_FAR_KM)
-            w.append(["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"])
+            w.append(["bad", f"ขับ 1 คน แต่เป็นสาย{KIND_TH[kind(t['km'])]} (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"])
         elif b == "mid":
             # ปั๊มศรีราชาไปใกล้ได้ตลอด จึงให้คันอื่นไปกลางก่อน / ในสายกลางเอาเที่ยวที่กม. น้อยสุด
             # คันที่เพิ่งไปใกล้มา = ถึงคิวไปกลาง
@@ -1270,11 +1277,11 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
                 p["back"] = b
             work = (used, free)
         gap = parked([x["d"] for x in both], d, first)
-        veh.append({**v, "hist": [{k: x[k] for k in ("d", "t", "km", "band", "to", "ref")} | ({"v": x["v"]} if x["v"] != v["vno"] else {}) for x in both[-5:]],
+        veh.append({**v, "hist": [{k: x[k] for k in ("d", "t", "km", "band", "to", "ref")} | {"kind": kind(x["km"])} | ({"v": x["v"]} if x["v"] != v["vno"] else {}) for x in both[-5:]],
                     "all": both, "duty": work, "gap": gap, "away": gap >= PARKED_DAYS,
                     "crew": [{"n": n, "km": sum(x["km"] for x in y) * 2, "trips": len(y), "v": sorted({x["v"] for x in y})} for n in (v["n1"], v["n2"]) if n
                              for y in [[x for x in bywho.get(pkey(n), []) if x["d"][:7] == d[:7]]]] if bywho else [],
-                    "dayKm": sum(x["km"] for x in minem) / max(1, len({x["d"] for x in minem})), "monKm": sum(x["km"] for x in mon) * 2, "vtype": vtype.get(v["vno"], ""), "mon": {b: sum(1 for x in mon if x["band"] == b) for b in BAND_TH},
+                    "dayKm": sum(x["km"] for x in minem) / max(1, len({x["d"] for x in minem})), "monKm": sum(x["km"] for x in mon) * 2, "vtype": vtype.get(v["vno"], ""), "mon": {b: sum(1 for x in mon if kind(x["km"]) == b) for b in KIND_TH},
                     "pos": p and {**{k: x for k, x in p.items() if k not in ("at", "line")}, "back": _fmt(p["back"])}, "back": p["back"] if p and not p["old"] else None,
                     "today": [x["ref"] for x in today.get(v["vno"], [])]})
     for v in veh:                                 # รถที่ออกไปแล้ว พิกัดตอนนี้คือระหว่างทาง เอามาเช็คว่ากลับทันไม่ได้
@@ -1390,14 +1397,14 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         if not t["km"] and not v and not t["fixed"]:
             w.append(["warn", "ไม่รู้ กม. ของเที่ยวนี้", "ไม่รู้ กม."])
         rows.append({k: t[k] for k in ("row", "depot", "seq", "tload", "tpump", "raw", "km", "band", "how", "fixed", "hold", "old", "gone")} |
-                    {"file": bool(t["vno"]), "vno": t["vno"] if t["fixed"] else (v["vno"] if v else ""), "w": w, "n1": t["n1"], "n2": t["n2"],
+                    {"kind": kind(t["km"]), "file": bool(t["vno"]), "vno": t["vno"] if t["fixed"] else (v["vno"] if v else ""), "w": w, "n1": t["n1"], "n2": t["n2"],
                      "arr": arr, "pick": t["pick"], "parts": t["parts"], "alts": [] if t["fixed"] or (t["gone"] and not past) else spares(t, v, trips, got, pool, haspos, chk)})
     vout = [{k: v[k] for k in ("row", "vno", "tload", "n1", "n2", "nd", "k1", "k2", "vtype", "low", "slots", "vol", "plate", "hist", "monKm", "mon", "pos", "crew")} |
             {"used": v["vno"] in got.values(), "fixed": False, "chk": [] if v["vno"] in got.values() else chk.get(v)} for v in veh]
     lv = [("bad" if any(x[0] == "bad" for x in r["w"]) else "warn" if any(x[0] == "warn" for x in r["w"]) else "ok") for r in rows]
     summ = {"trips": len(rows), "done": sum(1 for r in rows if r["vno"]), "empty": sum(1 for r in rows if not r["vno"]),
             "left": sum(1 for v in vout if not v["used"] and not v["fixed"]), "bad": lv.count("bad"), "warn": lv.count("warn"),
-            "band": {b: sum(1 for r in rows if r["band"] == b) for b in BAND_TH}, "repeat": rep,
+            "band": {b: sum(1 for r in rows if r["kind"] == b) for b in KIND_TH}, "repeat": rep,
             "arr": {k: sum(1 for r in rows if r["arr"] and r["arr"]["s"] == k) for k in ("at", "go", "home")} |
             {"late": sum(1 for r in rows if r["arr"] and r["arr"]["s"] in ("go", "home") and r["arr"]["lv"] == "bad")},
             "chk": {k: sum(1 for r in rows if any(x[2].startswith(p) for x in r["w"])) for k, p in
