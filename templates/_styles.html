@@ -1042,6 +1042,8 @@ table.tms-t td.tms-msg{min-width:300px;max-width:460px}
 .dsp-t.warn{background:var(--warn-bg);color:color-mix(in srgb,var(--warn) 45%,var(--ink))}
 .dsp-t.chg{background:color-mix(in srgb,var(--accent) 16%,var(--surface));color:var(--ink)}
 .dsp-tile.chg b{color:var(--accent)}
+.dsp-ck{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:8px 0;font-size:15px}
+.dsp-ckb{border:1px solid transparent;font-family:inherit;font-size:14px;min-height:36px;padding:4px 12px;cursor:pointer} .dsp-ckb:hover{border-color:currentColor} .dsp-ckb.on{border-color:currentColor;box-shadow:0 0 0 1px currentColor}
 .dsp-chg{border:1px solid var(--accent);border-radius:12px;margin:14px 0 6px;overflow:hidden}
 .dsp-ch{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
 .dsp-ch h4{margin:0 auto 0 0;font-size:18px} .dsp-ch h4 span{font-size:14px;font-weight:400;color:var(--ink-2)}
@@ -1085,8 +1087,8 @@ table.tms-t td.tms-msg{min-width:300px;max-width:460px}
 .dsp-tb .tm{font-size:16px} .dsp-tb .vn{font-size:20px} .dsp-tb .dst{font-weight:600;overflow-wrap:break-word;min-width:150px} .dsp-tb .o1{white-space:nowrap}
 .dsp-tb .dv div,.dsp-tb .nm{white-space:nowrap} .dsp-tb .h3{display:flex;gap:3px} .dsp-tb .h3 .dsp-b{padding:1px 7px}
 .dsp-open{border:0;background:none;color:var(--accent);font:inherit;font-weight:600;cursor:pointer;min-height:40px;white-space:nowrap}
-@container (max-width:1270px){.dsp-tb .o2{display:none}}
-@container (max-width:1130px){.dsp-tb .o1,.dsp-tb .op,.dsp-tb th:last-child:empty{display:none} .dsp-tb th,.dsp-tb td{padding-inline:6px}}
+@container (max-width:1300px){.dsp-tb .o2{display:none}}
+@container (max-width:1165px){.dsp-tb .o1,.dsp-tb .op,.dsp-tb th:last-child:empty{display:none} .dsp-tb th,.dsp-tb td{padding-inline:6px}}
 @container (max-width:1000px){.dsp-tb{font-size:14px} .dsp-tb th,.dsp-tb td{padding-inline:5px} .dsp-tb th{font-size:13px} .dsp-tb .dst{min-width:120px} .dsp-tb .dv div{white-space:normal} .dsp-tb .vn{font-size:18px} .dsp-tb td small{font-size:12.5px}}
 #dspBd{position:fixed;inset:0;z-index:43;background:rgba(0,0,0,.28)} #dspBd[hidden]{display:none}
 #dspDw{position:fixed;inset:0 0 0 auto;z-index:44;border:0;padding:0;margin:0;width:min(560px,100%);height:100dvh;max-width:none;max-height:none;overflow:auto;background:var(--surface);color:var(--ink);box-shadow:-8px 0 32px rgba(0,0,0,.25);font-size:15px;line-height:1.5}
@@ -1113,7 +1115,7 @@ table.tms-t td.tms-msg{min-width:300px;max-width:460px}
   .dsp-tl input{flex:1 1 100%} .dsp-tl #dspFresh{margin-left:0}
   #dspDw .way,#dspDw .way.n3{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 0} #dspDw .way div:nth-child(2)::before{display:none} #dspDw dl,.dsp-lf dl{grid-template-columns:104px minmax(0,1fr)}
 }
-@container (max-width:850px){
+@container (max-width:890px){
   .dsp-tb,.dsp-tb tbody,.dsp-tb tr,.dsp-tb tr.dr,.dsp-tb td{display:block} .dsp-tb thead{display:none} .dsp-tb{border:0}
   .dsp-tb td,.dsp-tb tr[data-row] td:not(.dep){border:0;padding:0;background:none} .dsp-tb tr.bad{background:color-mix(in srgb,var(--bad-bg) 60%,var(--surface))}
   .dsp-tb tr.dr .dep{background:color-mix(in srgb,#22b8cf 24%,var(--surface));border-radius:8px;text-align:left;padding:5px 10px;margin-top:14px} .dsp-tb tr[data-row] .dep{display:none}

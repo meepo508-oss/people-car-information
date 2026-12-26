@@ -3,6 +3,7 @@
 รัน:  TEST_DATABASE_URL=postgresql://... pytest -q
 """
 import io
+import json
 import os
 from datetime import datetime, timedelta
 
@@ -2146,7 +2147,7 @@ def test_dispatch_rules(fake):
     assert [rows[x]["band"] for x in (6, 7, 8)] == ["near", "far", "mid"]
     # ไกล -> รถขับ 2 ที่เพิ่งไปสายกลาง (903 ไม่ใช่ 902 ที่เพิ่งไปไกล) / 901 ไปใกล้มา 2 รอบติด -> กลาง / 904 กลับไม่ทัน
     assert {x: r["vno"] for x, r in rows.items()} == {6: "902", 7: "903", 8: "901"}
-    assert any("ขับ 1 คน ไปสายกลาง 300 กม." in x[1] for x in rows[8]["w"]) and not rows[7]["w"]
+    assert any("ขับ 1 คน ไปสายกลาง 300 กม." in x[1] for x in rows[8]["w"]) and all(x[0] == "info" for x in rows[7]["w"])
     assert R["sum"]["left"] == 1 and R["sum"]["bad"] == 0
     # เลือกเอง: ขับ 1 ไปไกล = แดง / พิมพ์กม. เอง / กลับไม่ทัน = แดง
     R = D.build("Got", kms={"8": 90}, assign={"7": "901", "8": "904"}, sh=DspSheet(), now=now)
@@ -2166,6 +2167,80 @@ def dsp_v(vno="1", nd=1, last=(), **kw):
     return {"vno": vno, "nd": nd, "n1": "ก", "n2": "ข" if nd == 2 else "", "k1": 1, "k2": 2, "slots": 8, "rank": 0, "vtype": "ปั๊ม", "tload": "2026-12-25 01:00",
             "hist": [{"km": k, "band": D.band(k), "d": "2026-12-23", "t": "10:00", "to": "x"} for k in last],
             "pos": {"km": 0, "old": False}, "back": datetime(2026, 12, 24, 20), **kw}
+
+
+def test_dispatch_single_driver_rest():
+    """Got 2026-12-26: ขับ 1 คน ขับ 4 พัก 30 นาที ขับ 4 พัก 30 นาที ขับ 2 พัก 10 ชม. วนไป / 2 คนขับต่อเนื่อง"""
+    from app import dispatch as D
+    for h, used, total, pos in ((3, 0, 3, 3), (4, 0, 4, 4), (5, 0, 5.5, 5), (8, 0, 8.5, 8), (10, 0, 11, 10), (12, 0, 23, 2), (20, 0, 32, 10),
+                                (2, 3, 2.5, 5), (3, 8, 13, 1), (1, 10, 11, 1), (0, 5, 0, 5)):
+        assert D.drive(h, used) == (total, pos), (h, used)
+    now, x = datetime(2026, 12, 24, 12), {"d": "2026-12-24", "t": "02:00", "km": 200}
+    p = {"km": 120, "old": False, "back": datetime(2026, 12, 24, 15), "since": ""}
+    assert D.duty(p, x, now)[:2] == (datetime(2026, 12, 24, 15, 30), 10)                     # ไป-กลับ 10 ชม. เหลือ 3 ชม. = ขับมา 7 พักอีก 30 นาที
+    assert D.duty(p, {**x, "d": "2026-12-20"}, now)[:2] == (datetime(2026, 12, 24, 15), 3) and D.duty(p, None, now)[1] == 3
+    assert D.duty({**p, "km": 0, "back": now, "since": "24/12/2026, 11:00:00"}, x, now) == (now, 10, datetime(2026, 12, 24, 11))
+    assert D.duty(None, x, now) == (None, 10, datetime(2026, 12, 24, 13))
+    trip = {**x, "to": "x"}
+    assert D.outbound({**p, "line": 90}, [{**trip, "t": "09:00"}], now) == datetime(2026, 12, 24, 19)
+    assert D.outbound({**p, "line": 90}, [{**trip, "t": "09:00"}], now, True) == datetime(2026, 12, 24, 20)
+    # พักไม่พอ: เที่ยวก่อนขับมา 7.5 ชม. ได้พักแค่ 4 ชม. -> ต้องพัก 10 ชม. ระหว่างทาง
+    t = {**dsp_t(180), "tpump": "2026-12-25 09:00"}
+    tag = lambda **k: [q[2] for q in D.pair(t, dsp_v(last=[300], **k), True)[1] if q[2]]  # noqa: E731
+    free = lambda h: datetime(2026, 12, 25, 1) - timedelta(hours=h)  # noqa: E731
+    assert tag(duty=(7.5, free(4))) == ["พักไม่พอ"] and not tag(duty=(7.5, free(10))) and not tag(duty=(0, free(4))) and not tag(nd=2, duty=(7.5, free(4)))
+
+
+def test_dispatch_person_history_parked_and_early(fake):
+    """กม. นับตามคน / จอดนาน = จัดตามปกติ / ซ้ำสายจำเป็น: ถึงเร็วได้โหลดเร็ว (Got 2026-12-26)"""
+    from app import dispatch as D
+    assert D.crew_names("นายก หนึ่ง/นางสาว ข  สอง") == ["ก หนึ่ง", "ข สอง"] and D.pkey("นาย ก หนึ่ง") == D.pkey("ก  หนึ่ง") == "กหนึ่ง" and D.crew_names("") == []
+    dsp_setup()
+    # 901 เพิ่งไปใกล้ แต่ ก หนึ่ง ไปขับ 950 สายกลางมาหลังจากนั้น = เที่ยวล่าสุดของเขาคือกลาง
+    rows = [[*r, i] for i, r in enumerate(DSP_KM)] + [["R9", "950", "2026-12-23", "10:00", "300", "", "PTC-STA-กลางหนึ่ง3", "1219", 8]]
+    st = D.upload_km("Got", "KM.xlsx", rows, ["", "", "", "", "", "", "", "", "นายก หนึ่ง/นายอื่น คน"])
+    assert st["km"]["trips"] == 6
+    R = D.build("Got", assign={"6": "901"}, sh=DspSheet(), now=datetime(2026, 12, 24, 19), road=lambda p: [None] * len(p))
+    v = {x["vno"]: x for x in R["vehicles"]}
+    assert v["901"]["hist"][-1]["v"] == "950" and v["901"]["hist"][-1]["band"] == "mid" and "v" not in v["901"]["hist"][0]
+    assert v["901"]["crew"] == [{"n": "ก หนึ่ง", "km": 600, "trips": 1, "v": ["950"]}]
+    assert not any("ใกล้ซ้ำ" in x[2] for x in R["rows"][0]["w"])
+    d = "2026-12-25"
+    assert D.parked(["2026-12-24", "2026-12-20", "2026-12-17", "2026-12-12"], d, "2026-12-01") == 4 and D.parked(["2026-12-24"], d, "2026-12-01") == 13
+    assert D.parked(["2026-12-24"], d, "2026-12-22") == 2 and D.parked(["2026-12-10"], d, "2026-12-01") == 14
+    # ใกล้ซ้ำทั้งคู่: คันที่ถึง 15:00 ได้โหลด 23:00 / คันที่ถึง 22:00 ได้โหลด 06:00 แม้ตั้งเวลาไว้สลับกัน
+    t = [dsp_t(150, "2026-12-24 23:00"), dsp_t(150, "2026-12-25 06:00")]
+    a = dsp_v("1", 2, [150], tload="2026-12-25 06:00", back=datetime(2026, 12, 24, 13), pos={"km": 5, "old": False})
+    b = dsp_v("2", 2, [150], tload="2026-12-24 23:00", back=datetime(2026, 12, 24, 20), pos={"km": 5, "old": False})
+    assert D.assign_min([[D.pair(x, y, True)[0] for y in (a, b)] for x in t]) == [0, 1]
+
+
+def test_dispatch_checks_warn_only(fake):
+    """ลา/หยุด รถไม่พร้อม บัตร TOP ทำงานติดกัน = เตือนอย่างเดียว"""
+    from app import dispatch as D
+    dsp_setup()
+    now = datetime(2026, 12, 24, 19)
+    R0 = D.build("Got", sh=DspSheet(), now=now, road=lambda p: [None] * len(p))
+    cfg = service.master_cfg("people")[0]
+    for i, (n, top) in enumerate((("นายก หนึ่ง", "24/12/2026"), ("ข หนึ่ง", "10/01/2570"), ("ข สอง", ""), ("ค หนึ่ง", "31/12/2027"), ("ค สอง", "มี"))):
+        c = [""] * cfg["LAST_COL"]
+        c[cfg["COL"]["NAME"] - 1], c[cfg["COL"]["CODE"] - 1], c[cfg["CARD_FROM"] - 1] = n, f"P{i}", top
+        db.execute("insert into master_rows (kind, row_no, key, cells) values ('people', %s, %s, %s)", (900 + i, f"P{i}", json.dumps(c)))
+    c = [""] * service.master_cfg("vehicles")[0]["LAST_COL"]
+    c[service.master_cfg("vehicles")[0]["COL"]["VNO"] - 1], c[service.master_cfg("vehicles")[0]["CARD_FROM"] - 1] = "0902", "01/01/2026"
+    db.execute("insert into master_rows (kind, row_no, key, cells) values ('vehicles', 900, '0902', %s)", (json.dumps(c),))
+    db.execute("insert into attendance (date, key, status) values ('2026-12-25', 'P0', 'SL')")
+    for i in range(1, 31):
+        db.execute("insert into attendance (date, key, status) values (%s, 'P3', %s)", ((datetime(2026, 12, 25) - timedelta(days=i)).strftime("%Y-%m-%d"), "WH" if i == 5 else "W"))
+    db.execute("insert into vehicle_log (date, key, status, tstatus) values ('2026-12-24', '903', 'ปฏิบัติงาน', 'ซ่อม'), ('2026-12-10', '901', 'CM', '')")
+    R = D.build("Got", sh=DspSheet(), now=now, road=lambda p: [None] * len(p))
+    assert [r["vno"] for r in R["rows"]] == [r["vno"] for r in R0["rows"]] == ["902", "903", "901"]
+    g = {r["vno"]: [(x[0], x[2]) for x in r["w"] if x[0] != "info"] for r in R["rows"]}
+    assert ("warn", "พักไม่พอ") in g["901"]                        # 300 กม. = ขับ 7:30 + พัก 0:30 แต่ไฟล์ให้ 5 ชม.
+    assert ("warn", "พขร. SL") in g["901"] and ("bad", "บัตร TOP หมด") in g["901"] and not any("รถไม่พร้อม" in x[1] for x in g["901"])       # บันทึกเก่าเกิน 3 วัน
+    assert ("warn", "บัตร TOP เหลือ 16 วัน") in g["902"] and ("bad", "บัตร TOP หมด") in g["902"]
+    assert ("warn", "ทำงาน 30 วันติด") in g["903"] and ("warn", "รถไม่พร้อม (CM)") in g["903"]
+    assert R["sum"]["chk"] == {"leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1}
 
 
 def dsp_t(km, at="2026-12-25 01:00"):
@@ -2195,8 +2270,9 @@ def test_dispatch_pair_costs():
     # คนโหลด + เวลา
     assert "คนโหลดว่าง" in msg(dsp_t(100), dsp_v(n1="", n2="ข")) and "เหมือนกัน" in msg(dsp_t(100), dsp_v(k1=2))
     late = dsp_v(back=datetime(2026, 12, 25, 2, 30), pos={"km": 180, "old": False})
-    assert "ไม่ทันเวลาโหลด" in msg(dsp_t(100), late) and "1:30" in msg(dsp_t(100), late)
-    assert "เฉียดเวลา" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 25, 0, 30)})
+    assert "ไม่ทันเวลาโหลด" in msg(dsp_t(100), late) and "ช้าไป 3:30" in msg(dsp_t(100), late)              # กลับ 2:30 + 2 ชม.
+    assert "เฉียดเวลา" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 24, 22, 45)}) and not msg(dsp_t(100), {**late, "back": datetime(2026, 12, 24, 22, 30)})
+    assert "ช้ากว่าเวลาโหลด 0:15" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 24, 23, 15)}) and "ไม่ทัน" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 24, 23, 16)})
 
 
 def test_dispatch_archive(fake, monkeypatch):
@@ -2239,7 +2315,7 @@ def test_dispatch_low_sr_only_if_running():
 
 def test_dispatch_move_reasons(fake):
     D = dsp_setup()
-    R = D.build("Got", assign={"6": "904", "7": "902", "8": "903"}, sh=DspSheet(), now=datetime(2026, 12, 24, 20))
+    R = D.build("Got", assign={"6": "904", "7": "902", "8": "903"}, sh=DspSheet(), now=datetime(2026, 12, 24, 19))
     m = {x["vno"]: x for x in R["moves"]}
     assert set(m) == {"902", "903"} and (m["903"]["from"][-5:], m["903"]["to"][-5:], m["903"]["early"]) == ("17:00", "01:00", True)
     assert "งาน 17:00 ให้คันที่เหมาะกว่าไปแล้ว" in m["903"]["why"] and "ทันโหลด" in m["903"]["why"]
@@ -2317,8 +2393,8 @@ def test_dispatch_arrive_at_load_point():
     assert asked == [("TOP SR", 6)] and pos["1"]["here"] == ["TOP SR"] and pos["2"]["leg"] == {"TOP SR": 30}
     old = datetime(2026, 12, 20)
 
-    def a(v, at="2026-12-25 01:00", trip=1, live=True, since=old, **kw):
-        x = D.arrive({"row": 1, "tload": at, "org": "TOP SR"}, {"trip": trip, "pos": {**pos[v], **kw} if v in pos else None}, now, live, since)
+    def a(v, at="2026-12-25 01:00", trip=1, live=True, since=old, stop="", **kw):
+        x = D.arrive({"row": 1, "tload": at, "org": "TOP SR"}, {"trip": trip, "pos": {**pos[v], "since": stop, **kw} if v in pos else None}, now, live, since)
         return x["s"], x["t"][-5:], x["d"], x["lv"]
     assert a("1") == ("at", "01:40", 40, "bad") and a("1", "2026-12-25 09:00") == ("at", "01:40", -440, "ok")
     assert a("1", trip=None, since=now) == ("at", "", None, "ok")                            # รถที่เพิ่งจัดให้: เวลาเข้าคลังเป็นของเที่ยวก่อน
@@ -2328,8 +2404,10 @@ def test_dispatch_arrive_at_load_point():
     assert a("7", "2026-12-25 09:00") == ("home", "03:30", -330, "ok")                       # แวะลานจอดแล้วกลับมาก่อนเวลาโหลด
     assert a("2", "2026-12-25 09:00") == ("home", "03:30", -330, "ok") and a("2", "2026-12-25 03:40") == ("home", "03:30", -10, "warn")
     assert a("2") == ("home", "03:30", 150, "bad")
-    assert a("3", "2026-12-25 05:00") == ("go", "06:30", 90, "bad") and a("3")[0] == "none"   # 140 กม. ÷ 40 = 3:30
-    assert a("3", "2026-12-25 08:50", out="x", back="2026-12-25 08:00") == ("go", "08:30", -20, "warn")
+    assert a("3", "2026-12-25 05:00") == ("go", "08:00", 180, "bad") and a("3")[0] == "none"   # กลับฟลีต 120 กม. ÷ 40 = 06:00 + 2 ชม.
+    assert a("3", "2026-12-25 10:20", out="x", back="2026-12-25 08:00") == ("go", "10:00", -20, "warn")
+    assert a("2", "2026-12-25 09:00", stop="25/12/2026, 02:30:00")[1] == "04:30" and a("2", "2026-12-25 09:00", stop="24/12/2026, 9:00:00")[1] == "03:30"   # เพิ่งจอด = + 2 ชม.
+    assert a("3", "2026-12-25 09:00", km=15, eta={"TOP SR": "2026-12-25 03:10"}, back="2026-12-25 03:22")[1] == "03:10"      # ใกล้จุดโหลดแล้ว
     assert a("4", "2026-12-25 09:00")[0] == a("9")[0] == a("2", "")[0] == a("2", live=False)[0] == "none"
     # แผนที่: รถบรรทุกก่อน ที่เหลือถนนรถยนต์ / ล่มทั้งคู่ = None ไม่ล้ม
     D._load_km.clear()
@@ -2423,7 +2501,7 @@ def dsp_arranged(assign, **kw):
 def test_dispatch_fixes_arranged_file(fake):
     """ไฟล์ที่ใส่รถมาแล้ว: แก้เฉพาะเที่ยวที่ผิดกฎ บอก เดิม -> ใหม่ (Got 2026-12-25)"""
     D = dsp_setup(dsp_arranged({6: 902, 7: 901, 8: 903}))        # 901 ขับ 1 คน ไปสายไกล = ผิด
-    now = datetime(2026, 12, 24, 20)
+    now = datetime(2026, 12, 24, 19)
     R = D.build("Got", sh=DspSheet(), now=now)
     rows = {r["row"]: r for r in R["rows"]}
     assert R["file"] == 3 and R["sum"]["bad"] == 0 and rows[7]["old"] == "901" and rows[7]["vno"] in ("902", "903")

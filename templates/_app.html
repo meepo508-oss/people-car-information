@@ -5374,7 +5374,7 @@ async function dspZip(file) {
 }
 const dspUnesc = (s) => (s.includes('&') ? s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, h) => String.fromCodePoint(+h)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&') : s);
 const dspTexts = (x) => { let s = ''; const re = /<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g; let m; while ((m = re.exec(x))) s += m[1] || ''; return dspUnesc(s); };
-const DSP_KMCOL = { ref: 'reference', vno: 'เบอร์รถ', desc: 'vehicledescription', day: 'schedulingend', dist: 'distance', run: 'กิโลวิ่ง', ship: 'shiptoname', org: 'ต้นทาง', tpp: 'transportplanpt', at: 'actualloadstart(time)', pt: 'plannedloadstart(time)' };
+const DSP_KMCOL = { ref: 'reference', vno: 'เบอร์รถ', desc: 'vehicledescription', day: 'schedulingend', dist: 'distance', run: 'กิโลวิ่ง', ship: 'shiptoname', org: 'ต้นทาง', tpp: 'transportplanpt', who: 'drivername', at: 'actualloadstart(time)', pt: 'plannedloadstart(time)' };
 function dspDay(v) {
   if (v === '' || v == null) return '';
   if (/^\d+(\.\d+)?$/.test(v)) return +v > 30000 && +v < 80000 ? new Date(Math.floor(+v - 25569 + 1e-6) * 864e5).toISOString().slice(0, 10) : '';
@@ -5386,7 +5386,7 @@ function dspTime(v) {
   if (/^\d+(\.\d+)?(E-?\d+)?$/i.test(v || '')) { const m = Math.min(1439, Math.floor((+v % 1) * 1440 + 1e-6)); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
   const m = /(\d{1,2}):(\d\d)/.exec(v || ''); return m ? m[1].padStart(2, '0') + ':' + m[2] : '';
 }
-/** -> { rows: [[ref, เบอร์รถ, วัน, เวลา, Distance, กิโลวิ่ง, ลำดับชื่อ, ต้นทาง]], names: [...] } แถวซ้ำ (คนละสินค้า) รวมเป็นแถวเดียว */
+/** -> { rows: [[ref, เบอร์รถ, วัน, เวลา, Distance, กิโลวิ่ง, ลำดับชื่อ, ต้นทาง, ลำดับชื่อ พขร.]], names: [...] } แถวซ้ำ (คนละสินค้า) รวมเป็นแถวเดียว */
 async function dspReadKm(file) {
   const z = await dspZip(file);
   const ss = [], sx = await z.text('xl/sharedStrings.xml');
@@ -5410,6 +5410,7 @@ async function dspReadKm(file) {
       }
       return out;
     };
+    const nm = (v) => { if (!nix.has(v)) { nix.set(v, names.length); names.push(v); } return nix.get(v); };
     const onRow = (x) => {
       n++;
       const c = cells(x);
@@ -5423,8 +5424,7 @@ async function dspReadKm(file) {
       const g = (k) => String(col[k] === undefined || c[col[k]] === undefined ? '' : c[col[k]]).trim();
       const ref = g('ref'), day = dspDay(g('day')), vno = g('vno') || (/T0*(\d+)/.exec(g('desc')) || [])[1] || '';
       if (!ref) return;
-      const ship = g('ship'); if (!nix.has(ship)) { nix.set(ship, names.length); names.push(ship); }
-      const row = [ref, vno, day, dspTime(g('at') || g('pt')), g('dist'), g('run'), nix.get(ship), g('org') || g('tpp')];
+      const row = [ref, vno, day, dspTime(g('at') || g('pt')), g('dist'), g('run'), nm(g('ship')), g('org') || g('tpp'), nm(g('who'))];
       const key = row.join('|'); if (!rows.has(key)) rows.set(key, row);
     };
     for (;;) {
@@ -5462,9 +5462,12 @@ function dspSetup() {
     <button type="button" class="btn primary dsp-go" id="dspGo"${ready ? '' : ' disabled'}>${p && !p.open ? (DSP.R ? '🔄 ตรวจและแก้ใหม่' : '🔍 ตรวจและแก้ให้') : DSP.R ? '🔄 จัดใหม่ทั้งหมด' : '🚛 จัดรถให้'}</button></div>
     <details class="dsp-rule"><summary>ดูกฎที่ระบบใช้จัดรถ</summary><ul>
       <li>กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401 ขึ้นไป และไม่ให้สายซ้ำติดกัน</li>
-      <li>ขับ 1 คน: ไม่ไปสายไกล สลับใกล้-กลาง · ปั๊มศรีราชาไปใกล้ได้ตลอด แต่สลับระยะสั้น-ยาว</li>
+      <li>ขับ 1 คน: ไม่ไปสายไกล สลับใกล้-กลาง และคิดเวลาพัก ขับ 4 ชม. พัก 30 นาที ขับ 4 พัก 30 นาที ขับ 2 พัก 10 ชม. วนไป · ขับ 2 คน ขับต่อเนื่อง</li>
+      <li>ปั๊มศรีราชาไปใกล้ได้ตลอด แต่สลับระยะสั้น-ยาว · จำเป็นต้องซ้ำสายจริงๆ รถที่ถึงเร็วได้งานโหลดเร็ว</li>
+      <li>ประวัติและ กม. นับตาม พขร. ด้วย รวมเที่ยวที่ไปขับคันอื่น · รถที่จอดนานแล้วกลับมาวิ่ง จัดตามปกติ</li>
+      <li>แจ้งเตือนอย่างเดียว ไม่เปลี่ยนรถให้: พขร. ลา/หยุด · รถไม่พร้อม · บัตร TOP หมดหรือเหลือไม่เกิน 30 วัน (งานโหลดไทยออยล์) · ทำงานติดกัน 28 วันขึ้นไป</li>
       <li>เวลาโหลดของปลายทางไม่เปลี่ยน ระบบเลือกรถที่ตั้งเวลาไว้ใกล้ที่สุด หรือกลับมาใกล้ฟลีตที่สุด</li>
-      <li>เวลากลับ = ถนนสายหลักของรถบรรทุก ÷ 40 กม./ชม. ใช้พิกัดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></li>
+      <li>ถึงจุดโหลด = กลับถึงฟลีต + 2 ชม. · เวลากลับ = ถนนสายหลักของรถบรรทุก ÷ 40 กม./ชม. ใช้พิกัดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></li>
       <li>ไฟล์ที่ใส่รถมาแล้ว: ตรวจตามกฎเดียวกัน แก้เฉพาะเที่ยวที่ผิดกฎโดยสลับทีละคู่ และบอก เดิม → ใหม่ เที่ยวที่เลยเวลาโหลดแล้วไม่แก้</li>
       <li>ไฟล์ KM อัพเฉพาะวันใหม่ก็ได้ ระบบจำเที่ยวเก่าไว้ 60 วัน เพื่อเช็คสายซ้ำ</li>
       ${s.storeUrl ? `<li>ไฟล์ที่อัพเก็บไว้ใน<a class="lnk" href="${esc(s.storeUrl)}" target="_blank" rel="noopener">ชีต TMS ↗</a> อัพใหม่ = แทนไฟล์เก่าในชีต</li>` : ''}</ul></details>`;
@@ -5529,6 +5532,7 @@ function dspBack(g) {
   return dspBuild(a);
 }
 /* ---------- ตารางผลจัดรถ (Got 2026-12-26 "เอาตารางแบบนี้"): เรียงตามไฟล์ตารางปั๊ม กดแถว = ข้อมูลเต็ม ---------- */
+const DSP_CHK = [['leave', 'พขร. ลา/หยุด', 'พขร. '], ['car', 'รถไม่พร้อม', 'รถไม่พร้อม'], ['top', 'บัตร TOP หมด', 'บัตร TOP หมด'], ['soon', 'บัตร TOP ใกล้หมด', 'บัตร TOP เหลือ'], ['rest', 'พักไม่พอ', 'พักไม่พอ'], ['run', 'ทำงาน 28 วันติดขึ้นไป', 'ทำงาน ']];
 const dspLv = (r) => (r.w.some((x) => x[0] === 'bad') ? 'bad' : r.w.some((x) => x[0] === 'warn') ? 'warn' : 'ok');
 const dspDm = (t) => (t ? `${+t.slice(8, 10)}/${+t.slice(5, 7)}` : '');
 const dspDur = (m) => { m = Math.abs(m); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} ชม.`; };
@@ -5545,7 +5549,7 @@ function dspArr(r) {
   return `<b class="tm ${c}">≈ ${dspHm(a.t)}</b><small>${a.s === 'home' ? 'ยังอยู่ฟลีต' : 'กำลังมา'}${dspDm(a.t) !== dspDm(r.tload) ? ' ' + dspDm(a.t) : ''}</small>${late}`;
 }
 const dspWhere = (v) => (!v.pos ? 'ไม่มีพิกัด' : v.pos.old ? `พิกัดเก่า (${esc(v.pos.gps || '-')}) ใช้ไม่ได้` : v.pos.km ? `${esc(v.pos.loc)}<br><small>ห่างฟลีต ${tmsN(v.pos.km)} กม.</small>` : 'อยู่ที่ฟลีต');
-const dspHist = (v) => v.hist.slice(-3).reverse().map((h) => `<div>${dspChip(h.band)} ${esc(h.to)} ${tmsN(h.km)} กม. <small>${dspDm(h.d)}</small></div>`).join('') || 'ไม่มีประวัติ';
+const dspHist = (v) => v.hist.slice(-3).reverse().map((h) => `<div>${dspChip(h.band)} ${esc(h.to)} ${tmsN(h.km)} กม. <small>${dspDm(h.d)}${h.v ? ` · ขับรถ ${esc(h.v)}` : ''}</small></div>`).join('') || 'ไม่มีประวัติ';
 function dspTel(name) {
   const k = String(name || '').replace(/\s/g, ''), m = S.boot && S.boot.people; if (!k || !m || m.col.PHONE == null) return '';
   const p = m.rows.find((x) => String(x.cells[m.col.NAME] || '').replace(/\s/g, '') === k); return p ? String(p.cells[m.col.PHONE] || '') : '';
@@ -5556,12 +5560,12 @@ const dspCar = (v) => {
   return `<dl>${d('ชื่อคนโหลด', v.n1 && esc(v.n1) + ld(v.k1) + tel(v.n1))}${d('ชื่อ-สกุล 2', v.n2 && esc(v.n2) + ld(v.k2) + tel(v.n2))}${d('ทะเบียน', esc(v.plate || ''))}
     ${d('ประเภท', [v.vtype && esc(v.vtype), `ขับ ${v.nd} คน`].filter(Boolean).join(' · '))}${d('ช่อง (ลิตร)', (v.vol || []).some((x) => x) ? `<div class="dsp-sl">${v.vol.map((x, i) => (x ? `<span>${i + 1}: ${tmsN(x)}</span>` : '')).join('')}</div>` : v.slots ? v.slots + ' ช่อง' : '')}
     ${d('ตอนนี้รถอยู่', dspWhere(v))}${d('กลับถึงฟลีต', v.pos && !v.pos.old && v.pos.km ? `${dspHm(v.pos.back)} น. ${dspDm(v.pos.back)}${v.pos.out ? `<br><small>น่าจะยังไปส่ง ${esc(v.pos.out)} อยู่</small>` : ''}` : '')}${d('เวลาที่ตั้งให้รถ', v.tload ? `${dspHm(v.tload)} น. ${dspDm(v.tload)}` : '')}</dl>
-    <h4>ประวัติวิ่ง</h4><dl>${d('3 เที่ยวล่าสุด', dspHist(v))}${d('เดือนนี้', `${tmsN(v.monKm)} กม. ไป-กลับ<br><small>ใกล้ ${v.mon.near} · กลาง ${v.mon.mid} · ไกล ${v.mon.far} เที่ยว</small>`)}</dl>`;
+    <h4>ประวัติวิ่ง</h4><dl>${d('3 เที่ยวล่าสุด', dspHist(v))}${d('เดือนนี้', `${tmsN(v.monKm)} กม. ไป-กลับ<br><small>ใกล้ ${v.mon.near} · กลาง ${v.mon.mid} · ไกล ${v.mon.far} เที่ยว</small>`)}${(v.crew || []).map((c) => d(esc(c.n), `${tmsN(c.km)} กม. ไป-กลับ เดือนนี้<br><small>${c.trips} เที่ยว${c.v.length ? ` · รถ ${c.v.map(esc).join(', ')}` : ''}</small>`)).join('')}</dl>`;
 };
 const dspTags = (r, c) => (c ? `<span class="dsp-t chg">เดิม ${esc(c.old.vno || 'ไม่มีรถ')} → ${esc(r.vno || 'ไม่มีรถ')}</span>` : '') + (r.w.filter((x) => x[2]).map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('') || (c ? '' : '<span class="dsp-t ok">✓ ผ่าน</span>'));
 function dspList() {
   const R = DSP.R, V = dspV(), moved = new Set(R.moves.map((m) => m.row)), chg = new Map((R.changes || []).map((c) => [c.row, c])), q = DSP.q.trim().toLowerCase();
-  const show = { bad: (r) => dspLv(r) === 'bad', warn: (r) => dspLv(r) === 'warn', move: (r) => moved.has(r.row), chg: (r) => chg.has(r.row) }[DSP.f] || (() => true);
+  const show = { bad: (r) => dspLv(r) === 'bad', warn: (r) => dspLv(r) === 'warn', move: (r) => moved.has(r.row), ...Object.fromEntries(DSP_CHK.map(([k, , p]) => [k, (r) => r.w.some((x) => x[2].startsWith(p))])), chg: (r) => chg.has(r.row) }[DSP.f] || (() => true);
   const names = (r) => { const v = V[r.vno]; return (v ? [[v.n1, v.k1], [v.n2, v.k2]] : [[r.n1], [r.n2]]).map((x, i) => [...x, i]).filter((x) => x[0]); };
   const L = DSP.list = R.rows.filter(show).filter((r) => !q || [r.raw, r.vno, r.depot, ...names(r).map((x) => x[0])].join(' ').toLowerCase().includes(q));
   const run = []; L.forEach((r, i) => { if (i && L[i - 1].depot === r.depot) run[run.length - 1]++; else run.push(1); });
@@ -5620,13 +5624,14 @@ function dspRender() {
     <div class="tms-rh"><h3>ผลจัดรถ ${thDate(R.date)} รอบ ${esc(R.round)}</h3><button type="button" class="btn primary dsp-dlb" id="dspDl"${s.done ? '' : ' disabled'}>⬇ โหลดตารางปั๊ม (Excel)</button></div>
     <div class="dsp-tiles">${tile('all', `${s.done}/${s.trips}`, 'จัดแล้ว', 'ok')}${tile('bad', s.bad, 'ต้องแก้', s.bad ? 'bad' : '')}${tile('warn', s.warn, 'ควรเช็ค', s.warn ? 'warn' : '')}${R.file || chg ? tile('chg', chg, 'แก้จากเดิม', chg ? 'chg' : '') : ''}${moved || !R.file ? tile('move', moved, 'รถตั้งไว้เวลาอื่น', '') : ''}</div>
     <div class="dsp-sum muted">ใกล้ ${s.band.near} · กลาง ${s.band.mid} · ไกล ${s.band.far} เที่ยว · ใกล้ซ้ำ ${s.repeat.near} · ไกลซ้ำ ${s.repeat.far} · รถเหลือ ${s.left} คัน</div>
+    <div class="dsp-ck"><b>แจ้งเตือน</b>${DSP_CHK.filter(([k]) => s.chk[k]).map(([k, l]) => `<button type="button" class="dsp-ckb dsp-t ${k === 'top' ? 'bad' : 'warn'}${DSP.f === k ? ' on' : ''}" data-f="${DSP.f === k ? 'all' : k}" aria-pressed="${DSP.f === k}">${l} ${s.chk[k]} เที่ยว</button>`).join('') || '<span class="muted">ไม่มีเรื่องลา รถไม่พร้อม บัตร TOP หรือเวลาพัก</span>'}</div>
     ${R.notes.length ? `<div class="tms-notes">${R.notes.map((x) => `<div>⚠️ ${esc(x)}</div>`).join('')}</div>` : ''}
     ${dspChanges(R)}
     <div class="dsp-tl"><input id="dspQ" type="search" placeholder="ค้นหา ปลายทาง เบอร์รถ ชื่อ" aria-label="ค้นหาในตาราง" value="${esc(DSP.q)}">
       ${R.pos ? `<span>อยู่ / ถึงจุดโหลดแล้ว <b>${s.arr.at}</b> · กำลังมา <b>${s.arr.go}</b> · รออยู่ฟลีต <b>${s.arr.home}</b>${s.arr.late ? ` · <b class="late">น่าจะช้า ${s.arr.late}</b>` : ''}</span>` : ''}
       <button type="button" class="btn sm" id="dspFresh">🔄 อัปเดตพิกัดรถ</button>${R.posAt ? `<small class="muted">พิกัด ณ ${dspHm(R.posAt)} น.</small>` : ''}</div>
     <div id="dspList" class="dsp-tw"></div>
-    ${left.length ? `<section class="dsp-g"><h4>รถที่ยังไม่ได้งาน<span class="n">${left.length} คัน</span></h4>${left.map((v) => `<details class="dsp-lf"><summary><b>${esc(v.vno)}</b> ขับ ${v.nd} คน <span class="muted">${[v.n1, v.n2].filter(Boolean).map(esc).join(', ')}${v.tload ? ` · ตั้งไว้ ${v.tload.slice(11, 16)}` : ''}</span></summary>${dspCar(v)}</details>`).join('')}</section>` : ''}</div>`;
+    ${left.length ? `<section class="dsp-g"><h4>รถที่ยังไม่ได้งาน<span class="n">${left.length} คัน</span></h4>${left.map((v) => `<details class="dsp-lf"><summary><b>${esc(v.vno)}</b> ขับ ${v.nd} คน <span class="muted">${[v.n1, v.n2].filter(Boolean).map(esc).join(', ')}${v.tload ? ` · ตั้งไว้ ${v.tload.slice(11, 16)}` : ''}</span> ${(v.chk || []).filter((x) => x[2]).map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('')}</summary>${dspCar(v)}</details>`).join('')}</section>` : ''}</div>`;
   dspList(); if (DSP.sel != null) dspDetail();
 }
 /** เปลี่ยนรถของเที่ยว id เป็น v / รถที่มีงานอยู่ = สลับกัน */
@@ -5658,7 +5663,7 @@ function bindDsp() {
     const bk = e.target.closest('.dsp-back'); if (bk) return dspBack(+bk.dataset.g);
     if (e.target.closest('#dspCopy')) return navigator.clipboard.writeText(dspChangeText(DSP.R)).then(() => toast('คัดลอกรายการแล้ว วางใน LINE ได้เลย'), () => toast('เบราว์เซอร์ไม่ให้คัดลอก', true));
     if (e.target.closest('#dspFresh')) return dspBuild(dspAssign(), true);
-    const f = e.target.closest('.dsp-tile'); if (f) { DSP.f = f.dataset.f; return dspRender(); }
+    const f = e.target.closest('.dsp-tile, .dsp-ckb'); if (f) { DSP.f = f.dataset.f; return dspRender(); }
     const tr = e.target.closest('.dsp-tb tr[data-row]'); if (!tr || e.target.closest('input') || String(getSelection())) return;
     dspOpenRow(+tr.dataset.row);
   });
