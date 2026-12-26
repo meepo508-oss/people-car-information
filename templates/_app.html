@@ -5571,7 +5571,7 @@ function dspList() {
     return `${first ? `<tr class="dr"><td class="dep">${esc(r.depot || '-')}</td></tr>` : ''}<tr class="${dspLv(r)}${r.row === DSP.sel ? ' on' : ''}" data-row="${r.row}">${first ? `<td class="dep" rowspan="${run[g]}">${esc(r.depot || '-')}</td>` : ''}
       <td class="c no">${esc(r.seq)}</td><td class="c ld1"><b class="tm">${dspHm(r.tload)}</b><small>${dspDm(r.tload)}</small></td><td class="c ar">${dspArr(r)}</td><td class="c at">${dspHm(r.tpump)}<small>${dspDm(r.tpump)}</small></td>
       <td class="dst">${esc(r.raw).replace(/\+/g, '+<wbr>')}</td><td class="c vc">${r.vno ? `<b class="vn">${esc(r.vno)}</b>` : '<b class="vn late" title="ยังไม่มีรถ">–</b>'}</td>
-      <td class="dv">${names(r).map(([n, k, j]) => `<div>${esc(n)}${k ? ` <span class="dsp-ld" title="ช่อง พขร.${k}">${k}${j ? '' : ' โหลด'}</span>` : ''}</div>`).join('') || '-'}</td>
+      <td class="dv">${names(r).map(([n, k, j]) => `<div><span class="nm">${esc(n)}</span>${k ? ` <span class="dsp-ld" title="ช่อง พขร.${k}">${k}${j ? '' : ' โหลด'}</span>` : ''}</div>`).join('') || '-'}</td>
       <td class="c kmc">${r.km ? `<b>${tmsN(Math.round(r.km))}</b><br>${dspChip(r.band)}` : `<input class="tms-code dsp-km" inputmode="numeric" placeholder="กม." aria-label="กม. ขาเดียว ${esc(r.raw)}">`}</td>
       <td class="o2">${v ? `<div class="h3">${v.hist.slice(-3).reverse().map((h) => `<span title="${esc(`${dspDm(h.d)} ${h.to} ${Math.round(h.km)} กม.`)}">${dspChip(h.band)}</span>`).join('') || '-'}</div>` : '-'}</td>
       <td class="c o1">${!p ? '-' : p.old ? '<small>พิกัดเก่า</small>' : p.km ? `${dspHm(p.back)}<small>${dspDm(p.back)}</small>` : 'อยู่ฟลีต'}</td>
