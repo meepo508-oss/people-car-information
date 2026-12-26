@@ -2191,6 +2191,69 @@ def test_dispatch_single_driver_rest():
     assert tag(duty=(7.5, free(4))) == ["พักไม่พอ"] and not tag(duty=(7.5, free(10))) and not tag(duty=(0, free(4))) and not tag(nd=2, duty=(7.5, free(4)))
 
 
+REST_HEAD = ["เบอร์รถ", "ตอนนี้", "ตั้งแต่", "สถานที่", "ขับในรอบนี้", "ขับต่อเนื่อง", "พักยาวล่าสุด เริ่ม", "พักยาวล่าสุด ถึง", "พักยาวที่", "GPS ล่าสุด", "ข้อมูลระบบ (ห้ามแก้)"]
+
+
+class RestSheet:
+    def __init__(self, *rows):
+        self.rows = [REST_HEAD, *rows]
+
+    def get(self, *_a):
+        return self.rows
+
+
+def test_dispatch_rest_anywhere_from_gps(fake):
+    """พัก 10 ชม. จอดที่ไหนก็นับ (Got 2026-12-26) จากแท็บบันทึกจอดรถ / ยังไม่เคยเห็นพักยาว = ใช้แบบประมาณ"""
+    from app import dispatch as D
+    now = datetime(2026, 12, 24, 20)
+    row = lambda v, st, since, used, cont, a="", b="", at="24/12/2026 19:58": [v, st, since, "จุดจอด", used, cont, a, b, "ที่พัก" if a else "", at, "{}"]  # noqa: E731
+    real = D.parse_rest([REST_HEAD, row("0901", "จอด", "24/12/2026 09:00", "0:00", "0:00", "24/12/2026 09:00", "ยังจอดอยู่"), row("902", "วิ่ง", "24/12/2026 15:00", "4:40", "4:40"),
+                         row("903", "วิ่ง", "24/12/2026 15:00", "x", "0:00"), row("904", "วิ่ง", "24/12/2026 15:00", "1:00", "1:00", at="24/12/2026 18:00"), row("", "", "", "", ""), []], now)
+    assert set(real) == {"901", "902"} and real["901"]["long"] == {"from": "2026-12-24 09:00", "to": "", "loc": "ที่พัก"} and real["902"]["long"] is None
+    assert D.parse_rest([], now) == {} and D.parse_rest([["เบอร์รถ"], ["1"]], now) == {}
+
+    back, x = datetime(2026, 12, 25, 1), {"d": "2026-12-24", "t": "02:00", "km": 300}
+    p = lambda km=200, **r: {"km": km, "old": False, "back": back if km else now, "since": "", "real": {"stop": False, "since": "2026-12-24 15:00", "used": 0, "cont": 0, "long": {"from": "2026-12-24 04:00"}, **r}}  # noqa: E731
+    h = lambda n: back + timedelta(hours=n)  # noqa: E731
+    assert D.duty(p(), x, now)[:2] == (h(.5), 5)                                   # เพิ่งพักครบมา ขับกลับ 5 ชม. พักย่อย 1 ครั้ง
+    assert D.duty(p(used=7), x, now)[:2] == (h(10.5), 2)                           # ขับมา 7 เหลือ 5: พัก 30 นาที + 10 ชม.
+    assert D.duty(p(used=10, stop=True, since="2026-12-24 14:00"), x, now)[:2] == (h(4.5), 5)     # ครบรอบ จอดข้างทางมา 6 ชม. เหลือพัก 4 ชม. + พักย่อย
+    assert D.duty(p(0, used=6, stop=True, since="2026-12-24 12:00"), x, now) == (now, 6, datetime(2026, 12, 24, 12))
+    assert D.duty(p(0, used=6), x, now) == (now, 6, now)
+    est = {**p(), "real": None}
+    assert D.duty(p(long=None), x, now) == D.duty(est, x, now)                       # เพิ่งเริ่มจด = ประมาณเหมือนเดิม
+
+    tags = lambda nd=1, **r: [w[2] for w in D.over({"nd": nd, "pos": p(**r)})]  # noqa: E731
+    assert tags(cont=4.5) == tags(used=10.5) == ["พักไม่พอ (GPS)"] and not tags(cont=4.2, used=10.2) and not tags(2, cont=9, used=20) and not tags(stop=True, used=11)
+    assert D.over({"nd": 1, "pos": None}) == []
+
+    # ทั้งหน้า: รถที่ฟลีตใช้เวลาจอดจริง / ไม่มีแท็บ = ไม่พัง
+    dsp_setup()
+    go = lambda rest=None: {v["vno"]: v["pos"] for v in D.build("Got", sh=DspSheet(), now=now, road=lambda q: [None] * len(q), rest=rest)["vehicles"]}  # noqa: E731
+    pos = go(RestSheet(row("901", "จอด", "24/12/2026 09:00", "0:00", "0:00", "24/12/2026 09:00", "ยังจอดอยู่")))
+    assert pos["901"]["since"] == "24/12/2026, 09:00" and pos["901"]["real"]["stop"] and "real" not in pos["902"]
+
+    class NoTab:
+        def get(self, *_a):
+            raise D.SheetsError("ไม่มีแท็บ")
+    assert "real" not in go(NoTab())["901"]
+
+
+def test_dispatch_fleet_parking_not_restarted(fake):
+    """ชีตพิกัดนับเวลาจอดต่อจากก่อนออกเที่ยวล่าสุด -> เริ่มจอดจริงไม่ก่อนเวลาที่วิ่งเที่ยวนั้นจบ"""
+    D = dsp_setup()
+
+    class Sh(DspSheet):
+        rows = [[*DspSheet.rows[0], "เวลาจอดเริ่มต้น"], *([*r, "20/12/2026, 08:00:00"] for r in DspSheet.rows[1:])]
+    now = datetime(2026, 12, 24, 20)
+    pos = {v["vno"]: v for v in D.build("Got", sh=Sh(), now=now, road=lambda q: [None] * len(q))["vehicles"]}
+    v = pos["901"]
+    last = [h for h in v["hist"] if h["t"] and h["t"] != "00:00"][-1]
+    t = datetime.strptime(f"{last['d']} {last['t']}", "%Y-%m-%d %H:%M")
+    s = D._dmy(v["pos"]["since"])
+    assert t < s <= now and s >= t + timedelta(hours=2 * last["km"] / D.SPEED) or s == now
+
+
 def test_dispatch_person_history_parked_and_early(fake):
     """กม. นับตามคน / จอดนาน = จัดตามปกติ / ซ้ำสายจำเป็น: ถึงเร็วได้โหลดเร็ว (Got 2026-12-26)"""
     from app import dispatch as D

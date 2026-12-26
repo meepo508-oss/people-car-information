@@ -18,6 +18,9 @@
 4. เลือกรถที่เวลาตั้งไว้ใกล้เวลาโหลดที่สุด ถ้าต้องเลื่อนเร็วขึ้น เอาคันที่อยู่ใกล้ฟลีตก่อน / คนที่วิ่งน้อยในเดือนนี้ได้สายยาวก่อน / รถที่จอดนาน (ซ่อมหรืออื่นๆ) แล้วกลับมาวิ่ง จัดตามปกติ ไม่เร่งให้สายยาว
 5. แจ้งเตือนอย่างเดียว ไม่มีผลกับการเลือกรถ: พขร. ลา/หยุด, รถไม่พร้อม, บัตร TOP หมด/ใกล้หมด (งานโหลดไทยออยล์), ทำงานติดกันนาน
 
+เวลาขับ/พักจริง: แท็บ "บันทึกจอดรถ" ในชีตของแอป (apps-script/rest_log.gs จดพิกัดทุก 5 นาที) จอดนิ่งครบ 10 ชม. ที่ไหนก็ได้ = เริ่มรอบใหม่
+ยังไม่มีข้อมูล = ประมาณจากเที่ยวล่าสุดใน KM + พิกัดตอนนี้
+
 รถถึงจุดโหลดจริง (Got 2026-12-26) = ช่องที่เห็นในแอปเท่านั้น ไม่ลงไฟล์ Excel: ถึงแล้วกี่โมง (จากชีตพิกัด) หรือน่าจะถึงกี่โมง
 
 ไฟล์ที่ใส่รถมาแล้ว (Got 2026-12-25 "ถ้าจัดให้แล้วแก้ให้ดูหน่อย แล้วบอกแก้จากเก่าเป็นใหม่")
@@ -396,6 +399,10 @@ POS_COLS = {"vno": ("เบอร์รถ",), "km": ("KMจากปัจจ�
             "plant": ("เข้าโรงจ่ายแล้ว",), "enter": ("เวลาเข้าโรงจ่าย",)}
 
 
+REST_COLS = {"vno": "เบอร์รถ", "now": "ตอนนี้", "since": "ตั้งแต่", "loc": "สถานที่", "used": "ขับในรอบนี้", "cont": "ขับต่อเนื่อง",
+             "from": "พักยาวล่าสุดเริ่ม", "to": "พักยาวล่าสุดถึง", "where": "พักยาวที่", "at": "GPSล่าสุด"}
+
+
 def _dmy(v):
     m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4}),?\s*(\d{1,2}):(\d\d)", v)
     return datetime(int(m[3]), int(m[2]), int(m[1]), int(m[4]), int(m[5])) if m else None
@@ -609,6 +616,16 @@ def duty(p, x, now):
     """ขับ 1 คน จากเที่ยวล่าสุดของเขา x (ก่อนวันที่จัด) + พิกัด p -> (เวลากลับถึงฟลีตที่รวมพักแล้ว, ชม. ที่ขับไปแล้วในรอบตอนถึงฟลีต, เริ่มพักตั้งแต่)"""
     t, back = _start(x) if x else None, p["back"] if p and not p["old"] else None
     away = p["km"] / SPEED if back and p["km"] > HOME_KM else 0
+    r = _known(p)
+    if back and r:                                # มีเวลาจอดจริงจาก GPS: พักที่ไหนก็นับ (Got 2026-12-26)
+        stop = max(0, _hours(_pdt(r["since"]), now)) if r["stop"] else 0
+        if not away:
+            return back, r["used"], _pdt(r["since"]) if r["stop"] else now
+        h, used = drive(away, r["used"])
+        if r["used"] >= DRIVE_STOPS[-1][0]:       # ครบรอบแล้วและกำลังจอดอยู่ = เหลือพักเท่าที่ยังไม่ครบ 10 ชม.
+            h -= min(stop, DRIVE_STOPS[-1][1])
+        back = (back + timedelta(hours=h - away)).replace(second=0, microsecond=0)
+        return back, used, back
     full = 2 * x["km"] / SPEED if t and x["km"] else 0
     # เที่ยวนานแล้ว (วิ่งครบพร้อมพัก + 12 ชม. ก็ยังไม่ถึงตอนนี้) = ไม่รู้ว่าขับมาแล้วเท่าไร เริ่มนับใหม่
     fresh = not full or now > t + timedelta(hours=drive(full)[0] + 12)
@@ -621,6 +638,18 @@ def duty(p, x, now):
         since = _dmy(p.get("since", "")) or now
         return back, 0 if fresh else _in_cycle(full), min(since, now)
     return back, 0 if fresh else _in_cycle(full), None if fresh else t + timedelta(hours=drive(full)[0])
+
+
+def over(v):
+    """ขับ 1 คน: ตอนนี้ขับเกินรอบแล้วหรือยัง จากเวลาจริงใน GPS (เผื่อ 15 นาที) เตือนอย่างเดียว"""
+    r = (v.get("pos") or {}).get("real")
+    if not r or v["nd"] != 1 or r["stop"]:
+        return []
+    if r["used"] > DRIVE_STOPS[-1][0] + .25:
+        return [["warn", f"GPS: ขับมาแล้ว {_hm(r['used'])} ยังไม่ได้จอดพัก 10 ชม.", "พักไม่พอ (GPS)"]]
+    if r["cont"] > DRIVE_STOPS[0][0] + .25:
+        return [["warn", f"GPS: ขับต่อเนื่อง {_hm(r['cont'])} ยังไม่ได้จอดพัก 30 นาที", "พักไม่พอ (GPS)"]]
+    return []
 
 
 def ready(v, org):
@@ -674,6 +703,50 @@ def read_positions(notes, sh=None, now=None):
     except AppError as e:
         notes.append(f"{e} จึงยังไม่ได้เช็คพิกัด")
     return None
+
+
+def _clock(v):
+    m = re.fullmatch(r"(\d+):(\d\d)", v)
+    return int(m[1]) + int(m[2]) / 60 if m else None
+
+
+def parse_rest(rows, now):
+    """แท็บ "บันทึกจอดรถ" (apps-script/rest_log.gs จดทุก 5 นาที) -> {เบอร์รถ: {stop: จอดอยู่ไหม, since, loc, used, cont: ชม. ที่ขับ, long: พักยาวล่าสุด, at}}
+    พักที่ไหนก็นับ (Got 2026-12-26) / ข้ามคันที่ข้อมูลเก่าเกิน 1 ชม."""
+    head = [re.sub(r"\s", "", str_(x)) for x in rows[0]] if rows else []
+    col = {k: head.index(h) for k, h in REST_COLS.items() if h in head}
+    if len(col) < len(REST_COLS):
+        return {}
+    out = {}
+    for r in rows[1:]:
+        g = lambda k: str_(r[col[k]]).strip() if col[k] < len(r) else ""  # noqa: E731,B023
+        v, at, since, used, cont = _vno(g("vno")), _dmy(g("at")), _dmy(g("since")), _clock(g("used")), _clock(g("cont"))
+        if not v or not at or not since or used is None or cont is None or now - at > timedelta(hours=1):
+            continue
+        a, b = _dmy(g("from")), _dmy(g("to"))
+        out[v] = {"stop": g("now") == "จอด", "since": _fmt(since), "loc": g("loc")[:80], "used": used, "cont": cont, "at": _fmt(at),
+                  "long": {"from": _fmt(a), "to": _fmt(b) if b else "", "loc": g("where")[:80]} if a else None}
+    return out
+
+
+def add_rest(pos, now, sh=None):
+    """ใส่เวลาจอด/ขับจริงให้พิกัด p["real"] / ยังไม่มีแท็บหรืออ่านไม่ได้ = ใช้แบบประมาณเหมือนเดิม"""
+    try:
+        real = parse_rest((sh or Sheets(config.SPREADSHEET_ID)).get(config.REST_TAB, "A1:J3000"), now)
+    except SheetsError:
+        return
+    for v, r in real.items():
+        p = pos.get(v)
+        if p and not p["old"]:
+            p["real"] = r
+            if p["line"] <= HOME_KM:               # คอลัมน์เวลาจอดในชีตพิกัดไม่เริ่มนับใหม่เมื่อรถออกไปแล้วกลับมา
+                p["since"] = (_pdt(r["since"]) if r["stop"] else now).strftime("%d/%m/%Y, %H:%M")
+
+
+def _known(p):
+    """เวลาขับจริงของรอบนี้ใช้ได้เมื่อเคยเห็นพักยาวแล้ว (เพิ่งเริ่มบันทึก = ไม่รู้ว่าก่อนหน้านั้นขับมาเท่าไร)"""
+    r = p.get("real") if p and not p["old"] else None
+    return r if r and r["long"] else None
 
 
 # ===================== จับคู่ =====================
@@ -1103,7 +1176,7 @@ def spares(t, cur, trips, got, pool, haspos, chk, n=3):
     return [{"vno": v, "row": r, "tags": g + [x[2] for x in chk.get(o, t) if x[2]]} for _, v, r, g, o in sorted(out, key=lambda x: x[:3])[:n]]
 
 
-def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None):
+def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, rest=None):
     """จัดรถ + แก้รถที่ใส่มาแล้ว / assign = {แถวเที่ยว: เบอร์รถ} ที่เลือกเอง -> ไม่จัดใหม่ แค่ตรวจกฎซ้ำ (แถวที่ไม่ส่งมา = รถเดิมในไฟล์)
     opts: past = ตรวจเที่ยวที่เลยเวลาโหลดแล้วด้วย (ไม่ใช้พิกัดปัจจุบัน) / base = {แถว: รถที่ระบบจัดให้รอบแรก}"""
     _guard(user)
@@ -1124,6 +1197,8 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None):
             vnos = list(dict.fromkeys([v["vno"] for v in pump["vehicles"]] + [t["vno"] for t in pump["trips"] if t["vno"]]))
             add_road(pos, vnos, now, notes, road)
             add_load(pos, vnos, sorted({t["org"] for t in pump["trips"]}), now, road and (lambda pts, _org: [None] * len(pts)))
+            if rest or not sh:
+                add_rest(pos, now, rest)
             _save("dsp_pos", {"pump": pat, "at": _fmt(now), "pos": {v: {**pos[v], "back": _fmt(pos[v]["back"])} for v in vnos if v in pos}}, {"n": len(pos)}, user)
     vtype = vehicle_types()
     d = pump["date"]
@@ -1169,6 +1244,12 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None):
         minem = [x for x in mine if x["d"][:7] == d[:7]]
         single, last = v["nd"] == 1, next((x for x in reversed(both) if not x["who"] or x["who"] & me), None)
         out = outbound(p, h, now, single) if p and not p["old"] else None
+        ran = next(((s, x) for x in reversed([*h, *today.get(v["vno"], [])]) for s in [_start(x)] if s and s <= now), None)
+        stop = _dmy(p.get("since", "")) if p else None
+        if ran and stop and stop < ran[0] and p["km"] <= HOME_KM and not p.get("real"):
+            # ชีตพิกัดยังนับเวลาจอดต่อจากก่อนออกเที่ยวล่าสุด = เริ่มจอดจริงไม่ก่อนเวลาที่วิ่งเที่ยวนั้นจบ
+            k = 2 * (ran[1]["km"] or 0) / SPEED
+            p["since"] = min(now, ran[0] + timedelta(hours=drive(k)[0] if single else k)).strftime("%d/%m/%Y, %H:%M")
         work = None
         if out:
             p.update(back=out, out=f"{h[-1]['to']} {h[-1]['km']:.0f} กม.")
@@ -1271,6 +1352,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None):
                 rep[t["band"]] += 1
             if not (t["gone"] and not past):
                 w += chk.get(v, t)
+                w += over(v)
             if v["away"] and v["hist"]:
                 w.append(["info", f"รถและ พขร. ไม่มีเที่ยวติดกัน {v['gap']} วัน ใน 14 วันล่าสุด จัดตามปกติ ไม่เร่งให้สายยาว", ""])
             if not v["hist"] and lastday:

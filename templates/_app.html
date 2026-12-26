@@ -5463,6 +5463,7 @@ function dspSetup() {
     <details class="dsp-rule"><summary>ดูกฎที่ระบบใช้จัดรถ</summary><ul>
       <li>กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401 ขึ้นไป และไม่ให้สายซ้ำติดกัน</li>
       <li>ขับ 1 คน: ไม่ไปสายไกล สลับใกล้-กลาง และคิดเวลาพัก ขับ 4 ชม. พัก 30 นาที ขับ 4 พัก 30 นาที ขับ 2 พัก 10 ชม. วนไป · ขับ 2 คน ขับต่อเนื่อง</li>
+      <li>พัก 10 ชม. จอดที่ไหนก็นับ ดูจาก GPS ที่จดทุก 5 นาที คันที่ยังไม่มีข้อมูลจอดจริงใช้เวลาประมาณ กดที่เที่ยวเพื่อดูว่าใช้แบบไหน</li>
       <li>ปั๊มศรีราชาไปใกล้ได้ตลอด แต่สลับระยะสั้น-ยาว · จำเป็นต้องซ้ำสายจริงๆ รถที่ถึงเร็วได้งานโหลดเร็ว</li>
       <li>ประวัติและ กม. นับตาม พขร. ด้วย รวมเที่ยวที่ไปขับคันอื่น · รถที่จอดนานแล้วกลับมาวิ่ง จัดตามปกติ</li>
       <li>แจ้งเตือนอย่างเดียว ไม่เปลี่ยนรถให้: พขร. ลา/หยุด · รถไม่พร้อม · บัตร TOP หมดหรือเหลือไม่เกิน 30 วัน (งานโหลดไทยออยล์) · ทำงานติดกัน 28 วันขึ้นไป</li>
@@ -5549,6 +5550,15 @@ function dspArr(r) {
   return `<b class="tm ${c}">≈ ${dspHm(a.t)}</b><small>${a.s === 'home' ? 'ยังอยู่ฟลีต' : 'กำลังมา'}${dspDm(a.t) !== dspDm(r.tload) ? ' ' + dspDm(a.t) : ''}</small>${late}`;
 }
 const dspWhere = (v) => (!v.pos ? 'ไม่มีพิกัด' : v.pos.old ? `พิกัดเก่า (${esc(v.pos.gps || '-')}) ใช้ไม่ได้` : v.pos.km ? `${esc(v.pos.loc)}<br><small>ห่างฟลีต ${tmsN(v.pos.km)} กม.</small>` : 'อยู่ที่ฟลีต');
+const dspClock = (h) => dspDur(Math.round(h * 60));
+/** เวลาขับ/พัก: จริงจาก GPS (จดทุก 5 นาที) หรือประมาณ */
+function dspRest(v) {
+  const p = v.pos, r = p && !p.old && p.real, t = (x) => `${dspDm(x)} ${dspHm(x)} น.`;
+  if (!r) return p && v.nd === 1 ? '<small>ประมาณจากเที่ยวล่าสุดและพิกัดตอนนี้ (ยังไม่มีเวลาจอดจริงของรถคันนี้)</small>' : '';
+  const L = r.long;
+  return `${r.stop ? 'จอดอยู่' : 'กำลังวิ่ง'} ตั้งแต่ ${t(r.since)}<br>${L ? `ขับในรอบนี้ ${dspClock(r.used)} · ขับต่อเนื่อง ${dspClock(r.cont)}` : `ขับมาแล้วอย่างน้อย ${dspClock(r.used)}`}
+    <br><small>${L ? `พักยาวล่าสุด ${t(L.from)} – ${L.to ? t(L.to) : 'ตอนนี้'} ที่ ${esc(L.loc.split('/')[0])}` : 'ยังไม่เคยเห็นจอดครบ 10 ชม. ตั้งแต่เริ่มจด จึงคิดเวลากลับแบบประมาณ'}<br>จาก GPS ล่าสุด ${dspHm(r.at)} น. เห็นว่ารถจอด ไม่รู้ว่าคนขับได้นอนไหม</small>`;
+}
 const dspHist = (v) => v.hist.slice(-3).reverse().map((h) => `<div>${dspChip(h.band)} ${esc(h.to)} ${tmsN(h.km)} กม. <small>${dspDm(h.d)}${h.v ? ` · ขับรถ ${esc(h.v)}` : ''}</small></div>`).join('') || 'ไม่มีประวัติ';
 function dspTel(name) {
   const k = String(name || '').replace(/\s/g, ''), m = S.boot && S.boot.people; if (!k || !m || m.col.PHONE == null) return '';
@@ -5559,7 +5569,7 @@ const dspCar = (v) => {
   const ld = (k) => (k ? ` <span class="dsp-ld">พขร.${k}</span>` : '');
   return `<dl>${d('ชื่อคนโหลด', v.n1 && esc(v.n1) + ld(v.k1) + tel(v.n1))}${d('ชื่อ-สกุล 2', v.n2 && esc(v.n2) + ld(v.k2) + tel(v.n2))}${d('ทะเบียน', esc(v.plate || ''))}
     ${d('ประเภท', [v.vtype && esc(v.vtype), `ขับ ${v.nd} คน`].filter(Boolean).join(' · '))}${d('ช่อง (ลิตร)', (v.vol || []).some((x) => x) ? `<div class="dsp-sl">${v.vol.map((x, i) => (x ? `<span>${i + 1}: ${tmsN(x)}</span>` : '')).join('')}</div>` : v.slots ? v.slots + ' ช่อง' : '')}
-    ${d('ตอนนี้รถอยู่', dspWhere(v))}${d('กลับถึงฟลีต', v.pos && !v.pos.old && v.pos.km ? `${dspHm(v.pos.back)} น. ${dspDm(v.pos.back)}${v.pos.out ? `<br><small>น่าจะยังไปส่ง ${esc(v.pos.out)} อยู่</small>` : ''}` : '')}${d('เวลาที่ตั้งให้รถ', v.tload ? `${dspHm(v.tload)} น. ${dspDm(v.tload)}` : '')}</dl>
+    ${d('ตอนนี้รถอยู่', dspWhere(v))}${d('กลับถึงฟลีต', v.pos && !v.pos.old && v.pos.km ? `${dspHm(v.pos.back)} น. ${dspDm(v.pos.back)}${v.pos.out ? `<br><small>น่าจะยังไปส่ง ${esc(v.pos.out)} อยู่</small>` : ''}` : '')}${d('เวลาขับ / พัก', dspRest(v))}${d('เวลาที่ตั้งให้รถ', v.tload ? `${dspHm(v.tload)} น. ${dspDm(v.tload)}` : '')}</dl>
     <h4>ประวัติวิ่ง</h4><dl>${d('3 เที่ยวล่าสุด', dspHist(v))}${d('เดือนนี้', `${tmsN(v.monKm)} กม. ไป-กลับ<br><small>ใกล้ ${v.mon.near} · กลาง ${v.mon.mid} · ไกล ${v.mon.far} เที่ยว</small>`)}${(v.crew || []).map((c) => d(esc(c.n), `${tmsN(c.km)} กม. ไป-กลับ เดือนนี้<br><small>${c.trips} เที่ยว${c.v.length ? ` · รถ ${c.v.map(esc).join(', ')}` : ''}</small>`)).join('')}</dl>`;
 };
 const dspTags = (r, c) => (c ? `<span class="dsp-t chg">เดิม ${esc(c.old.vno || 'ไม่มีรถ')} → ${esc(r.vno || 'ไม่มีรถ')}</span>` : '') + (r.w.filter((x) => x[2]).map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('') || (c ? '' : '<span class="dsp-t ok">✓ ผ่าน</span>'));
