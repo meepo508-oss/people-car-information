@@ -1,17 +1,28 @@
 // ==================================================
-// บันทึกเวลาจอด / เวลาขับจริงจาก GPS (แยกจากสคริปต์ชีตพิกัดเดิม ไม่แก้อะไรในชีตพิกัด)
+// บันทึกเวลาจอด / เวลาขับจริงจาก GPS เฉพาะรถกลุ่ม Fleet SR
+// (อ่านชีตพิกัดและชีตข้อมูลรถอย่างเดียว ไม่แก้อะไรใน 2 ชีตนั้น)
 //
-// ทุก 5 นาที: อ่านชีต "สถานะรถ real-time" แท็บ DATA แล้วเขียนแท็บ "บันทึกจอดรถ" ในชีตของแอป คันละ 1 แถว
+// ทุก 5 นาที เขียนลงชีต "บันทึกเวลาจอด/ขับ Fleet SR" 2 แท็บ
+// - บันทึกจอดรถ   : ตอนนี้แต่ละคันจอดหรือวิ่ง ขับมาแล้วเท่าไร (คันละ 1 แถว)
+// - ประวัติการจอด  : ทุกครั้งที่จอดตั้งแต่ 25 นาที จอดที่ไหน กี่โมงถึงกี่โมง
 //
-// ติดตั้ง: รัน installRestLog() ครั้งเดียว    หยุดใช้: รัน removeRestLog()
+// รายชื่อรถอ่านจากคอลัมน์ "กลุ่มรถ" ในชีตข้อมูลรถทุกรอบ เพิ่ม/เอารถออกที่นั่นได้เลย
+//
+// เริ่มจด: รัน installRestLog() ครั้งเดียว    หยุดจด: รัน removeRestLog()
 // ==================================================
 
 const REST = Object.freeze({
   SOURCE_ID: "1Xk7HvKTop7qr7Gnr-7sYYjoZiqfh3dnz351E2C895P0",
   SOURCE_TAB: "DATA",
-  TARGET_ID: "15Jm8Z8MJXNbYW6hSZxIS9UXE6lwywNXbXgaJbucDks0",
+  FLEET_ID: "15Jm8Z8MJXNbYW6hSZxIS9UXE6lwywNXbXgaJbucDks0",
+  FLEET_TAB: "ข้อมูลรถ",
+  TARGET_ID: "12VSlwQBKmr4aBRtOxqbJWActgZH0zzgOpYe9FpHv7to",
   TARGET_TAB: "บันทึกจอดรถ",
+  LOG_TAB: "ประวัติการจอด",
+  APP_ACCOUNT: "people-car@people-car-516104.iam.gserviceaccount.com",   // บัญชีที่แอปใช้อ่านชีต
   HEAD: ["เบอร์รถ", "ตอนนี้", "ตั้งแต่", "สถานที่", "ขับในรอบนี้", "ขับต่อเนื่อง", "พักยาวล่าสุด เริ่ม", "พักยาวล่าสุด ถึง", "พักยาวที่", "GPS ล่าสุด", "ข้อมูลระบบ (ห้ามแก้)"],
+  LOG_HEAD: ["เบอร์รถ", "จอดตั้งแต่", "ถึง", "นาน (ชม.:นาที)", "สถานที่", "แบบ"],
+  LOG_MAX: 60000,   // เก็บประวัติไม่เกินนี้ เกินแล้วลบ 10,000 แถวเก่าสุด
   SAME_KM: 0.3,     // ขยับไม่เกิน 300 ม. = ยังจอดอยู่ที่เดิม
   STOP_MIN: 10,     // นิ่งครบ 10 นาที = จอด (น้อยกว่านี้นับเป็นเวลาขับ เช่น ติดไฟแดง)
   SHORT_MIN: 25,    // พักย่อย 30 นาที (เผื่อรอบบันทึก 5 นาที)
@@ -26,7 +37,12 @@ const REST = Object.freeze({
 function installRestLog() {
   removeRestLog();
   recordRest();
+
+  // ให้แอปอ่านชีตนี้ได้ (ดูอย่างเดียว)
+  SpreadsheetApp.openById(REST.TARGET_ID).addViewer(REST.APP_ACCOUNT);
+
   ScriptApp.newTrigger("recordRest").timeBased().everyMinutes(5).create();
+  console.log("เริ่มจดแล้ว ทุก 5 นาที");
 }
 
 
@@ -42,27 +58,71 @@ function recordRest() {
   if (!lock.tryLock(1000)) return;
 
   try {
+    const fleet = readFleet_(SpreadsheetApp.openById(REST.FLEET_ID).getSheetByName(REST.FLEET_TAB).getRange("A1:Z1000").getDisplayValues());
     const source = SpreadsheetApp.openById(REST.SOURCE_ID).getSheetByName(REST.SOURCE_TAB);
-    const cars = readCars_(source.getDataRange().getValues(), Date.now());
+    const cars = readCars_(source.getDataRange().getValues(), Date.now(), fleet);
     if (!cars.length) return;               // ชีตพิกัดว่างชั่วคราว: เก็บของเดิมไว้
 
     const book = SpreadsheetApp.openById(REST.TARGET_ID);
-    const sheet = book.getSheetByName(REST.TARGET_TAB) || book.insertSheet(REST.TARGET_TAB, book.getSheets().length);
-    const old = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, REST.HEAD.length).getDisplayValues() : [];
-    const rows = [REST.HEAD].concat(nextRows_(old, cars, function(ms) {
-      return Utilities.formatDate(new Date(ms), "Asia/Bangkok", "dd/MM/yyyy HH:mm");
-    }));
+    const sheet = tab_(book, REST.TARGET_TAB, REST.HEAD);
+    const log = tab_(book, REST.LOG_TAB, REST.LOG_HEAD);
+    const last = sheet.getLastRow();
+    const old = last > 1 ? sheet.getRange(2, 1, last - 1, REST.HEAD.length).getDisplayValues() : [];
+    const fmt = function(ms) { return Utilities.formatDate(new Date(ms), "Asia/Bangkok", "dd/MM/yyyy HH:mm"); };
+    const next = nextRows_(old, cars, fleet, fmt);
 
-    sheet.getRange(1, 1, rows.length, REST.HEAD.length).setNumberFormat("@").setValues(rows);
-    sheet.setFrozenRows(1);
+    if (next.log.length) {
+      log.getRange(log.getLastRow() + 1, 1, next.log.length, REST.LOG_HEAD.length).setNumberFormat("@").setValues(next.log);
+      if (log.getLastRow() > REST.LOG_MAX) log.deleteRows(2, 10000);
+    }
+
+    // เติมแถวว่างทับแถวที่เกินมา (รถออกจากกลุ่ม)
+    const rows = next.rows.slice();
+    while (rows.length < old.length) rows.push(REST.HEAD.map(function() { return ""; }));
+    sheet.getRange(2, 1, rows.length, REST.HEAD.length).setNumberFormat("@").setValues(rows);
   } finally {
     lock.releaseLock();
   }
 }
 
 
-// แถวในชีตพิกัด -> [{v, t, lat, lng, loc}] หาคอลัมน์จากชื่อหัว ข้ามคันที่ไม่มีพิกัดหรือเวลา
-function readCars_(values, nowMs) {
+function tab_(book, name, head) {
+  const old = book.getSheetByName(name);
+  if (old) return old;
+
+  const sheet = book.insertSheet(name);
+  sheet.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight("bold").setBackground("#d9ead3");
+  sheet.setFrozenRows(1);
+  if (head === REST.HEAD) sheet.hideColumns(head.length);
+  return sheet;
+}
+
+
+// ชีตข้อมูลรถ -> {เบอร์รถไม่มี 0 นำหน้า: เบอร์รถ} เฉพาะกลุ่ม Fleet SR (ในชีตสะกด Fleer SR ก็นับ)
+function readFleet_(values) {
+  const clean = function(x) { return String(x).replace(/\s/g, ""); };
+  const h = values.findIndex(function(r) { const c = r.map(clean); return c.includes("เบอร์รถ") && c.includes("กลุ่มรถ"); });
+  if (h < 0) throw new Error("ชีตข้อมูลรถไม่มีหัวคอลัมน์ เบอร์รถ / กลุ่มรถ");
+
+  const head = values[h].map(clean);
+  const fleet = {};
+  values.slice(h + 1).forEach(function(r) {
+    const v = clean(r[head.indexOf("เบอร์รถ")]);
+    if (v && /^FLEE[RT]SR$/.test(clean(r[head.indexOf("กลุ่มรถ")]).toUpperCase())) fleet[key_(v)] = v;
+  });
+
+  if (!Object.keys(fleet).length) throw new Error("ไม่พบรถกลุ่ม Fleet SR ในชีตข้อมูลรถ");
+  return fleet;
+}
+
+
+function key_(v) {
+  return String(v).trim().replace(/^0+(?=.)/, "");
+}
+
+
+// แถวในชีตพิกัด -> [{v, t, lat, lng, loc}] เฉพาะรถใน fleet หาคอลัมน์จากชื่อหัว ข้ามคันที่ไม่มีพิกัดหรือเวลา
+function readCars_(values, nowMs, fleet) {
   const head = values[0].map(function(x) { return String(x).replace(/\s/g, ""); });
   const at = {};
   ["เบอร์รถ", "GPSDateTime", "Latitude", "Longitude", "LocalLocation"].forEach(function(name) {
@@ -73,14 +133,14 @@ function readCars_(values, nowMs) {
   const seen = {};
   return values.slice(1).map(function(r) {
     return {
-      v: String(r[at["เบอร์รถ"]]).trim(),
+      v: key_(r[at["เบอร์รถ"]]),
       t: toMs_(r[at["GPSDateTime"]]),
       lat: Number(r[at["Latitude"]]),
       lng: Number(r[at["Longitude"]]),
       loc: String(r[at["LocalLocation"]] || "").trim().slice(0, 80)
     };
   }).filter(function(c) {
-    const ok = c.v && c.t && c.t <= nowMs + 5 * 60000 && c.lat && c.lng && !seen[c.v];
+    const ok = fleet[c.v] && c.t && c.t <= nowMs + 5 * 60000 && c.lat && c.lng && !seen[c.v];
     if (ok) seen[c.v] = true;
     return ok;
   });
@@ -94,38 +154,44 @@ function toMs_(x) {
 }
 
 
-// แถวเดิม + พิกัดใหม่ -> แถวใหม่ (คันที่หายไปจากชีตพิกัดเก็บไว้ 7 วัน)
-function nextRows_(old, cars, fmt) {
+// แถวเดิม + พิกัดใหม่ -> {rows: แถวใหม่เรียงตามเบอร์รถ, log: การจอดที่จบแล้ว}
+function nextRows_(old, cars, fleet, fmt) {
   const state = {};
-  const order = [];
-  let newest = 0;
+  const log = [];
 
   old.forEach(function(r) {
     let s = null;
     try { s = JSON.parse(r[REST.HEAD.length - 1]); } catch (e) { s = null; }
-    if (r[0] && s && s.a) { state[r[0]] = s; order.push(r[0]); }
+    if (s && s.a) state[key_(r[0])] = s;
   });
 
   cars.forEach(function(c) {
-    newest = Math.max(newest, c.t);
-    if (!state[c.v]) order.push(c.v);
-    state[c.v] = step_(state[c.v], c);
+    state[c.v] = step_(state[c.v], c, function(p) {
+      const n = min_(p.s, p.e);
+      if (n >= REST.SHORT_MIN) log.push([fleet[c.v], fmt(p.s), fmt(p.e), hm_(n), p.loc, n >= REST.LONG_MIN ? "พัก 10 ชม." : "พักย่อย"]);
+    });
   });
 
-  return order.filter(function(v) { return newest - state[v].a.e < 7 * 86400000; })
-    .map(function(v) { return toRow_(v, state[v], fmt); });
+  const keys = Object.keys(fleet).sort(function(a, b) { return Number(a) - Number(b) || (a < b ? -1 : 1); });
+  return {
+    log: log,
+    rows: keys.map(function(k) {
+      return state[k] ? toRow_(fleet[k], state[k], fmt) : REST.HEAD.map(function(_, i) { return i === 0 ? fleet[k] : i === 1 ? "ไม่มีพิกัด" : ""; });
+    })
+  };
 }
 
 
 /*
  * สถานะของรถ 1 คัน
  * a  = จุดที่อยู่ตอนนี้ {s: เริ่ม, e: เห็นล่าสุด, lat, lng, loc}
- * p  = ที่จอดก่อนหน้า (ไว้ต่อกันเมื่อแค่ขยับรถในลาน)
+ * p  = ที่จอดก่อนหน้า ยังไม่ลงประวัติ (ไว้ต่อกันเมื่อแค่ขยับรถในลาน)   m = เวลาที่เริ่มวิ่ง
  * u  = นาทีที่ขับตั้งแต่พักยาวครั้งล่าสุด   c = นาทีที่ขับตั้งแต่พักย่อยครั้งล่าสุด
  * L  = พักยาวล่าสุด {s, e, loc}  ยังไม่มี = เพิ่งเริ่มบันทึก ยังไม่รู้ว่าก่อนหน้านี้ขับมาเท่าไร
+ * done(p) = เรียกเมื่อการจอด p จบแน่แล้ว
  */
-function step_(s, c) {
-  if (!s) return { a: { s: c.t, e: c.t, lat: c.lat, lng: c.lng, loc: c.loc }, p: null, u: 0, c: 0, L: null };
+function step_(s, c, done) {
+  if (!s) return { a: { s: c.t, e: c.t, lat: c.lat, lng: c.lng, loc: c.loc }, p: null, m: 0, u: 0, c: 0, L: null };
   const a = s.a;
   if (c.t <= a.e) return s;                 // GPS ยังไม่ส่งค่าใหม่
 
@@ -141,6 +207,8 @@ function step_(s, c) {
         s.u = Math.max(0, s.u - moved);
         s.c = Math.max(0, s.c - moved);
         a.s = p.s;
+      } else {
+        done(p);
       }
       s.p = null;
     }
@@ -152,17 +220,20 @@ function step_(s, c) {
   const move = gap <= REST.GAP_MIN ? gap : Math.min(gap, km * 1.3 / REST.SPEED * 60);
   let drive = move;
 
+  if (s.p && min_(s.p.e, c.t) > REST.JOIN_MIN) { done(s.p); s.p = null; }
+
   if (stay >= REST.STOP_MIN) {
     if (stay >= REST.SHORT_MIN) s.c = 0;
     if (stay >= REST.LONG_MIN) { s.u = 0; s.L = { s: a.s, e: a.e, loc: a.loc }; }
-    s.p = { s: a.s, e: a.e, lat: a.lat, lng: a.lng };
+    s.p = { s: a.s, e: a.e, lat: a.lat, lng: a.lng, loc: a.loc };
+    s.m = a.e;
   } else {
     drive += stay;
   }
 
   s.u += drive;
   s.c += drive;
-  if (gap - move >= REST.LONG_MIN) { s.L = null; s.u = drive; s.c = drive; s.p = null; }   // GPS หายนาน อาจพักยาวไปแล้ว = ไม่รู้
+  if (gap - move >= REST.LONG_MIN) { s.L = null; s.u = drive; s.c = drive; }   // GPS หายนาน อาจพักยาวไปแล้ว = ไม่รู้
   s.a = { s: c.t, e: c.t, lat: c.lat, lng: c.lng, loc: c.loc };
   return s;
 }
@@ -178,7 +249,7 @@ function toRow_(v, s, fmt) {
   const used = stay >= REST.LONG_MIN ? 0 : s.u + extra;
   const cont = stay >= REST.SHORT_MIN ? 0 : s.c + extra;
 
-  return [v, stopped ? "จอด" : "วิ่ง", fmt(stopped || !s.p ? a.s : s.p.e), a.loc, hm_(used), hm_(cont),
+  return [v, stopped ? "จอด" : "วิ่ง", fmt(stopped || !s.m ? a.s : s.m), a.loc, hm_(used), hm_(cont),
     long ? fmt(long.s) : "", long ? (long.e ? fmt(long.e) : "ยังจอดอยู่") : "", long ? long.loc : "", fmt(a.e), JSON.stringify(s)];
 }
 
