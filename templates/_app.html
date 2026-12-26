@@ -5462,7 +5462,8 @@ function dspSetup() {
     <button type="button" class="btn primary dsp-go" id="dspGo"${ready ? '' : ' disabled'}>${p && !p.open ? (DSP.R ? '🔄 ตรวจและแก้ใหม่' : '🔍 ตรวจและแก้ให้') : DSP.R ? '🔄 จัดใหม่ทั้งหมด' : '🚛 จัดรถให้'}</button></div>
     <details class="dsp-rule"><summary>ดูกฎที่ระบบใช้จัดรถ</summary><ul>
       <li>กม. ขาเดียว: ใกล้ 1–200 · กลาง 201–400 · ไกล 401 ขึ้นไป และไม่ให้สายซ้ำติดกัน</li>
-      <li>ขับ 1 คน: ไม่ไปสายไกล สลับใกล้-กลาง และคิดเวลาพัก ขับ 4 ชม. พัก 30 นาที ขับ 4 พัก 30 นาที ขับ 2 พัก 10 ชม. วนไป · ขับ 2 คน ขับต่อเนื่อง</li>
+      <li>ใส่รถให้ครบทุกเที่ยวก่อน แล้วเตือนเที่ยวที่ผิดกฎ เว้นว่างเฉพาะตอนรถไม่พอ</li>
+      <li>ขับ 1 คน: เลี่ยงสายไกล ถ้ารถขับ 2 คนไม่พอ ให้ไปเที่ยวไกลที่ กม. น้อยสุดและขึ้นป้ายแดง · สลับใกล้-กลาง และคิดเวลาพัก ขับ 4 ชม. พัก 30 นาที ขับ 4 พัก 30 นาที ขับ 2 พัก 10 ชม. วนไป · ขับ 2 คน ขับต่อเนื่อง</li>
       <li>พัก 10 ชม. จอดที่ไหนก็นับ ดูจากแท็บ "บันทึกจอดรถ" ใน<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a>ที่จดทุก 5 นาที เฉพาะรถ Fleet SR คันที่ยังไม่มีข้อมูลจอดจริงใช้เวลาประมาณ กดที่เที่ยวเพื่อดูว่าใช้แบบไหน</li>
       <li>ปั๊มศรีราชาไปใกล้ได้ตลอด แต่สลับระยะสั้น-ยาว · จำเป็นต้องซ้ำสายจริงๆ รถที่ถึงเร็วได้งานโหลดเร็ว</li>
       <li>ประวัติและ กม. นับตาม พขร. ด้วย รวมเที่ยวที่ไปขับคันอื่น · รถที่จอดนานแล้วกลับมาวิ่ง จัดตามปกติ</li>
@@ -5533,7 +5534,7 @@ function dspBack(g) {
   return dspBuild(a);
 }
 /* ---------- ตารางผลจัดรถ (Got 2026-12-26 "เอาตารางแบบนี้"): เรียงตามไฟล์ตารางปั๊ม กดแถว = ข้อมูลเต็ม ---------- */
-const DSP_CHK = [['leave', 'พขร. ลา/หยุด', 'พขร. '], ['car', 'รถไม่พร้อม', 'รถไม่พร้อม'], ['top', 'บัตร TOP หมด', 'บัตร TOP หมด'], ['soon', 'บัตร TOP ใกล้หมด', 'บัตร TOP เหลือ'], ['rest', 'พักไม่พอ', 'พักไม่พอ'], ['run', 'ทำงาน 28 วันติดขึ้นไป', 'ทำงาน ']];
+const DSP_CHK = [['solo', 'ขับ 1 คนไปไกล', 'ขับ 1 ไปไกล'], ['leave', 'พขร. ลา/หยุด', 'พขร. '], ['car', 'รถไม่พร้อม', 'รถไม่พร้อม'], ['top', 'บัตร TOP หมด', 'บัตร TOP หมด'], ['soon', 'บัตร TOP ใกล้หมด', 'บัตร TOP เหลือ'], ['rest', 'พักไม่พอ', 'พักไม่พอ'], ['run', 'ทำงาน 28 วันติดขึ้นไป', 'ทำงาน ']];
 const dspLv = (r) => (r.w.some((x) => x[0] === 'bad') ? 'bad' : r.w.some((x) => x[0] === 'warn') ? 'warn' : 'ok');
 const dspDm = (t) => (t ? `${+t.slice(8, 10)}/${+t.slice(5, 7)}` : '');
 const dspDur = (m) => { m = Math.abs(m); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} ชม.`; };
@@ -5634,7 +5635,7 @@ function dspRender() {
     <div class="tms-rh"><h3>ผลจัดรถ ${thDate(R.date)} รอบ ${esc(R.round)}</h3><button type="button" class="btn primary dsp-dlb" id="dspDl"${s.done ? '' : ' disabled'}>⬇ โหลดตารางปั๊ม (Excel)</button></div>
     <div class="dsp-tiles">${tile('all', `${s.done}/${s.trips}`, 'จัดแล้ว', 'ok')}${tile('bad', s.bad, 'ต้องแก้', s.bad ? 'bad' : '')}${tile('warn', s.warn, 'ควรเช็ค', s.warn ? 'warn' : '')}${R.file || chg ? tile('chg', chg, 'แก้จากเดิม', chg ? 'chg' : '') : ''}${moved || !R.file ? tile('move', moved, 'รถตั้งไว้เวลาอื่น', '') : ''}</div>
     <div class="dsp-sum muted">ใกล้ ${s.band.near} · กลาง ${s.band.mid} · ไกล ${s.band.far} เที่ยว · ใกล้ซ้ำ ${s.repeat.near} · ไกลซ้ำ ${s.repeat.far} · รถเหลือ ${s.left} คัน</div>
-    <div class="dsp-ck"><b>แจ้งเตือน</b>${DSP_CHK.filter(([k]) => s.chk[k]).map(([k, l]) => `<button type="button" class="dsp-ckb dsp-t ${k === 'top' ? 'bad' : 'warn'}${DSP.f === k ? ' on' : ''}" data-f="${DSP.f === k ? 'all' : k}" aria-pressed="${DSP.f === k}">${l} ${s.chk[k]} เที่ยว</button>`).join('') || '<span class="muted">ไม่มีเรื่องลา รถไม่พร้อม บัตร TOP หรือเวลาพัก</span>'}</div>
+    <div class="dsp-ck"><b>แจ้งเตือน</b>${DSP_CHK.filter(([k]) => s.chk[k]).map(([k, l]) => `<button type="button" class="dsp-ckb dsp-t ${k === 'top' || k === 'solo' ? 'bad' : 'warn'}${DSP.f === k ? ' on' : ''}" data-f="${DSP.f === k ? 'all' : k}" aria-pressed="${DSP.f === k}">${l} ${s.chk[k]} เที่ยว</button>`).join('') || '<span class="muted">ไม่มีเรื่องลา รถไม่พร้อม บัตร TOP หรือเวลาพัก</span>'}</div>
     ${R.notes.length ? `<div class="tms-notes">${R.notes.map((x) => `<div>⚠️ ${esc(x)}</div>`).join('')}</div>` : ''}
     ${dspChanges(R)}
     <div class="dsp-tl"><input id="dspQ" type="search" placeholder="ค้นหา ปลายทาง เบอร์รถ ชื่อ" aria-label="ค้นหาในตาราง" value="${esc(DSP.q)}">

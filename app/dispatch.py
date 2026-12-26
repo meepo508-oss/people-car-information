@@ -66,6 +66,7 @@ C_EMPTY, C_LATE, C_FIXED, C_SINGLE_MID, C_ALT_MID, C_TURN_MID = 10 ** 7, 10 ** 6
 C_REPEAT, C_REPEAT3, C_MIDMID, C_EARLY = 2 * 10 ** 4, 5 * 10 ** 4, 4000, 3000
 C_LATER_H, C_EARLY_H, C_NOGPS, C_DOUBLE_NEAR, C_UNKNOWN = 400, 800, 3000, 1500, 2000
 C_MID_KM, C_SR_VARY, C_AWAY_KM, C_SLOTS = 150, 3000, 15, 1000
+C_FAR_KM = 500                          # จำเป็นต้องให้ขับ 1 คนไปไกล: เอาเที่ยวไกลที่ กม. น้อยสุด
 # แก้รถที่ใส่มาแล้ว: เปลี่ยน 1 เที่ยว / รถที่มีใบงานใน SAP วันนั้นแล้ว (เปลี่ยนแล้วต้องไปแก้ใน SAP ด้วย)
 C_CHANGE, C_HASREF = 5000, 3 * 10 ** 4
 C_REST, C_WAIT = 3 * 10 ** 4, 20        # ขับ 1 คนพักตามรอบแล้วไปไม่ทันเวลาถึงปั๊ม / สายซ้ำ: ยิ่งรถรอนานยิ่งเลี่ยง (ชม.² จึงจับคู่ถึงเร็ว-โหลดเร็ว)
@@ -806,7 +807,7 @@ def pair(t, v, haspos):
     sr, low = v.get("vtype") == SR_TYPE, v.get("low")
     if v["nd"] <= 1:
         if b == "far":
-            c += FORBID
+            c += FORBID + int((t["km"] - MID_MAX) * C_FAR_KM)
             w.append(["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"])
         elif b == "mid":
             # ปั๊มศรีราชาไปใกล้ได้ตลอด จึงให้คันอื่นไปกลางก่อน / ในสายกลางเอาเที่ยวที่กม. น้อยสุด
@@ -862,7 +863,7 @@ def pair(t, v, haspos):
         c += int(_hours(vl, tl) * C_LATER_H)
     # --- ขับ 1 คน: พักตามรอบแล้วถึงปั๊มทันไหม ---
     tp = _pdt(t["tpump"]) if t.get("tpump") else None
-    if tl and v["nd"] == 1 and t["km"] and b != "far":
+    if tl and v["nd"] == 1 and t["km"]:
         used, free = v.get("duty") or (0, None)
         used = 0 if not free or _hours(free, tl) >= DRIVE_STOPS[-1][1] else used
         need = drive(t["km"] / SPEED, used)[0]
@@ -941,7 +942,7 @@ def move_reason(t, v, todo, pool):
         why.append(f"ไม่ทัน {hm(a)} (น่าจะถึงจุดโหลด {_fmt(at)[-5:]})")
     elif not same:
         why.append(f"ไม่มีงานโหลด {hm(a)}")
-    elif v["nd"] <= 1 and len(far) == len(same):
+    elif v["nd"] <= 1 and t["band"] != "far" and len(far) == len(same):
         why.append(f"งาน {hm(a)} เป็นสายไกลทั้ง {len(same)} เที่ยว ขับ 1 คนไปไม่ได้")
     elif again and len(again) == len(same):
         why.append(f"งาน {hm(a)} เป็นสาย{BAND_TH[last]}ทั้ง {len(same)} เที่ยว ซึ่งคันนี้เพิ่งไปมา")
@@ -966,8 +967,10 @@ def move_reason(t, v, todo, pool):
 
 def problems(t, v, haspos):
     """ปัญหาของคู่นี้ที่แก้ได้ด้วยการเปลี่ยนรถ -> [(ความหนัก, ข้อความ)]"""
-    out = []
-    for _, text, tag in pair(t, v, haspos)[1]:
+    out, w = [], pair(t, v, haspos)[1]
+    for _, text, tag in w:
+        if tag == "พักไม่พอ" and any(x[2] == "ขับ 1 ไปไกล" for x in w):      # ไปไกลคนเดียว = ปัญหาเดียวกัน ไม่นับซ้ำ
+            continue
         c = next((c for rx, c in FIXABLE if rx.search(tag)), 0)
         if c:
             out.append((c, "ขับ 1 คน ไปสายไกลไม่ได้" if tag.startswith("ขับ 1 ไปไกล") else text))
@@ -1001,7 +1004,7 @@ def arrange(todo, pool, haspos):
     แก้โดยสลับทีละคู่ (หรือเอารถข้างล่างที่เหลือมาแทน) คนอ่านจึงตามได้ว่าใครสลับกับใคร และคืนของเดิมทีละคู่ได้"""
     by = {v["vno"]: v for v in pool}
     empty, free = [t for t in todo if not t["vno"]], [v for v in pool if not v.get("trip")]
-    dummy = [C_EMPTY * 5] * len(empty)           # ไม่มีรถที่เหมาะ = ปล่อยว่าง ดีกว่าจัดผิดกฎเด็ดขาด
+    dummy = [FORBID * 3] * len(empty)            # ใส่รถให้ครบก่อนแล้วค่อยเตือน (Got 2026-12-26) ว่างเฉพาะตอนรถไม่พอ
     got = {t["row"]: free[j]["vno"] for t, j in zip(empty, assign_min([[pair(t, v, haspos)[0] for v in free] + dummy for t in empty]))
            if j is not None and j < len(free)}
     had = [t for t in todo if t["vno"]]
@@ -1325,6 +1328,9 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
     def own(v):
         """เที่ยววันนี้ในไฟล์ KM = ใบงานของเที่ยวที่รถคันนี้อยู่ในตารางปั๊มเอง (SAP เติมเลข 1 ท้ายชื่อปั๊มบางแห่ง)"""
         return any(name_key(x["to"]).removesuffix("1") in dest.get(v.get("trip"), ()) for x in today[v["vno"]])
+    idle = [v for v in pool if v["vno"] not in got.values()]
+    # คนที่ไปเป็นคนขับที่ 2 ได้: พขร. ของรถที่ยังไม่ได้งาน และไม่ได้ลา/หยุด
+    helper = [f"{v['n1'] or v['n2']} (รถ {v['vno']})" for v in idle if v["nd"] and all(not x[2].startswith("พขร. ") for x in chk.get(v))]
     rows, rep, moves = [], {"near": 0, "far": 0}, []
     since = _pdt(pat) or now
     for t in trips:
@@ -1333,9 +1339,11 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         if t["fixed"]:
             w.append(["warn", f"รถ {t['vno']} อยู่ {count[t['vno']]} เที่ยวในไฟล์", "รถซ้ำในไฟล์"])
         elif not v:
-            w.append(["bad", "ยังไม่มีรถ" + (" (เหลือแต่รถขับ 1 คน ไปสายไกลไม่ได้)" if t["band"] == "far" and pool else ""), "ยังไม่มีรถ"])
+            w.append(["bad", "ยังไม่มีรถ" + ("" if idle else " (รถในไฟล์ไม่พอกับจำนวนเที่ยว)"), "ยังไม่มีรถ"])
         else:
             w += pair(t, v, haspos)[1]
+            if t["band"] == "far" and v["nd"] == 1 and helper:
+                w.append(["info", "เพิ่มเป็นคนขับที่ 2 ได้ จากรถที่ยังไม่ได้งาน: " + ", ".join(helper[:6]), ""])
             arr = arrive(t, v, now, haspos, since) if pos is not None else None
             if arr and arr["s"] in ("go", "home") and arr["lv"] == "bad" and all(x[2] != "ไม่ทันโหลด" for x in w):
                 w.append(["warn", f"รถน่าจะถึงจุดโหลด {arr['t'][-5:]} น. ช้ากว่าเวลาโหลด {_hm(arr['d'] / 60)}", "ถึงจุดโหลดช้า"])
@@ -1389,7 +1397,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             "arr": {k: sum(1 for r in rows if r["arr"] and r["arr"]["s"] == k) for k in ("at", "go", "home")} |
             {"late": sum(1 for r in rows if r["arr"] and r["arr"]["s"] in ("go", "home") and r["arr"]["lv"] == "bad")},
             "chk": {k: sum(1 for r in rows if any(x[2].startswith(p) for x in r["w"])) for k, p in
-                    (("leave", "พขร. "), ("car", "รถไม่พร้อม"), ("top", "บัตร TOP หมด"), ("soon", "บัตร TOP เหลือ"), ("run", "ทำงาน "), ("rest", "พักไม่พอ"))},
+                    (("solo", "ขับ 1 ไปไกล"), ("leave", "พขร. "), ("car", "รถไม่พร้อม"), ("top", "บัตร TOP หมด"), ("soon", "บัตร TOP เหลือ"), ("run", "ทำงาน "), ("rest", "พักไม่พอ"))},
             "singleMid": sum(1 for r in rows if r["band"] == "mid" and by.get(r["vno"], {}).get("nd") == 1)}
     return {"date": d, "round": pump["round"], "rows": rows, "vehicles": vout, "notes": notes, "sum": summ, "moves": moves,
             "changes": changes(trips, got, by, haspos), "file": sum(1 for t in trips if t["vno"]), "gone": sum(1 for t in trips if t["gone"]), "past": past,

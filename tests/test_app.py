@@ -2155,11 +2155,26 @@ def test_dispatch_rules(fake):
     assert ["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"] in rows[7]["w"]
     assert all(len(x) == 3 and (x[2] or x[0] == "info") for q in rows.values() for x in q["w"])
     assert rows[8]["band"] == "near" and any(x[0] == "bad" and "ไม่ทันเวลาโหลด" in x[1] for x in rows[8]["w"]) and rows[6]["vno"] == ""
-    # มีแต่รถขับ 1 = สายไกลต้องปล่อยว่าง
+    # มีแต่รถขับ 1 = ใส่รถให้ครบก่อน แล้วเตือน (Got 2026-12-26) / รถไม่พอ = เว้นว่าง
     dsp_setup(dsp_pump_xlsx(vehicles=((901, 17, 1, "ก หนึ่ง", ""), (904, 17, 1, "ง หนึ่ง", ""))))
     R = D.build("Got", sh=DspSheet(), now=now)
     rows = {r["row"]: r for r in R["rows"]}
-    assert rows[6]["km"] == 150 and rows[7]["vno"] == "" and rows[8]["vno"]          # ขับ 1 ไปกลางได้ ไกลไม่ได้
+    assert rows[6]["km"] == 150 and rows[7]["vno"] == "" and "รถในไฟล์ไม่พอ" in rows[7]["w"][0][1] and rows[6]["vno"] and rows[8]["vno"]
+    dsp_setup(dsp_pump_xlsx(vehicles=((901, 17, 1, "ก หนึ่ง", ""), (904, 17, 1, "ง หนึ่ง", ""), (905, 17, 1, "จ หนึ่ง", ""), (906, 17, 1, "ฉ หนึ่ง", ""))))
+    R = D.build("Got", sh=DspSheet(), now=now)
+    rows = {r["row"]: r for r in R["rows"]}
+    assert R["sum"]["empty"] == 0 and R["sum"]["left"] == 1 and R["sum"]["chk"]["solo"] == 1
+    assert ["bad", "ขับ 1 คน แต่เป็นสายไกล (ให้เปลี่ยนรถ หรือเพิ่มคนขับ)", "ขับ 1 ไปไกล"] in rows[7]["w"]
+    left = next(v for v in R["vehicles"] if not v["used"])
+    assert any(x[1].endswith(f"{left['n1']} (รถ {left['vno']})") and "คนขับที่ 2" in x[1] for x in rows[7]["w"])
+    # เอารถออกเอง ทั้งที่ยังมีรถเหลือ = ไม่บอกว่ารถไม่พอ
+    B = D.build("Got", assign={"6": "901"}, sh=DspSheet(), now=now)
+    assert [r["w"][0][1] for r in B["rows"] if not r["vno"]] == ["ยังไม่มีรถ"] * 2
+    # จำเป็นต้องให้ขับ 1 ไปไกล: คันขับ 2 ได้เที่ยวที่ไกลกว่า คันขับ 1 ได้เที่ยวไกลที่ กม. น้อยสุด
+    ts = [{**dsp_t(k), "row": i, "vno": "", "org": "TOP SR"} for i, k in enumerate((668, 422, 621))]
+    vs = [dsp_v("1", 1, [150]), dsp_v("2", 2, [500]), dsp_v("3", 2, [500]), dsp_v("4", 1, [150])]
+    got = D.arrange(ts, vs, True)
+    assert got[1] in ("1", "4") and {got[0], got[2]} == {"2", "3"}
 
 
 def dsp_v(vno="1", nd=1, last=(), **kw):
@@ -2308,7 +2323,7 @@ def test_dispatch_checks_warn_only(fake):
     assert ("warn", "พขร. SL") in g["901"] and ("bad", "บัตร TOP หมด") in g["901"] and not any("รถไม่พร้อม" in x[1] for x in g["901"])       # บันทึกเก่าเกิน 3 วัน
     assert ("warn", "บัตร TOP เหลือ 16 วัน") in g["902"] and ("bad", "บัตร TOP หมด") in g["902"]
     assert ("warn", "ทำงาน 30 วันติด") in g["903"] and ("warn", "รถไม่พร้อม (CM)") in g["903"]
-    assert R["sum"]["chk"] == {"leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1}
+    assert R["sum"]["chk"] == {"solo": 0, "leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1}
 
 
 def dsp_t(km, at="2026-12-25 01:00"):
