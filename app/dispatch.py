@@ -18,7 +18,7 @@
 4. เลือกรถที่เวลาตั้งไว้ใกล้เวลาโหลดที่สุด ถ้าต้องเลื่อนเร็วขึ้น เอาคันที่อยู่ใกล้ฟลีตก่อน / คนที่วิ่งน้อยในเดือนนี้ได้สายยาวก่อน / รถที่จอดนาน (ซ่อมหรืออื่นๆ) แล้วกลับมาวิ่ง จัดตามปกติ ไม่เร่งให้สายยาว
 5. แจ้งเตือนอย่างเดียว ไม่มีผลกับการเลือกรถ: พขร. ลา/หยุด, รถไม่พร้อม, บัตร TOP หมด/ใกล้หมด (งานโหลดไทยออยล์), ทำงานติดกันนาน
 
-เวลาขับ/พักจริง: ชีต "บันทึกเวลาจอด/ขับ Fleet SR" (apps-script/rest_log.gs จดพิกัดทุก 5 นาที) จอดนิ่งครบ 10 ชม. ที่ไหนก็ได้ = เริ่มรอบใหม่
+เวลาขับ/พักจริง: แท็บ "บันทึกจอดรถ" ในไฟล์ "สถานะรถ real-time" (apps-script/rest_log.gs จดพิกัดทุก 5 นาที) จอดนิ่งครบ 10 ชม. ที่ไหนก็ได้ = เริ่มรอบใหม่
 ยังไม่มีข้อมูล = ประมาณจากเที่ยวล่าสุดใน KM + พิกัดตอนนี้
 
 รถถึงจุดโหลดจริง (Got 2026-12-26) = ช่องที่เห็นในแอปเท่านั้น ไม่ลงไฟล์ Excel: ถึงแล้วกี่โมง (จากชีตพิกัด) หรือน่าจะถึงกี่โมง
@@ -372,8 +372,7 @@ def upload_pump(user, name, b64, sh=None):
 def state(user):
     _guard(user)
     out = {"storeUrl": f"https://docs.google.com/spreadsheets/d/{config.TMS_STORE_SHEET_ID}/edit" if config.TMS_STORE_SHEET_ID else "",
-           "posUrl": f"https://docs.google.com/spreadsheets/d/{config.POS_SHEET_ID}/edit",
-           "restUrl": f"https://docs.google.com/spreadsheets/d/{config.REST_SHEET_ID}/edit", "svc": config.service_account_email()}
+           "posUrl": f"https://docs.google.com/spreadsheets/d/{config.POS_SHEET_ID}/edit", "svc": config.service_account_email()}
     for k in ("dsp_km", "dsp_pump"):
         r = db.one("select at, by, info from tms_store where k=%s", (k,))
         out[k[4:]] = {**(r["info"] or {}), "at": str_(r["at"])[:16], "by": str_(r["by"])} if r else None
@@ -733,7 +732,7 @@ def parse_rest(rows, now):
 def add_rest(pos, now, sh=None):
     """ใส่เวลาจอด/ขับจริงให้พิกัด p["real"] / ยังไม่มีแท็บหรืออ่านไม่ได้ = ใช้แบบประมาณเหมือนเดิม"""
     try:
-        real = parse_rest((sh or Sheets(config.REST_SHEET_ID)).get(config.REST_TAB, "A1:J3000"), now)
+        real = parse_rest((sh or Sheets(config.POS_SHEET_ID)).get(config.REST_TAB, "A1:J3000"), now)
     except SheetsError:
         return
     for v, r in real.items():

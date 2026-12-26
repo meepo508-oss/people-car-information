@@ -1,8 +1,8 @@
 // ==================================================
 // บันทึกเวลาจอด / เวลาขับจริงจาก GPS เฉพาะรถกลุ่ม Fleet SR
-// (อ่านชีตพิกัดและชีตข้อมูลรถอย่างเดียว ไม่แก้อะไรใน 2 ชีตนั้น)
+// (อ่านแท็บ DATA และชีตข้อมูลรถอย่างเดียว เขียนเฉพาะ 2 แท็บของตัวเอง)
 //
-// ทุก 5 นาที เขียนลงชีต "บันทึกเวลาจอด/ขับ Fleet SR" 2 แท็บ
+// ทุก 5 นาที เขียนลงไฟล์ "สถานะรถ real-time" 2 แท็บ
 // - บันทึกจอดรถ   : ตอนนี้แต่ละคันจอดหรือวิ่ง ขับมาแล้วเท่าไร (คันละ 1 แถว)
 // - ประวัติการจอด  : ทุกครั้งที่จอดตั้งแต่ 25 นาที จอดที่ไหน กี่โมงถึงกี่โมง
 //
@@ -16,10 +16,8 @@ const REST = Object.freeze({
   SOURCE_TAB: "DATA",
   FLEET_ID: "15Jm8Z8MJXNbYW6hSZxIS9UXE6lwywNXbXgaJbucDks0",
   FLEET_TAB: "ข้อมูลรถ",
-  TARGET_ID: "12VSlwQBKmr4aBRtOxqbJWActgZH0zzgOpYe9FpHv7to",
   TARGET_TAB: "บันทึกจอดรถ",
   LOG_TAB: "ประวัติการจอด",
-  APP_ACCOUNT: "people-car@people-car-516104.iam.gserviceaccount.com",   // บัญชีที่แอปใช้อ่านชีต
   HEAD: ["เบอร์รถ", "ตอนนี้", "ตั้งแต่", "สถานที่", "ขับในรอบนี้", "ขับต่อเนื่อง", "พักยาวล่าสุด เริ่ม", "พักยาวล่าสุด ถึง", "พักยาวที่", "GPS ล่าสุด", "ข้อมูลระบบ (ห้ามแก้)"],
   LOG_HEAD: ["เบอร์รถ", "จอดตั้งแต่", "ถึง", "นาน (ชม.:นาที)", "สถานที่", "แบบ"],
   LOG_MAX: 60000,   // เก็บประวัติไม่เกินนี้ เกินแล้วลบ 10,000 แถวเก่าสุด
@@ -39,9 +37,6 @@ function installRestLog() {
   removeRestLog();
   recordRest();
 
-  // ให้แอปอ่านชีตนี้ได้ (ดูอย่างเดียว)
-  SpreadsheetApp.openById(REST.TARGET_ID).addViewer(REST.APP_ACCOUNT);
-
   ScriptApp.newTrigger("recordRest").timeBased().everyMinutes(5).create();
   console.log("เริ่มจดแล้ว ทุก 5 นาที");
 }
@@ -60,11 +55,10 @@ function recordRest() {
 
   try {
     const fleet = readFleet_(SpreadsheetApp.openById(REST.FLEET_ID).getSheetByName(REST.FLEET_TAB).getRange("A1:Z1000").getDisplayValues());
-    const source = SpreadsheetApp.openById(REST.SOURCE_ID).getSheetByName(REST.SOURCE_TAB);
-    const cars = readCars_(source.getDataRange().getValues(), Date.now(), fleet);
+    const book = SpreadsheetApp.openById(REST.SOURCE_ID);
+    const cars = readCars_(book.getSheetByName(REST.SOURCE_TAB).getDataRange().getValues(), Date.now(), fleet);
     if (!cars.length) return;               // ชีตพิกัดว่างชั่วคราว: เก็บของเดิมไว้
 
-    const book = SpreadsheetApp.openById(REST.TARGET_ID);
     const sheet = tab_(book, REST.TARGET_TAB, REST.HEAD);
     const log = tab_(book, REST.LOG_TAB, REST.LOG_HEAD);
     const last = sheet.getLastRow();
@@ -91,7 +85,7 @@ function tab_(book, name, head) {
   const old = book.getSheetByName(name);
   if (old) return old;
 
-  const sheet = book.insertSheet(name);
+  const sheet = book.insertSheet(name, book.getSheets().length);   // ต่อท้าย ไม่ขยับแท็บเดิม
   sheet.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight("bold").setBackground("#d9ead3");
   sheet.setFrozenRows(1);
   if (head === REST.HEAD) sheet.hideColumns(head.length);

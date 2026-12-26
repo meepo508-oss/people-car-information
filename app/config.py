@@ -17,8 +17,7 @@ B100_SHEET_ID = os.environ.get("B100_SHEET_ID", "1qg81SOVDeBbiZLWpyafwCCKSi8Dn-u
 # ชีต "สถานะรถ real-time" (พิกัดรถ + เวลาเดินทางกลับฟลีต) ใช้ในเมนูจัดรถ อ่านอย่างเดียว
 POS_SHEET_ID = os.environ.get("POS_SHEET_ID", "1Xk7HvKTop7qr7Gnr-7sYYjoZiqfh3dnz351E2C895P0")
 POS_TAB = "DATA"
-# เวลาจอด/ขับจริงจาก GPS เฉพาะ Fleet SR (Got 2026-12-26) apps-script/rest_log.gs เขียนทุก 5 นาที แอปอ่านอย่างเดียว
-REST_SHEET_ID = os.environ.get("REST_SHEET_ID", "12VSlwQBKmr4aBRtOxqbJWActgZH0zzgOpYe9FpHv7to")
+# เวลาจอด/ขับจริงจาก GPS เฉพาะ Fleet SR (Got 2026-12-26) อยู่ในไฟล์เดียวกับพิกัด apps-script/rest_log.gs เขียนทุก 5 นาที แอปอ่านอย่างเดียว
 REST_TAB = "บันทึกจอดรถ"
 # ชีตเก็บข้อมูลไฟล์ที่อัพในแท็บ TMS (Got 2026-12-22 "ทุกครั้งที่อัพไฟล์ต่างๆ ให้เอาข้อมูลมาฝากในชีตนี้") ว่าง = ไม่เก็บ
 TMS_STORE_SHEET_ID = os.environ.get("TMS_STORE_SHEET_ID", "1SBAWOJbCmCJqTZSOE7BrB83dW202Dl0PdCNBPGx4bAo")
