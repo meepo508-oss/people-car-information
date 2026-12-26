@@ -2295,6 +2295,83 @@ def test_dispatch_road_and_outbound():
     assert D.outbound(pos["1"], [{**trip, "t": "00:00"}], now) is None and D.outbound(pos["1"], [], now) is None
 
 
+DSP_POS_HEAD = ["GPSDateTime", "LocalLocation", "เบอร์รถ", "KMจากปัจจุบันถึงฟลีต", "เวลาเดินทางถึงฟลีต", "Latitude", "Longitude", "ถึงจุดรับน้ำมัน", "เวลาเข้าโรงจ่าย", "เข้าโรงจ่ายแล้ว"]
+
+
+def test_dispatch_arrive_at_load_point():
+    """Got 2026-12-26: ช่อง "รถถึงจุดโหลดจริง" หลังเวลาถึงจุดโหลด"""
+    from app import dispatch as D
+    now, g = datetime(2026, 12, 25, 3, 0), "25/12/2026, 02:50:00"
+    top, fleet, far = ("13.110", "100.913"), ("13.117", "101.015"), ("14.0", "101.0")
+    pos = D.parse_positions([DSP_POS_HEAD,
+                             [g, "ลานจอด ไทยออยล์/ ทุ่งสุขลา", "1", "11", "00:20", *top, "25/12/2026, 01:40", "", "คลังไทยออยล์/ x"],
+                             [g, "ฟลีต", "2", "0", "00:00", *fleet, "", "", ""],
+                             [g, "ทางหลวง", "3", "100", "02:30", *far, "", "", ""],
+                             ["24/12/2026, 10:00:00", "ทางหลวง", "4", "100", "02:30", *far, "", "", ""],
+                             [g, "ทางหลวง", "5", "100", "02:30", *far, "24/12/2026, 23:00", "24/12/2026, 23:30", "คลังไทยออยล์"],
+                             [g, "ทางหลวง", "6", "100", "02:30", *far, "24/12/2026, 23:00", "24/12/2026, 23:30", "คลังน้ำมันหนองแค"],
+                             [g, "ฟลีต", "7", "0", "00:00", *fleet, "24/12/2026, 23:00", "ไม่ใช่เวลา", ""]], now)
+    asked = []
+    D.add_road(pos, list(pos), now, [], road=lambda p: [120] * len(p))
+    D.add_load(pos, [*pos, "9"], ["TOP SR"], now, road=lambda p, o: asked.append((o, len(p))) or [20, 0, *[140] * (len(p) - 2)])
+    assert asked == [("TOP SR", 6)] and pos["1"]["here"] == ["TOP SR"] and pos["2"]["leg"] == {"TOP SR": 30}
+    old = datetime(2026, 12, 20)
+
+    def a(v, at="2026-12-25 01:00", trip=1, live=True, since=old, **kw):
+        x = D.arrive({"row": 1, "tload": at, "org": "TOP SR"}, {"trip": trip, "pos": {**pos[v], **kw} if v in pos else None}, now, live, since)
+        return x["s"], x["t"][-5:], x["d"], x["lv"]
+    assert a("1") == ("at", "01:40", 40, "bad") and a("1", "2026-12-25 09:00") == ("at", "01:40", -440, "ok")
+    assert a("1", trip=None, since=now) == ("at", "", None, "ok")                            # รถที่เพิ่งจัดให้: เวลาเข้าคลังเป็นของเที่ยวก่อน
+    assert a("1", "2026-12-25 17:00") == ("at", "", None, "ok")                              # เข้าก่อนเวลาโหลดเกิน 10 ชม. = เที่ยวก่อน
+    assert a("5") == ("at", "23:00", -120, "ok") and a("5", live=False)[0] == "at"
+    assert a("6")[0] == "none" and a("6", "2026-12-25 09:00")[0] == "go"                      # เข้าคลังอื่น ไม่นับ
+    assert a("7", "2026-12-25 09:00") == ("home", "03:30", -330, "ok")                       # แวะลานจอดแล้วกลับมาก่อนเวลาโหลด
+    assert a("2", "2026-12-25 09:00") == ("home", "03:30", -330, "ok") and a("2", "2026-12-25 03:40") == ("home", "03:30", -10, "warn")
+    assert a("2") == ("home", "03:30", 150, "bad")
+    assert a("3", "2026-12-25 05:00") == ("go", "06:30", 90, "bad") and a("3")[0] == "none"   # 140 กม. ÷ 40 = 3:30
+    assert a("3", "2026-12-25 08:50", out="x", back="2026-12-25 08:00") == ("go", "08:30", -20, "warn")
+    assert a("4", "2026-12-25 09:00")[0] == a("9")[0] == a("2", "")[0] == a("2", live=False)[0] == "none"
+    # แผนที่: รถบรรทุกก่อน ที่เหลือถนนรถยนต์ / ล่มทั้งคู่ = None ไม่ล้ม
+    D._load_km.clear()
+    urls = []
+
+    def get(u, *_a):
+        urls.append(u)
+        return {"sources_to_targets": [[{"distance": 19.0}]]} if "sources_to_targets" in u else {"distances": [[500000.0]]}
+    pts = [(13.117, 101.015), (18.0, 99.0)]
+    assert D.load_km(pts, "TOP SR", get, 0) == [19.0, 500.0] and len(urls) == 2 and "destinations=1&" in urls[1]
+    D._load_km.clear()
+
+    def down(*_a):
+        raise OSError("x")
+    assert D.load_km(pts, "TOP SR", down, 0) == [None, None]
+
+
+def test_dispatch_table_details(fake):
+    """ข้อมูลในตาราง: สถานะรถถึงจุดโหลด / รถที่ไปแทนได้ / ดึงพิกัดใหม่ และไฟล์ Excel ไม่มีข้อมูลนี้"""
+    from app import dispatch as D
+    dsp_setup()
+    now = datetime(2026, 12, 24, 20, 0)
+    no = lambda p: [None] * len(p)  # noqa: E731
+    R = D.build("Got", sh=DspSheet(), now=now, road=no)
+    rows = {r["row"]: r for r in R["rows"]}
+    assert [rows[x]["arr"]["s"] for x in (6, 7, 8)] == ["home", "go", "home"] and R["sum"]["arr"] == {"at": 0, "go": 1, "home": 2, "late": 0}
+    assert rows[6]["pick"] == "ไทยออยล์ ศรีราชา" and [p["name"] for p in rows[6]["parts"]] == ["ใกล้หนึ่ง", "ใกล้สอง2"] and R["posAt"]
+    T = {r["row"]: r["vno"] for r in R["rows"]}
+    for r in R["rows"]:                                               # ทุกคันที่เสนอ เลือกแล้วต้องไม่มีเที่ยวไหนแดง
+        for x in r["alts"]:
+            n = {**T, r["row"]: x["vno"], **({x["row"]: r["vno"]} if x["row"] else {})}
+            q = D.build("Got", assign={str(k): v for k, v in n.items()}, sh=DspSheet(), now=now, road=no)
+            assert q["sum"]["bad"] == 0, (r["row"], x)
+    assert any(r["alts"] for r in R["rows"]) and all("904" != x["vno"] for r in R["rows"] for x in r["alts"])
+
+    class Moved(DspSheet):
+        rows = [DspSheet.rows[0], *[["24/12/2026, 20:00:00", "ลานจอด ไทยออยล์/ ต.ทุ่งสุขลา", v, "11", "00:20", ""] for v in ("901", "902", "903")]]
+    keep = {str(k): v for k, v in T.items()}
+    s = lambda **o: {r["arr"]["s"] for r in D.build("Got", assign=keep, opts=o, sh=Moved(), now=now, road=no)["rows"]}  # noqa: E731
+    assert "at" not in s() and s(fresh=True) == {"at"}
+
+
 def test_dispatch_positions_unavailable(fake):
     from app.sheets import SheetsError
     D = dsp_setup()
