@@ -5344,7 +5344,7 @@ function bindTms() {
 /* ============================== จัดรถ (Got 2026-12-24) ==============================
    ① ตารางปั๊ม (ปลายทางข้างบน / เบอร์รถรอจัดข้างล่าง)  ② ไฟล์ KM (1 Reference = 1 เที่ยว)  ③ จัดรถ
    ไฟล์ KM ~7 MB ใหญ่เกินที่เซิร์ฟเวอร์รับ (4.5 MB) จึงอ่านในเบราว์เซอร์ แล้วส่งเฉพาะช่องที่ใช้ */
-const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, base: {}, past: false, man: false, f: 'all', q: '', sel: null, list: [] };
+const DSP = { st: null, R: null, opened: false, busy: false, kms: {}, base: {}, first: {}, past: false, man: false, f: 'all', q: '', sel: null, list: [] };
 const DSP_BAND = { near: 'ใกล้', mid: 'กลาง', far: 'ไกล', xfar: 'ไกลมาก' };
 const dspChip = (b, t) => (b ? `<span class="dsp-b ${b}">${esc(t || DSP_BAND[b])}</span>` : '<span class="dsp-b none">?</span>');
 
@@ -5473,7 +5473,7 @@ function dspSetup() {
       <li>ถึงจุดโหลด = กลับถึงฟลีต + 1 ชม. · เวลากลับ = ถนนสายหลักของรถบรรทุก ÷ 40 กม./ชม. ใช้พิกัดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></li>
       <li>งานรอบก่อนที่ยังไม่จบ: ดูจาก<a class="lnk" href="${esc(s.tripUrl || '#')}" target="_blank" rel="noopener">ชีตรายงานสถานะรถส่งสถานี ↗</a> ถ้ายังไม่มีเวลาออกปั๊มสุดท้าย = รถยังไม่ว่าง คิดเวลาส่งปั๊มที่เหลือ (ปั๊มละ 1 ชม.) แล้วค่อยกลับฟลีต · ถ้าพิกัดบอกว่ารถกลับมาแล้ว ถือว่าจบ แม้ชีตยังไม่ลงเวลา</li>
       <li>สถานะรถปัจจุบัน / สถานะเข้าโรงจ่าย: มาจากชีตสถานะรถ ณ เวลาพิกัดที่แสดง กด "อัปเดตพิกัดรถ" เพื่อดูล่าสุด · ชีตนั้นล้างเวลาทุกวัน 21:00 น. หลังจากนั้นใช้เวลาจากชีตรายงาน ถ้ามี</li>
-      <li>ไฟล์ที่ใส่รถมาแล้ว: ตรวจตามกฎเดียวกัน แก้เฉพาะเที่ยวที่ผิดกฎโดยสลับทีละคู่ และบอก เดิม → ใหม่ เที่ยวที่เลยเวลาโหลดแล้วไม่แก้</li>
+      <li>ไฟล์ที่ใส่รถมาแล้ว: ตรวจตามกฎเดียวกัน แก้เฉพาะเที่ยวที่ผิดกฎ และบอก เดิม → ใหม่ · ถ้าใส่มาบางเที่ยว ระบบสลับกับเที่ยวที่เพิ่งจัดให้ได้ด้วย เที่ยวที่เลยเวลาโหลดแล้วไม่แก้</li>
       <li>ไฟล์ KM อัพเฉพาะวันใหม่ก็ได้ ระบบจำเที่ยวเก่าไว้ 60 วัน เพื่อเช็คสายซ้ำ</li>
       ${s.storeUrl ? `<li>ไฟล์ที่อัพเก็บไว้ใน<a class="lnk" href="${esc(s.storeUrl)}" target="_blank" rel="noopener">ชีต TMS ↗</a> อัพใหม่ = แทนไฟล์เก่าในชีต</li>` : ''}</ul></details>`;
 }
@@ -5488,16 +5488,17 @@ async function dspUpload(list, want) {
     }
   });
   if (!ok) return;
-  DSP.R = null; DSP.kms = {}; DSP.base = {}; DSP.past = false; DSP.f = 'all'; DSP.q = ''; dspClose(); $('dspOut').innerHTML = ''; dspSetup();
+  DSP.R = null; DSP.kms = {}; DSP.base = {}; DSP.first = {}; DSP.past = false; DSP.f = 'all'; DSP.q = ''; dspClose(); $('dspOut').innerHTML = ''; dspSetup();
   const ar = DSP.st.archive;
   if (ar && !ar.ok) toast('อัพไฟล์แล้ว แต่เก็บลงชีต TMS ไม่ได้: ' + ar.msg, true);
   else toast('อัพไฟล์แล้ว: ' + f.name + (ar ? ` · เก็บลงชีต TMS แล้ว (แท็บ ${ar.tabs.join(', ')})` : ''));
 }
 const dspAssign = () => Object.fromEntries(DSP.R.rows.filter((r) => !r.fixed && (r.vno || r.file)).map((r) => [r.row, r.vno]));   // ว่างในเที่ยวที่ไฟล์มีรถ = เอารถออก
 async function dspBuild(assign, fresh) {
-  const ok = await dspRun(fresh ? 'กำลังดึงพิกัดรถล่าสุด…' : assign ? 'กำลังตรวจกฎใหม่…' : 'กำลังดึงพิกัดรถและจัดรถ…', async () => { DSP.R = await call('dspBuild', DSP.kms, assign || null, { past: DSP.past, base: DSP.base, fresh: !!fresh }); });
+  const ok = await dspRun(fresh ? 'กำลังดึงพิกัดรถล่าสุด…' : assign ? 'กำลังตรวจกฎใหม่…' : 'กำลังดึงพิกัดรถและจัดรถ…', async () => { DSP.R = await call('dspBuild', DSP.kms, assign || null, { past: DSP.past, base: DSP.base, first: DSP.first, fresh: !!fresh }); });
   if (ok) DSP.man = !!assign;
   if (ok && !assign) {
+    DSP.first = DSP.R.first || {};                 // ก่อนสลับ: ใช้คืนของเดิมทั้งกลุ่ม
     DSP.base = Object.fromEntries(DSP.R.rows.filter((r) => !r.file && r.vno).map((r) => [r.row, r.vno]));   // ที่ระบบจัดให้ = "เดิม" ของการแก้เอง
     DSP.f = 'all'; DSP.q = ''; dspClose(); dspSetup();
   }
@@ -5533,7 +5534,7 @@ const dspChangeText = (R) => `แก้รถ ตารางปั๊ม ${thDa
 /** คืนรถเดิมของกลุ่มที่สลับกัน (null = ทุกกลุ่ม) */
 function dspBack(g) {
   const a = dspAssign();
-  DSP.R.changes.filter((c) => g === null || c.g === g).forEach((c) => { a[c.row] = c.old.vno; });
+  DSP.R.changes.filter((c) => g === null || c.g === g).forEach((c) => Object.entries(c.back).forEach(([r, v]) => { a[r] = v; if (r in DSP.base) DSP.base[r] = v; }));
   return dspBuild(a);
 }
 /* ---------- ตารางผลจัดรถ (Got 2026-12-26 "เอาตารางแบบนี้"): เรียงตามไฟล์ตารางปั๊ม กดแถว = ข้อมูลเต็ม ---------- */

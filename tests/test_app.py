@@ -2997,3 +2997,28 @@ def test_dispatch_swap_never_makes_late(fake):
     assert D.arrange(todo, [one, two, three], True) == {1: "2", 2: "3", 3: "1"}
     assert D.arrange(todo[:2], [one, two], True) == {1: "1", 2: "2"}                    # สลับแล้วงาน 01:00 ไปไม่ทัน = ไม่สลับ
     assert D.arrange(todo[:2], [v("1", 1, 0), two], True) == {1: "2", 2: "1"}            # กลับทัน = สลับได้ตามเดิม
+    # ไฟล์ใส่รถมาบางเที่ยว: ขับ 1 ไปไกลในไฟล์ ได้รถขับ 2 ที่เพิ่งจัดให้เที่ยวว่าง
+    free = {**two, "trip": 0}
+    first = {}
+    assert D.arrange([t(1, 450, 17, "1"), t(2, 150, 9, "")], [one, free], True, first) == {1: "2", 2: "1"} and first == {1: "1", 2: "2"}
+    # เที่ยวว่างได้รถที่กลับไม่ทัน: สลับกับเที่ยวในไฟล์ที่โหลดเย็น / เรื่องเล็ก (สายซ้ำ) ของเที่ยวว่าง ไม่ไปรบกวนรถในไฟล์
+    late = {**v("9", 1, 14), "trip": 0}
+    assert D.arrange([t(1, 250, 17, "3"), t(2, 250, 9, "")], [three, late], True) == {1: "9", 2: "3"}
+    assert D.arrange([t(1, 250, 17, "3"), t(2, 100, 17, "")], [three, late], True) == {1: "3", 2: "9"}
+
+
+def test_dispatch_mixed_file_changes_and_undo(fake):
+    """27 ธ.ค. 2026 ของจริง: ไฟล์ใส่รถเฉพาะรอบเย็น -> แสดงเฉพาะเที่ยวในไฟล์ที่เปลี่ยน คืนของเดิมแล้วไม่มีรถซ้ำ"""
+    from app import dispatch as D
+    by = {n: {**dsp_v(n, nd, [300 if nd == 2 else 100]), "today": "", "back": datetime(2026, 12, 24, 20)} for n, nd in (("1", 1), ("2", 2), ("3", 2))}
+    t = lambda row, km, h, v, old="": {**dsp_t(km), "row": row, "vno": v, "old": v or old, "org": "TOP SR", "tload": f"2026-12-25 {h:02d}:00", "depot": "PC", "seq": str(row), "raw": "x", "fixed": False}  # noqa: E731
+    trips, first = [t(1, 450, 17, "1"), t(2, 150, 9, "")], {}
+    got = D.arrange(trips, [by["1"], by["2"]], True, first)
+    C = D.changes(trips, got, by, True, first)
+    assert [(c["row"], c["old"]["vno"], c["new"]["vno"], c["back"]) for c in C] == [(1, "1", "2", {"1": "1", "2": "2"})] and "ขับ 1 คน ไปสายไกลไม่ได้" in C[0]["why"][0]
+    # เปลี่ยนรถเองต่อ: รายการเดิมยังอยู่ เที่ยวว่างที่ไม่ได้แก้ไม่โผล่มาในรายการ / แก้เที่ยวว่างเอง = "แก้เอง"
+    man = [t(1, 450, 17, "1"), t(2, 150, 9, "", "1")]
+    assert [c["row"] for c in D.changes(man, got, by, True, first)] == [1]
+    assert [(c["row"], c["why"][0]) for c in D.changes(man, {1: "2", 2: "3"}, by, True, first) if c["row"] == 2] == [(2, "แก้เอง")]
+    back = {int(k): x for k, x in C[0]["back"].items()}
+    assert len(set(back.values())) == 2 and D.changes([man[0], t(2, 150, 9, "", "2")], back, by, True, first) == []
