@@ -2232,6 +2232,11 @@ def test_dispatch_rest_anywhere_from_gps(fake):
     go = lambda rest=None: {v["vno"]: v["pos"] for v in D.build("Got", sh=DspSheet(), now=now, road=lambda q: [None] * len(q), rest=rest)["vehicles"]}  # noqa: E731
     pos = go(RestSheet(row("901", "จอด", "24/12/2026 09:00", "0:00", "0:00", "24/12/2026 09:00", "ยังจอดอยู่")))
     assert pos["901"]["since"] == "24/12/2026, 09:00" and pos["901"]["real"]["stop"] and "real" not in pos["902"]
+    # จอดอยู่ก่อนเริ่มจด / เพิ่งเริ่มจด = ไม่รู้ว่าจอดตั้งแต่เมื่อไร ไม่ทับเวลาในชีตพิกัด
+    for st in ("จอด", "เพิ่งเริ่มจด"):
+        q = go(RestSheet(row("901", st, "24/12/2026 19:00", "0:00", "0:00")))["901"]
+        assert q["since"] != "24/12/2026, 19:00" and not q["real"]["seen"]
+    assert go(RestSheet(row("901", "จอด", "24/12/2026 19:00", "2:00", "0:00")))["901"]["since"] == "24/12/2026, 19:00"
 
     class NoTab:
         def get(self, *_a):

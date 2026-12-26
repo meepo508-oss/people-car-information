@@ -725,7 +725,7 @@ def parse_rest(rows, now):
         if not v or not at or not since or used is None or cont is None or now - at > timedelta(hours=1):
             continue
         a, b = _dmy(g("from")), _dmy(g("to"))
-        out[v] = {"stop": g("now") == "จอด", "since": _fmt(since), "loc": g("loc")[:80], "used": used, "cont": cont, "at": _fmt(at),
+        out[v] = {"stop": g("now") == "จอด", "run": g("now") == "วิ่ง", "since": _fmt(since), "loc": g("loc")[:80], "used": used, "cont": cont, "at": _fmt(at),
                   "long": {"from": _fmt(a), "to": _fmt(b) if b else "", "loc": g("where")[:80]} if a else None}
     return out
 
@@ -740,7 +740,9 @@ def add_rest(pos, now, sh=None):
         p = pos.get(v)
         if p and not p["old"]:
             p["real"] = r
-            if p["line"] <= HOME_KM:               # คอลัมน์เวลาจอดในชีตพิกัดไม่เริ่มนับใหม่เมื่อรถออกไปแล้วกลับมา
+            # เห็นตอนเริ่มจอดจริงไหม (จอดอยู่ก่อนเริ่มจด = ไม่เห็น ใช้เวลาในชีตพิกัดต่อ)
+            r["seen"] = r["run"] or r["stop"] and bool(r["used"] or r["long"])
+            if p["line"] <= HOME_KM and r["seen"]:  # คอลัมน์เวลาจอดในชีตพิกัดไม่เริ่มนับใหม่เมื่อรถออกไปแล้วกลับมา
                 p["since"] = (_pdt(r["since"]) if r["stop"] else now).strftime("%d/%m/%Y, %H:%M")
 
 
@@ -1247,7 +1249,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         out = outbound(p, h, now, single) if p and not p["old"] else None
         ran = next(((s, x) for x in reversed([*h, *today.get(v["vno"], [])]) for s in [_start(x)] if s and s <= now), None)
         stop = _dmy(p.get("since", "")) if p else None
-        if ran and stop and stop < ran[0] and p["km"] <= HOME_KM and not p.get("real"):
+        if ran and stop and stop < ran[0] and p["km"] <= HOME_KM and not (p.get("real") or {}).get("seen"):
             # ชีตพิกัดยังนับเวลาจอดต่อจากก่อนออกเที่ยวล่าสุด = เริ่มจอดจริงไม่ก่อนเวลาที่วิ่งเที่ยวนั้นจบ
             k = 2 * (ran[1]["km"] or 0) / SPEED
             p["since"] = min(now, ran[0] + timedelta(hours=drive(k)[0] if single else k)).strftime("%d/%m/%Y, %H:%M")

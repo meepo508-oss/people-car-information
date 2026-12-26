@@ -5556,7 +5556,7 @@ function dspRest(v) {
   const p = v.pos, r = p && !p.old && p.real, t = (x) => `${dspDm(x)} ${dspHm(x)} น.`;
   if (!r) return p && v.nd === 1 ? '<small>ประมาณจากเที่ยวล่าสุดและพิกัดตอนนี้ (ยังไม่มีเวลาจอดจริงของรถคันนี้)</small>' : '';
   const L = r.long;
-  return `${r.stop ? 'จอดอยู่' : 'กำลังวิ่ง'} ตั้งแต่ ${t(r.since)}<br>${L ? `ขับในรอบนี้ ${dspClock(r.used)} · ขับต่อเนื่อง ${dspClock(r.cont)}` : `ขับมาแล้วอย่างน้อย ${dspClock(r.used)}`}
+  return `${r.stop ? 'จอดอยู่' : r.run ? 'กำลังวิ่ง' : 'เพิ่งเริ่มจด'} ตั้งแต่ ${t(r.since)}<br>${L ? `ขับในรอบนี้ ${dspClock(r.used)} · ขับต่อเนื่อง ${dspClock(r.cont)}` : `ขับมาแล้วอย่างน้อย ${dspClock(r.used)}`}
     <br><small>${L ? `พักยาวล่าสุด ${t(L.from)} – ${L.to ? t(L.to) : 'ตอนนี้'} ที่ ${esc(L.loc.split('/')[0])}` : 'ยังไม่เคยเห็นจอดครบ 10 ชม. ตั้งแต่เริ่มจด จึงคิดเวลากลับแบบประมาณ'}<br>จาก GPS ล่าสุด ${dspHm(r.at)} น. เห็นว่ารถจอด ไม่รู้ว่าคนขับได้นอนไหม</small>`;
 }
 const dspHist = (v) => v.hist.slice(-3).reverse().map((h) => `<div>${dspChip(h.band)} ${esc(h.to)} ${tmsN(h.km)} กม. <small>${dspDm(h.d)}${h.v ? ` · ขับรถ ${esc(h.v)}` : ''}</small></div>`).join('') || 'ไม่มีประวัติ';

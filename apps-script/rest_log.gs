@@ -30,6 +30,7 @@ const REST = Object.freeze({
   JOIN_MIN: 15,     // ขยับรถในลานไม่เกิน 15 นาที และไม่เกิน 1 กม. = จอดต่อเนื่อง
   JOIN_KM: 1,
   GAP_MIN: 15,      // GPS หายนานกว่านี้ คิดเวลาขับจากระยะทางแทน
+  LOST_MIN: 60,     // GPS ไม่มีค่าใหม่นานกว่านี้ = แสดงว่า GPS ไม่ส่ง
   SPEED: 40
 });
 
@@ -165,7 +166,9 @@ function nextRows_(old, cars, fleet, fmt) {
     if (s && s.a) state[key_(r[0])] = s;
   });
 
+  let newest = 0;
   cars.forEach(function(c) {
+    newest = Math.max(newest, c.t);
     state[c.v] = step_(state[c.v], c, function(p) {
       const n = min_(p.s, p.e);
       if (n >= REST.SHORT_MIN) log.push([fleet[c.v], fmt(p.s), fmt(p.e), hm_(n), p.loc, n >= REST.LONG_MIN ? "พัก 10 ชม." : "พักย่อย"]);
@@ -176,7 +179,7 @@ function nextRows_(old, cars, fleet, fmt) {
   return {
     log: log,
     rows: keys.map(function(k) {
-      return state[k] ? toRow_(fleet[k], state[k], fmt) : REST.HEAD.map(function(_, i) { return i === 0 ? fleet[k] : i === 1 ? "ไม่มีพิกัด" : ""; });
+      return state[k] ? toRow_(fleet[k], state[k], fmt, newest) : REST.HEAD.map(function(_, i) { return i === 0 ? fleet[k] : i === 1 ? "ไม่มีพิกัด" : ""; });
     })
   };
 }
@@ -239,7 +242,7 @@ function step_(s, c, done) {
 }
 
 
-function toRow_(v, s, fmt) {
+function toRow_(v, s, fmt, newest) {
   const a = s.a;
   const stay = min_(a.s, a.e);
   const stopped = stay >= REST.STOP_MIN;
@@ -249,7 +252,9 @@ function toRow_(v, s, fmt) {
   const used = stay >= REST.LONG_MIN ? 0 : s.u + extra;
   const cont = stay >= REST.SHORT_MIN ? 0 : s.c + extra;
 
-  return [v, stopped ? "จอด" : "วิ่ง", fmt(stopped || !s.m ? a.s : s.m), a.loc, hm_(used), hm_(cont),
+  const now = stopped ? "จอด" : s.m || s.u ? "วิ่ง" : "เพิ่งเริ่มจด";
+
+  return [v, newest - a.e > REST.LOST_MIN * 60000 ? "GPS ไม่ส่ง" : now, fmt(stopped || !s.m ? a.s : s.m), a.loc, hm_(used), hm_(cont),
     long ? fmt(long.s) : "", long ? (long.e ? fmt(long.e) : "ยังจอดอยู่") : "", long ? long.loc : "", fmt(a.e), JSON.stringify(s)];
 }
 
