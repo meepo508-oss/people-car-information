@@ -79,7 +79,9 @@ C_SHARE, SHARE_MAX, SHARE_DAYS = 3000, 5, 30     # ไกลมาก: ต่อ
 C_SR_FAR = 2 * 10 ** 7                  # ปั๊มศรีราชาไปไกลเป็นคันสุดท้าย (Got 2026-12-26 "ทำไมรถปั๊มศรีราชา ถึงไปงานไกล")
 # แก้รถที่ใส่มาแล้ว: เปลี่ยน 1 เที่ยว / รถที่มีใบงานใน SAP วันนั้นแล้ว (เปลี่ยนแล้วต้องไปแก้ใน SAP ด้วย)
 C_CHANGE, C_MOVE, C_HASREF = 5000, 5 * 10 ** 4, 3 * 10 ** 4      # C_MOVE: ตอนแก้เรื่องหนัก เปลี่ยนรถในไฟล์ให้น้อยเที่ยวสุด
-C_LATE_H = 20000
+C_LATE_H = 15 * 10 ** 4                  # ช้า 4 ชม. = หนักกว่า 1 คันที่โหลดเย็นเมื่อวานแล้วได้งานเร็ว
+# โหลดช้าเมื่อวาน = วันนี้ได้งานโหลดช้า (Got 2026-12-27) รอบ 2 / โหลดเย็น = เรื่องหนัก  สายอื่น = เลี่ยง  เวลาเข้าจริงที่ช้ากว่าตั้ง = ดูประกอบ
+C_ORDER, C_ORDER_H, C_ORDER2, C_ORDER2_H, C_ACT_H, EVENING = 5 * 10 ** 5, 4 * 10 ** 4, 3 * 10 ** 4, 2000, 1500, 15
 C_REST, C_WAIT = 3 * 10 ** 4, 20        # ขับ 1 คนพักตามรอบแล้วไปไม่ทันเวลาถึงปั๊ม / สายซ้ำ: ยิ่งรถรอนานยิ่งเลี่ยง (ชม.² จึงจับคู่ถึงเร็ว-โหลดเร็ว)
 LATE_OK = 15                            # นาที: เวลาเผื่อเป็นค่าประมาณ ช้าไม่เกินนี้ = เตือนเหลือง ไม่ใช่แดง
 PREP = 1                                # ชม.: กลับถึงฟลีต -> ถึงจุดโหลด (Got 2026-12-26 เดิม 2 ชม. ลดเหลือ 1)
@@ -87,7 +89,7 @@ DRIVE_STOPS = ((4, .5), (8, .5), (10, 10))   # ขับ 1 คน: ขับค�
 PARKED_DAYS = 6                         # ไม่มีเที่ยวติดกันตั้งแต่กี่วันใน 14 วันล่าสุด = จอดนาน
 CARD_NEAR, RUN_WARN = 30, 28            # วัน: บัตรใกล้หมด (เท่าหน้าแดชบอร์ดบัตร) / ทำงานติดกันโดยไม่หยุด (4 สัปดาห์)
 # ป้ายเตือนที่แก้ได้ด้วยการเปลี่ยนรถ -> ความหนักของปัญหา (ป้ายอื่น เช่น ไม่มีพิกัด ไม่ใช่เหตุให้เปลี่ยนรถ)
-FIXABLE = ((re.compile("^ขับ 1 ไปไกล"), C_EMPTY * 4), (re.compile("^ช่องไม่ตรง"), C_FIXED), (re.compile("^ไม่ทันโหลด"), C_LATE), (re.compile("^พักไม่พอ"), C_REST),
+FIXABLE = ((re.compile("^ขับ 1 ไปไกล"), C_EMPTY * 4), (re.compile("^ช่องไม่ตรง"), C_FIXED), (re.compile("^ไม่ทันโหลด"), C_LATE), (re.compile("^พักไม่พอ"), C_REST), (re.compile(r"^เมื่อวานโหลด .* ได้งานเร็ว$"), C_ORDER), (re.compile("^เมื่อวานโหลด"), C_ORDER2),
            (re.compile(r"ซ้ำ 2 รอบ$"), C_REPEAT), (re.compile(r"ซ้ำ \d+ รอบ$"), C_REPEAT3))
 KM_KEEP = 62                            # วัน: จำเที่ยวเก่าจากไฟล์ KM ที่อัพก่อนหน้า (ไฟล์ใหม่บางครั้งมีแค่วันเดียว)
 # จุดโหลดของแต่ละต้นทาง: พิกัดกลางของรถที่จอดอยู่จริงในชีตพิกัด 26 ธ.ค. 2026 + ชื่อโรงจ่ายที่ชีตเขียน
@@ -950,6 +952,9 @@ def pair(t, v, haspos):
             c += C_NOGPS if not haspos else C_LATE // 2
     elif tl and vl and tl > vl:
         c += int(_hours(vl, tl) * C_LATER_H)
+    # --- โหลดช้าเมื่อวาน -> วันนี้โหลดช้า ---
+    oc, ow = order(t, v)
+    c, w = c + oc, w + ow
     # --- ขับ 1 คน: พักตามรอบแล้วถึงปั๊มทันไหม ---
     tp = _pdt(t["tpump"]) if t.get("tpump") else None
     if tl and v["nd"] == 1 and t["km"]:
@@ -1099,6 +1104,39 @@ def groups(old, cur):
     return out
 
 
+def loaded(d, mine, h):
+    """งานที่โหลดในวันก่อนวันที่จัด -> {set: เวลาตั้งโหลด, act: เวลาเข้าโรงจ่ายจริง, rnd, day, late: รอบ 2 หรือโหลดเย็น} / ไม่มีงานวันก่อน = None
+    mine = เที่ยวในชีตรายงาน, h = ประวัติรวมไฟล์ KM (KM มีแต่เวลาออก จึงใช้เป็นเวลาจริงเท่านั้น)"""
+    if any(x["load"][:10] >= d for x in mine):   # มีงานรอบก่อนของวันนี้แล้ว = ต่อจากเที่ยวนั้น ไม่ใช่เมื่อวาน
+        return None
+    y = (datetime.strptime(d, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+    x = max((x for x in mine if x["load"][:10] == y), key=lambda x: x["load"], default=None)
+    act = (x["enter"] or x["out"]) if x else max((f"{x['d']} {x['t']}" for x in h if x["d"] == y and x["t"]), default="")
+    if not x:
+        return {"set": "", "act": act, "rnd": "", "day": y, "late": False} if act else None
+    return {"set": x["load"], "act": act, "rnd": x["rnd"], "day": x["day"], "late": x["rnd"] == "2" or int(x["load"][11:13]) >= EVENING}
+
+
+def order(t, v):
+    """วันนี้ไม่ควรโหลดเร็วกว่าเวลาที่โหลดเมื่อวาน (ถ้าเมื่อวานช้ากว่าทุกงานวันนี้ = ได้งานช้าสุด) -> (คะแนน, เหตุผล)"""
+    p, tl = v.get("prev"), _pdt(t["tload"]) if t["tload"] else None
+    if not p or not tl:
+        return 0, []
+    top, c, w = _pdt(t.get("last") or t["tload"]), 0, []
+    short = lambda x: max(0, _hours(tl, min(_pdt(x) + timedelta(days=1), top)))  # noqa: E731
+    if p["set"]:
+        a, z, n = p["set"][-5:], t["tload"][-5:], short(p["set"])
+        x = f"งาน {_dth(p['day'])[:5]}" + (f" รอบ {p['rnd']}" if p["rnd"] else "") + f" ตั้งโหลด {a}" + (f" เข้าจริง {p['act'][-5:]}" if p["act"] else "")
+        if n:
+            c += C_ORDER + int(n * C_ORDER_H) if p["late"] else C_ORDER2 + int(n * C_ORDER2_H)
+            w.append(["warn", f"{x} แต่เที่ยวนี้โหลด {z} เร็วไป (รถที่โหลดช้าเมื่อวาน ควรได้งานโหลดช้า)", f"เมื่อวานโหลด {a}" + (" ได้งานเร็ว" if p["late"] else "")])
+        else:
+            w.append(["info", f"{x} → เที่ยวนี้โหลด {z}", ""])
+    if p["act"] and p["act"] > p["set"]:         # เข้าโหลดจริงช้ากว่าที่ตั้ง: เอางานช้าก่อน ถ้าเลือกได้
+        c += int(max(0, short(p["act"]) - (short(p["set"]) if p["set"] else 0)) * C_ACT_H)
+    return c, w
+
+
 def late_h(t, v):
     """ช้ากว่าเวลาโหลดกี่ ชม. (ทันหรือไม่รู้ = 0)"""
     tl, at = _pdt(t["tload"]) if t["tload"] else None, ready(v, t.get("org"))
@@ -1126,10 +1164,10 @@ def arrange(todo, pool, haspos, first=None):
 
     def cost(t, v, change=C_CHANGE):
         return pair(t, v, haspos)[0] + (change if t["vno"] else change // 10) + (C_HASREF if v.get("today") and v.get("trip") else 0)
-    # 1) เรื่องหนัก (ขับ 1 ไปไกล / ไม่ทันโหลด / ช่องไม่ตรง) คิดพร้อมกันทุกเที่ยว: อยู่ที่เดิม = น้ำหนักปัญหาเดิม / ย้าย = คะแนนคู่ใหม่ + ค่าเปลี่ยนรถ
+    # 1) เรื่องหนัก (ขับ 1 ไปไกล / ไม่ทันโหลด / ช่องไม่ตรง / โหลดเย็นเมื่อวานแต่ได้งานเร็ว) คิดพร้อมกันทุกเที่ยว: อยู่ที่เดิม = น้ำหนักปัญหาเดิม / ย้าย = คะแนนคู่ใหม่ + ค่าเปลี่ยนรถ
     #    สลับทีละคู่ไม่พอ เพราะคู่แรกแย่งรถที่อีกเที่ยวจำเป็นต้องใช้
     #    รถที่กลับไม่ทันโหลด = งานนั้นไปไม่ได้จริง: ย้ายได้เมื่อไม่ช้ากว่าที่เที่ยวนั้น หรือรถคันนั้น ช้าอยู่แล้ว
-    hard = {r: c + int(min(was[r], 48) * C_LATE_H) if c >= C_LATE else 0 for r, c in bad.items()}
+    hard = {r: c + int(min(was[r], 48) * C_LATE_H) if c >= C_ORDER else 0 for r, c in bad.items()}
     if any(hard.values()):
         at = [(old[t["row"]], was[t["row"]]) for t in had] + [(v["vno"], 0) for v in spare]
         got |= {t["row"]: at[j][0] for t, j in zip(had, assign_min([
@@ -1167,7 +1205,7 @@ def changes(trips, got, by, haspos, first=None):
     out = []
     for i, g in enumerate(groups(old, cur)):
         file = any(T[r]["vno"] for r in g)
-        bad = {r: [x for c, x in problems(T[r], by[old[r]], haspos) if T[r]["vno"] or c >= C_LATE] for r in g if old[r] in by and file}
+        bad = {r: [x for c, x in problems(T[r], by[old[r]], haspos) if T[r]["vno"] or c >= C_ORDER] for r in g if old[r] in by and file}
         bad = {r: x for r, x in bad.items() if x}
         for r in g:
             t, n = T[r], cur.get(r, "")
@@ -1426,7 +1464,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
                     "all": both, "mine": mine, "duty": work, "gap": gap, "away": gap >= PARKED_DAYS,
                     "crew": [{"n": n, "km": sum(x["km"] for x in y) * 2, "trips": len(y), "v": sorted({x["v"] for x in y})} for n in (v["n1"], v["n2"]) if n
                              for y in [[x for x in bywho.get(pkey(n), []) if x["d"][:7] == d[:7]]]] if bywho else [],
-                    "dayKm": sum(x["km"] for x in minem) / max(1, len({x["d"] for x in minem})), "monKm": sum(x["km"] for x in mon) * 2, "vtype": vtype.get(v["vno"], ""), "mon": {b: sum(1 for x in mon if kind(x["km"]) == b) for b in KIND_TH},
+                    "prev": loaded(d, mine2, h), "dayKm": sum(x["km"] for x in minem) / max(1, len({x["d"] for x in minem})), "monKm": sum(x["km"] for x in mon) * 2, "vtype": vtype.get(v["vno"], ""), "mon": {b: sum(1 for x in mon if kind(x["km"]) == b) for b in KIND_TH},
                     "pos": p and {**{k: x for k, x in p.items() if k not in ("at", "line")}, "back": _fmt(p["back"])}, "back": p["back"] if p and (wait or not p["old"]) else None, "wait": wait[-1] if wait else None,
                     "today": [x["ref"] for x in today.get(v["vno"], [])]})
     for v in veh:                                 # รถที่ออกไปแล้ว พิกัดตอนนี้คือระหว่างทาง เอามาเช็คว่ากลับทันไม่ได้
@@ -1450,7 +1488,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         v["share"] = (median(here) if v["away"] and here else v["share"], min(here, default=0))
     tl = [t["tload"][:10] for t in pump["trips"] if t["tload"]] + [d]
     chk = Checks(veh, d, max(tl + [t["tpump"][:10] for t in pump["trips"] if t["tpump"]]))
-    trips = []
+    trips, top = [], max((t["tload"] for t in pump["trips"] if t["tload"]), default="")
     for t in pump["trips"]:
         parts = []
         for x in t["dests"]:
@@ -1462,7 +1500,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         far = max((x for x in parts if x["km"]), key=lambda x: x["km"], default=None)
         miss = [x["name"] for x in parts if not x["km"]]
         how = "พิมพ์เอง" if typed and typed > 0 else (far["how"] if far else "") + (f"{' · ' if far and far['how'] else ''}ไม่มีกม.: {', '.join(miss)}" if miss and far else "")
-        trips.append({**t, "km": k, "band": band(k), "how": how, "parts": parts, "fixed": t["vno"] in twin,
+        trips.append({**t, "last": top, "km": k, "band": band(k), "how": how, "parts": parts, "fixed": t["vno"] in twin,
                       "old": t["vno"] or _vno(base.get(str(t["row"]))), "gone": bool(t["vno"] and t["tload"] and t["tload"] <= tnow)})
     haspos = pos is not None and not past
     who = {}
@@ -1575,7 +1613,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         rows.append({k: t[k] for k in ("row", "depot", "seq", "tload", "tpump", "raw", "km", "band", "how", "fixed", "hold", "old", "gone")} |
                     {"kind": kind(t["km"]), "file": bool(t["vno"]), "vno": t["vno"] if t["fixed"] else (v["vno"] if v else ""), "w": w, "n1": t["n1"], "n2": t["n2"],
                      "arr": arr, "now": st, "gate": gt, "pick": t["pick"], "parts": t["parts"], "alts": [] if t["fixed"] or (t["gone"] and not past) else spares(t, v, trips, got, pool, haspos, chk)})
-    vout = [{k: v[k] for k in ("row", "vno", "tload", "n1", "n2", "nd", "k1", "k2", "vtype", "low", "slots", "vol", "plate", "hist", "monKm", "mon", "pos", "crew")} |
+    vout = [{k: v[k] for k in ("row", "vno", "tload", "n1", "n2", "nd", "k1", "k2", "vtype", "low", "slots", "vol", "plate", "hist", "monKm", "mon", "pos", "crew", "prev")} |
             {"used": v["vno"] in got.values(), "fixed": False, "chk": [] if v["vno"] in got.values() else chk.get(v)} for v in veh]
     lv = [("bad" if any(x[0] == "bad" for x in r["w"]) else "warn" if any(x[0] == "warn" for x in r["w"]) else "ok") for r in rows]
     summ = {"trips": len(rows), "done": sum(1 for r in rows if r["vno"]), "empty": sum(1 for r in rows if not r["vno"]),
@@ -1585,7 +1623,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             {"late": sum(1 for r in rows if r["arr"] and r["arr"]["s"] in ("go", "home") and r["arr"]["lv"] == "bad")},
             "gate": {k: sum(1 for r in rows if r["gate"] and r["gate"]["s"] == k) for k in ("in", "done", "wait", "no")},
             "chk": {k: sum(1 for r in rows if any(x[2].startswith(p) for x in r["w"])) for k, p in
-                    (("solo", "ขับ 1 ไปไกล"), ("leave", "พขร. "), ("car", "รถไม่พร้อม"), ("top", "บัตร TOP หมด"), ("soon", "บัตร TOP เหลือ"), ("run", "ทำงาน "), ("rest", "พักไม่พอ"))},
+                    (("solo", "ขับ 1 ไปไกล"), ("leave", "พขร. "), ("car", "รถไม่พร้อม"), ("top", "บัตร TOP หมด"), ("soon", "บัตร TOP เหลือ"), ("run", "ทำงาน "), ("rest", "พักไม่พอ"), ("order", "เมื่อวานโหลด"))},
             "wait": sum(1 for r in rows if (by.get(r["vno"], {}).get("pos") or {}).get("jobs")) if sheet is not None else None,
             "singleMid": sum(1 for r in rows if r["band"] == "mid" and by.get(r["vno"], {}).get("nd") == 1)}
     return {"date": d, "round": pump["round"], "rows": rows, "vehicles": vout, "notes": notes, "sum": summ, "moves": moves,

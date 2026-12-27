@@ -2347,7 +2347,7 @@ def test_dispatch_checks_warn_only(fake):
     assert ("warn", "พขร. SL") in g["901"] and ("bad", "บัตร TOP หมด") in g["901"] and not any("รถไม่พร้อม" in x[1] for x in g["901"])       # บันทึกเก่าเกิน 3 วัน
     assert ("warn", "บัตร TOP เหลือ 16 วัน") in g["902"] and ("bad", "บัตร TOP หมด") in g["902"]
     assert ("warn", "ทำงาน 30 วันติด") in g["903"] and ("warn", "รถไม่พร้อม (CM)") in g["903"]
-    assert R["sum"]["chk"] == {"solo": 0, "leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1}
+    assert R["sum"]["chk"] == {"solo": 0, "leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1, "order": 0}
 
 
 def dsp_t(km, at="2026-12-25 01:00"):
@@ -3022,3 +3022,36 @@ def test_dispatch_mixed_file_changes_and_undo(fake):
     assert [(c["row"], c["why"][0]) for c in D.changes(man, {1: "2", 2: "3"}, by, True, first) if c["row"] == 2] == [(2, "แก้เอง")]
     back = {int(k): x for k, x in C[0]["back"].items()}
     assert len(set(back.values())) == 2 and D.changes([man[0], t(2, 150, 9, "", "2")], back, by, True, first) == []
+
+
+def test_dispatch_late_yesterday_gets_late_today(fake):
+    """Got 2026-12-27: รถที่โหลด 17:00 เมื่อวาน ต้องได้งานช้าที่สุดของวันนี้ ดูรอบ เวลาตั้งโหลด และเวลาเข้าจริงของงานก่อนหน้า"""
+    from app import dispatch as D
+    x = lambda day, rnd, load, enter="", out="": {"day": day, "rnd": rnd, "load": load, "enter": enter, "out": out}  # noqa: E731
+    a, b = x("2026-12-26", "1", "2026-12-26 01:00", "2026-12-26 05:00"), x("2026-12-26", "2", "2026-12-26 17:00", "2026-12-26 18:10")
+    p = D.loaded("2026-12-27", [a, b], [])
+    assert (p["set"], p["act"], p["rnd"], p["late"]) == ("2026-12-26 17:00", "2026-12-26 18:10", "2", True) and not D.loaded("2026-12-27", [a], [])["late"]
+    assert D.loaded("2026-12-28", [a, b], []) is None and D.loaded("2026-12-27", [], []) is None
+    assert D.loaded("2026-12-27", [b, x("2026-12-27", "1", "2026-12-27 01:00")], []) is None                     # มีเที่ยววันนี้แล้ว
+    k = D.loaded("2026-12-27", [], [{"d": "2026-12-26", "t": "18:00"}])
+    assert (k["set"], k["act"], k["late"]) == ("", "2026-12-26 18:00", False)                                    # มีแต่ไฟล์ KM = ดูประกอบ ไม่เตือน
+    t = lambda row, h, v="": {**dsp_t(150, f"2026-12-27 {h:02d}:00"), "row": row, "vno": v, "org": "TOP SR", "last": "2026-12-27 17:00"}  # noqa: E731
+    v = lambda n, prev, back=20, **kw: {**dsp_v(n, 1, [300]), "today": "", "tload": "", "back": datetime(2026, 12, 26, back), "prev": prev, **kw}  # noqa: E731
+    late, early, none = v("L", p), v("E", D.loaded("2026-12-27", [a], [])), v("N", None)
+    todo = [t(1, 1), t(2, 9), t(3, 12), t(4, 17)]
+    assert D.arrange(todo, [late, none, v("M", None), early], True)[4] == "L"
+    # รถตั้งไว้เวลาอื่น หรือไฟล์ใส่มาเป็นงานเช้า = ย้ายไปงานช้าสุด
+    assert D.arrange([t(1, 1, "L"), t(4, 17, "N")], [{**late, "trip": 1}, {**none, "trip": 4}], True) == {1: "N", 4: "L"}
+    assert D.arrange([t(1, 1), t(4, 17, "N")], [late, {**none, "trip": 4}], True) == {1: "N", 4: "L"}
+    # งาน 17:00 มีเที่ยวเดียว: รถที่กลับไม่ทันงานอื่นได้ก่อน คันที่โหลดเย็นเมื่อวานได้งานช้ารองลงมา + เตือน
+    slow = {**v("S", None), "back": datetime(2026, 12, 27, 14)}
+    assert D.arrange(todo, [late, slow, none, v("M", None)], True) | {1: 0, 2: 0} == {1: 0, 2: 0, 3: "L", 4: "S"}
+    tags = lambda q, c: [w[2] for w in D.pair(q, c, True)[1] if w[2]]  # noqa: E731
+    assert tags(todo[2], late) == ["เมื่อวานโหลด 17:00 ได้งานเร็ว"] and not tags(todo[3], late) and not tags(todo[0], early)
+    assert any("รอบ 2 ตั้งโหลด 17:00 เข้าจริง 18:10" in w[1] for w in D.pair(todo[2], late, True)[1])
+    # ไม่มีงานช้าถึง 17:00 เลย = งานช้าสุดของรอบนั้นถือว่าถูกแล้ว
+    assert not tags({**todo[2], "last": "2026-12-27 12:00"}, late)
+    # ตั้ง 09:00 เมื่อวาน แต่วันนี้ 01:00 = เตือนเบากว่า / ตั้ง 01:00 แต่เข้าจริง 10:30 = ให้งานช้าก่อนถ้าเลือกได้ ไม่เตือน
+    nine, slowin = v("9", D.loaded("2026-12-27", [x("2026-12-26", "1", "2026-12-26 09:00")], [])), v("I", D.loaded("2026-12-27", [x("2026-12-26", "1", "2026-12-26 01:00", "2026-12-26 10:30")], []))
+    assert tags(todo[0], nine) == ["เมื่อวานโหลด 09:00"] and not tags(todo[1], nine) and D.order(todo[0], nine)[0] < D.order(todo[0], late)[0]
+    assert not tags(todo[0], slowin) and D.arrange([t(1, 1), t(3, 12)], [slowin, early], True) == {1: "E", 3: "I"}

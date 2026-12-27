@@ -5471,6 +5471,7 @@ function dspSetup() {
       <li>แจ้งเตือนอย่างเดียว ไม่เปลี่ยนรถให้: พขร. ลา/หยุด · รถไม่พร้อม · บัตร TOP หมดหรือเหลือไม่เกิน 30 วัน (งานโหลดไทยออยล์) · ทำงานติดกัน 28 วันขึ้นไป</li>
       <li>เวลาโหลดของปลายทางไม่เปลี่ยน ระบบเลือกรถที่ตั้งเวลาไว้ใกล้ที่สุด หรือกลับมาใกล้ฟลีตที่สุด</li>
       <li>ถึงจุดโหลด = กลับถึงฟลีต + 1 ชม. · เวลากลับ = ถนนสายหลักของรถบรรทุก ÷ 40 กม./ชม. ใช้พิกัดจาก<a class="lnk" href="${esc(s.posUrl || '#')}" target="_blank" rel="noopener">ชีตสถานะรถ ↗</a></li>
+      <li>รถที่โหลดช้าเมื่อวาน (รอบ 2 หรือโหลดตั้งแต่ 15:00) ได้งานโหลดช้าสุดของวันนี้ก่อน · คันอื่นไม่ให้โหลดเร็วกว่าเวลาตั้งโหลดเมื่อวาน ถ้าเลือกได้ และดูเวลาเข้าโรงจ่ายจริงประกอบ · ถ้างานช้าไม่พอ ให้คันที่กลับช้ากว่าก่อน แล้วเตือนคันที่ได้งานเร็ว</li>
       <li>งานรอบก่อนที่ยังไม่จบ: ดูจาก<a class="lnk" href="${esc(s.tripUrl || '#')}" target="_blank" rel="noopener">ชีตรายงานสถานะรถส่งสถานี ↗</a> ถ้ายังไม่มีเวลาออกปั๊มสุดท้าย = รถยังไม่ว่าง คิดเวลาส่งปั๊มที่เหลือ (ปั๊มละ 1 ชม.) แล้วค่อยกลับฟลีต · ถ้าพิกัดบอกว่ารถกลับมาแล้ว ถือว่าจบ แม้ชีตยังไม่ลงเวลา</li>
       <li>สถานะรถปัจจุบัน / สถานะเข้าโรงจ่าย: มาจากชีตสถานะรถ ณ เวลาพิกัดที่แสดง กด "อัปเดตพิกัดรถ" เพื่อดูล่าสุด · ชีตนั้นล้างเวลาทุกวัน 21:00 น. หลังจากนั้นใช้เวลาจากชีตรายงาน ถ้ามี</li>
       <li>ไฟล์ที่ใส่รถมาแล้ว: ตรวจตามกฎเดียวกัน แก้เฉพาะเที่ยวที่ผิดกฎ และบอก เดิม → ใหม่ · ถ้าใส่มาบางเที่ยว ระบบสลับกับเที่ยวที่เพิ่งจัดให้ได้ด้วย เที่ยวที่เลยเวลาโหลดแล้วไม่แก้</li>
@@ -5538,11 +5539,13 @@ function dspBack(g) {
   return dspBuild(a);
 }
 /* ---------- ตารางผลจัดรถ (Got 2026-12-26 "เอาตารางแบบนี้"): เรียงตามไฟล์ตารางปั๊ม กดแถว = ข้อมูลเต็ม ---------- */
-const DSP_CHK = [['solo', 'ขับ 1 คนไปไกล', 'ขับ 1 ไปไกล'], ['leave', 'พขร. ลา/หยุด', 'พขร. '], ['car', 'รถไม่พร้อม', 'รถไม่พร้อม'], ['top', 'บัตร TOP หมด', 'บัตร TOP หมด'], ['soon', 'บัตร TOP ใกล้หมด', 'บัตร TOP เหลือ'], ['rest', 'พักไม่พอ', 'พักไม่พอ'], ['run', 'ทำงาน 28 วันติดขึ้นไป', 'ทำงาน ']];
+const DSP_CHK = [['solo', 'ขับ 1 คนไปไกล', 'ขับ 1 ไปไกล'], ['leave', 'พขร. ลา/หยุด', 'พขร. '], ['car', 'รถไม่พร้อม', 'รถไม่พร้อม'], ['top', 'บัตร TOP หมด', 'บัตร TOP หมด'], ['soon', 'บัตร TOP ใกล้หมด', 'บัตร TOP เหลือ'], ['order', 'โหลดช้าเมื่อวาน ได้งานเร็ว', 'เมื่อวานโหลด'], ['rest', 'พักไม่พอ', 'พักไม่พอ'], ['run', 'ทำงาน 28 วันติดขึ้นไป', 'ทำงาน ']];
 const dspLv = (r) => (r.w.some((x) => x[0] === 'bad') ? 'bad' : r.w.some((x) => x[0] === 'warn') ? 'warn' : 'ok');
 const dspDm = (t) => (t ? `${+t.slice(8, 10)}/${+t.slice(5, 7)}` : '');
 const dspDur = (m) => { m = Math.abs(m); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} ชม.`; };
 const dspV = () => Object.fromEntries(DSP.R.vehicles.map((v) => [v.vno, v]));
+/** เวลาตั้งโหลดเมื่อวาน (Got 2026-12-27 "ต้องประเมินจากงานวันก่อนหน้าด้วย") */
+const dspPrev = (v) => (v && v.prev && v.prev.set ? `<small class="pv" title="${esc(`งาน ${dspDm(v.prev.day)}${v.prev.rnd ? ' รอบ ' + v.prev.rnd : ''} ตั้งโหลด ${dspHm(v.prev.set)}${v.prev.act ? ' เข้าจริง ' + dspHm(v.prev.act) : ''}`)}">เมื่อวาน<br>${dspHm(v.prev.set)}</small>` : '');
 const dspJob = (r) => `${r.depot} ลำดับ ${r.seq}`;
 const dspLate = (a) => (a.d > 0 && a.lv === 'bad' ? `ช้า ${dspDur(a.d)}` : '');
 /** ช่อง "รถถึงจุดโหลดจริง": แสดงในแอปเท่านั้น ไม่ลงไฟล์ Excel */
@@ -5604,7 +5607,7 @@ function dspList() {
     const v = V[r.vno], first = !i || L[i - 1].depot !== r.depot, p = v && v.pos; if (first) g++;
     return `${first ? `<tr class="dr"><td class="dep">${esc(r.depot || '-')}</td></tr>` : ''}<tr class="${dspLv(r)}${r.row === DSP.sel ? ' on' : ''}" data-row="${r.row}">${first ? `<td class="dep" rowspan="${run[g]}">${esc(r.depot || '-')}</td>` : ''}
       <td class="c no">${esc(r.seq)}</td><td class="c ld1"><b class="tm">${dspHm(r.tload)}</b><small>${dspDm(r.tload)}</small></td><td class="c ar">${dspArr(r)}</td><td class="c ax nw2">${dspNow(r)}</td><td class="c ax gt2">${dspGate(r)}</td><td class="c at">${dspHm(r.tpump)}<small>${dspDm(r.tpump)}</small></td>
-      <td class="dst">${esc(r.raw).replace(/\+/g, '+<wbr>')}</td><td class="c vc">${r.vno ? `<b class="vn">${esc(r.vno)}</b>` : '<b class="vn late" title="ยังไม่มีรถ">–</b>'}</td>
+      <td class="dst">${esc(r.raw).replace(/\+/g, '+<wbr>')}</td><td class="c vc">${r.vno ? `<b class="vn">${esc(r.vno)}</b>${dspPrev(v)}` : '<b class="vn late" title="ยังไม่มีรถ">–</b>'}</td>
       <td class="dv">${names(r).map(([n, k, j]) => `<div><span class="nm">${esc(n)}</span>${k ? ` <span class="dsp-ld" title="ช่อง พขร.${k}">${k}${j ? '' : ' โหลด'}</span>` : ''}</div>`).join('') || '-'}</td>
       <td class="c kmc">${r.km ? `<b>${tmsN(Math.round(r.km))}</b><br>${dspChip(r.kind)}` : `<input class="tms-code dsp-km" inputmode="numeric" placeholder="กม." aria-label="กม. ขาเดียว ${esc(r.raw)}">`}</td>
       <td class="o2">${v ? `<div class="h3">${v.hist.slice(-3).reverse().map((h) => `<span title="${esc(`${dspDm(h.d)} ${h.to} ${Math.round(h.km)} กม.`)}">${dspChip(h.kind)}</span>`).join('') || '-'}</div>` : '-'}</td>
