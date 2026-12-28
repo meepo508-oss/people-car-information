@@ -3270,6 +3270,7 @@ def test_dispatch_even_parking_looks_at_long_turns():
     assert got == {1: "B", 2: "A"} and list(why) == [1] and why[1][0] == "B"
     assert "จอดต่างกันแค่ 3:00 ชม." in why[1][1] and "คันนี้ไป 6 เที่ยว เที่ยวก่อน 300 กม. · รถ A ไป 9 เที่ยว" in why[1][1]
     assert go([t(1, 650, "29 09:00"), near], [a, b])[0][1] == "B"            # ไกลมากก็ดูด้วย
+    assert all(go([far, near], [{**v("A", 8, 28, 23), "rank": x}, {**v("B", 6, 29, 2), "rank": 1 - x}])[0] == {1: "B", 2: "A"} for x in (0, 1))      # ต่างกัน 2 เที่ยวพอดีก็เปลี่ยน ไม่ว่าใครวิ่ง กม. มากกว่า
     same = {1: "A", 2: "B"}
     # จอดต่างกันเกิน 4 ชม. / ได้ไปต่างกันแค่ 1 เที่ยว / คันใหม่ซ้ำสาย / มาไม่ทัน / ต้องจอดรอเกิน 13 ชม. / ไฟล์ใส่รถมาแล้ว / ขับ 1 คน / ไม่มีพิกัด = ไม่เปลี่ยน
     for ts, vs in (([far, near], [a, v("B", 6, 29, 4)]), ([far, near], [a, v("B", 8, 29, 2)]), ([far, near], [a, v("B", 6, 29, 2, (459,))]),
@@ -3277,6 +3278,10 @@ def test_dispatch_even_parking_looks_at_long_turns():
                    ([{**far, "vno": "A"}, near], [a, b]), ([far, near], [a, v("B", 6, 29, 2, nd=1)]), ([far, near], [a, {**b, "back": None}])):
         assert go(ts, vs) == (same, {}), (ts, vs)
     assert go([{**far, "tload": "2026-12-29 15:00"}, {**near, "tload": "2026-12-29 15:00"}], [v("A", 9, 29, 0), v("B", 6, 28, 22)]) == (same, {})       # เดิมรอ 14 ชม. อยู่แล้ว ไม่ให้คันใหม่รอนานกว่านั้น
+    # เปลี่ยนต่อกันหลายทอด ก็ยังห่างจากคันแรกไม่เกิน 4 ชม.
+    r = D.Review([far, near], [a, b, v("C", 3, 29, 5)], {1: "A", 2: "B"}, True)
+    r.fair()
+    assert r.got[1] == "B" and not r.turns()
     # รถว่างที่จอดใกล้เคียงกันและได้ไปน้อยกว่า มาแทนได้ / รอบแรกไม่ใช้แต้มนี้: ไม่ให้ไปแลกกับเรื่องหนักของรถคันอื่น
     assert go([far], [a, b], {1: "A"})[0] == {1: "B"}
     assert D.pair(far, a, True)[0] == D.pair(far, {**a, "long": (2, 2)}, True)[0] < D.pair(far, a, True, True)[0]

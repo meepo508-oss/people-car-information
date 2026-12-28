@@ -101,8 +101,8 @@ LEAVE_OK = 3                            # ชม.: งานเกินเข�
 # รถขับ 2 คนที่พร้อมแล้วต้องได้งานโหลดเร็ว ไม่ใช่จอดรอ (Got 2026-12-28 "ไม่จอดรอ ตายเลยหรอ"): (ชม. ที่รอเกิน PARK_OK)² x C_PARK / เกิน PARK_TAG ชม. = เตือน
 C_PARK, PARK_OK, PARK_TAG = 300, 4, 13
 # จอดต่างกันไม่เกิน PARK_EVEN ชม. = ถือว่ารอเท่ากัน ให้ดูด้วยว่าใครได้ไกล/ไกลมากน้อยกว่า (Got 2026-12-28 "จอดต่างกัน 2-4 ชม. ให้ดูงานไกล หรือไกลมากด้วย")
-# C_TURN: ต่อเที่ยวไกล+ไกลมากที่ได้ไปมากกว่าคันที่น้อยสุดใน 30 วัน / รวมกับ C_SHARE ไม่เกิน TURN_MAX จึงเบากว่าสายซ้ำเสมอ / EVEN_PARK: ช่วงนี้คะแนนจอดรอเหลือเท่านี้ / C_SWAP: ต่อเที่ยวที่เปลี่ยน (สลับ 1 คู่ต้องคุ้มกว่า 2 เที่ยว)
-PARK_EVEN, EVEN_PARK, C_TURN, TURN_MAX, C_SWAP = 4, .25, 1500, 18000, 1500
+# C_TURN: ต่อเที่ยวไกล+ไกลมากที่ได้ไปมากกว่าคันที่น้อยสุดใน 30 วัน / รวมกับ C_SHARE ไม่เกิน TURN_MAX จึงเบากว่าสายซ้ำเสมอ / EVEN_PARK: ช่วงนี้คะแนนจอดรอเหลือเท่านี้ / C_SWAP: ต่อเที่ยวที่เปลี่ยน (สลับ 1 คู่เมื่อได้ไปต่างกันตั้งแต่ 2 เที่ยว)
+PARK_EVEN, EVEN_PARK, C_TURN, TURN_MAX, C_SWAP = 4, .25, 1500, 18000, 1000
 TIGHT_H, TP_OK = 1, .5                  # ชม.: ขับ 1 คน คนเดิมเพิ่งกลับ เหลือเวลาก่อนโหลดไม่ถึงนี้ = เตือน / เวลาถึงปั๊มในไฟล์เร็วกว่าขับตรงได้ไม่เกินนี้
 LATE_OK = 15                            # นาที: เวลาเผื่อเป็นค่าประมาณ ช้าไม่เกินนี้ = เตือนเหลือง ไม่ใช่แดง
 PREP = 1                                # ชม.: กลับถึงฟลีต -> ถึงจุดโหลด (Got 2026-12-26 เดิม 2 ชม. ลดเหลือ 1)
@@ -1331,6 +1331,7 @@ class Review:
 
     def __init__(self, todo, pool, got, haspos):
         self.by, self.got, self.haspos, self.memo = {v["vno"]: v for v in pool}, got, haspos, {}
+        self.held = {}                           # แถว: รถที่ได้เที่ยวนี้ก่อน fair() เปลี่ยน
         self.todo = [t for t in todo if got.get(t["row"]) in self.by]
         self.free = [v["vno"] for v in pool if v["vno"] not in got.values()]
 
@@ -1382,7 +1383,8 @@ class Review:
         two = lambda x: self.by[x]["nd"] > 1 and self.by[x].get("long")  # noqa: E731
         mine = [t for t in self.todo if not t["vno"] and two(self.got[t["row"]])]
         car = [self.got[t["row"]] for t in mine] + [x for x in self.free if two(x)]
-        far = lambda t, a, x: None in (at := [ready(self.by[y], t.get("org")) for y in (a, x)]) or abs(_hours(*at)) > PARK_EVEN  # noqa: E731
+        # เทียบกับรถที่ได้เที่ยวนี้ตอนแรกด้วย ไม่งั้นเปลี่ยนต่อกันหลายทอดแล้วห่างเกิน PARK_EVEN
+        far = lambda t, a, x: None in (at := [ready(self.by[y], t.get("org")) for y in (x, a, self.held.get(t["row"], a))]) or max(abs(_hours(at[0], y)) for y in at) > PARK_EVEN  # noqa: E731
         both = {(t["row"], x): pair(t, self.by[x], self.haspos, True) for t in mine for x in car}
         tags = lambda t, x: {re.sub(r"\d+", "", w[2]) for w in both[t["row"], x][1] if w[2] and w[0] != "info"}  # noqa: E731
 
@@ -1406,6 +1408,7 @@ class Review:
                     a, x = self.by[self.got[t["row"]]], self.by[new[t["row"]]]
                     say = lambda v: f"ไป {v['long'][0]:g} เที่ยว" + (f" เที่ยวก่อน {v['hist'][-1]['km']:.0f} กม." if v["hist"] else "")  # noqa: E731
                     out[t["row"]] = (x["vno"], f"รถ {x['vno']} กับรถ {a['vno']} จอดต่างกันแค่ {_hm(abs(_hours(ready(a, t.get('org')), ready(x, t.get('org')))))} จึงดูงานไกล/ไกลมากด้วย: {SHARE_DAYS} วันล่าสุด คันนี้{say(x)} · รถ {a['vno']} {say(a)}")
+            self.held = {r: self.got[r] for r in new} | self.held
             self.got |= new
             self.free = [x for x in self.by if x not in self.got.values()]
         return out
@@ -1910,7 +1913,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
     if twice:
         notes.append("พขร. ชื่อเดียวกันอยู่ในรถมากกว่า 1 คัน: รถ " + " / ".join(twice))
     pool, todo = veh, [t for t in trips if not t["fixed"]]
-    got, first, saved = {}, {}, {}
+    got, first, saved, held = {}, {}, {}, {}
     if isinstance(assign, dict) and isinstance(opts.get("first"), dict):
         first = {t["row"]: _vno(opts["first"].get(str(t["row"]))) for t in trips if not t["vno"]}
     by = {v["vno"]: v for v in pool}
@@ -1931,6 +1934,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             saved |= more
             if not rv.settle():
                 break
+        held = rv.held
         saved |= rv.rescue() if haspos else {}
         file = {t["row"] for t in trips if t["vno"]}
         for g in groups(first, got):             # สลับกันเองในเที่ยวที่ไฟล์ยังว่าง = การจัดรอบแรก ไม่ใช่การแก้
@@ -1942,6 +1946,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         """เที่ยววันนี้ในไฟล์ KM = ใบงานของเที่ยวที่รถคันนี้อยู่ในตารางปั๊มเอง (SAP เติมเลข 1 ท้ายชื่อปั๊มบางแห่ง)"""
         return any(name_key(x["to"]).removesuffix("1") in dest.get(v.get("trip"), ()) for x in today[v["vno"]])
     review = Review([t for t in todo if past or not t["gone"]], pool, got, haspos)
+    review.held = held
     due = {} if past else {r: x for r, x in review.turns().items() if r not in saved}       # เลือกรถเอง: คันที่จอดใกล้เคียงกันและได้ไกล/ไกลมากน้อยกว่า
     same = {n: sorted({x for x in vs if x in got.values()}) for n, vs in who.items()}      # คนเดียวกันได้งาน 2 คัน
     idle = [v for v in pool if v["vno"] not in got.values()]
