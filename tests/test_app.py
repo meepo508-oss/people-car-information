@@ -2166,6 +2166,8 @@ def test_dispatch_rules(fake):
     X = D.build("Got", kms={"7": 700}, sh=DspSheet(), now=now)
     x = {r["row"]: r for r in X["rows"]}
     assert x[7]["kind"] == "xfar" and x[7]["vno"] == rows[7]["vno"] and X["sum"]["band"] == {"near": 1, "mid": 1, "far": 0, "xfar": 1}
+    q = next(a for a in R["audit"] if a["t"] == "งานไกล/ไกลมาก กระจายให้รถขับ 2 คน")
+    assert (q["n"], q["of"], q["hit"], q["miss"]) == (1, 1, [], "") and q["say"].startswith("30 วันล่าสุดก่อนรอบนี้ ได้ไปน้อยสุด 0 เที่ยว (รถ 903) มากสุด 1 เที่ยว (รถ 902)")
     assert X["sum"]["share"] == {"days": 30, "all": 2, "none": ["902", "903"]} and any("รถขับ 2 คนที่ได้น้อยสุด 0 เที่ยว" in q[1] for q in x[7]["w"])
     assert R["sum"]["band"] == {"near": 1, "mid": 1, "far": 1, "xfar": 0} and all(h["kind"] == D.kind(h["km"]) for v in R["vehicles"] for h in v["hist"])
     # เลือกเอง: ขับ 1 ไปไกล = แดง / พิมพ์กม. เอง / กลับไม่ทัน = แดง
@@ -3249,6 +3251,37 @@ def test_dispatch_ready_two_drivers_do_not_wait():
     tags = lambda t, x: [(w[0], w[2], w[1]) for w in D.pair(t, x, True)[1] if "จอดรอ" in w[1]]  # noqa: E731
     assert tags(far, a) == [("warn", "จอดรอ 14 ชม.", "ขับ 2 คน พร้อมที่จุดโหลดตั้งแต่ 22:00 น. (28/12) ต้องจอดรอถึงเวลาโหลด 14:00 ชม.")]
     assert [x[:2] for x in tags(far, b)] == [("info", "")] and not tags(t(3, 286, "29 01:00"), a)
+
+
+def test_dispatch_even_parking_looks_at_long_turns():
+    """Got 2026-12-28 "ถ้ารถปั๊มขับ 2 จอดต่างกัน 2-4 ชม. ให้ดูงานไกล หรือ ไกลมากด้วย": จอดใกล้เคียงกัน = คันที่ได้ไกล/ไกลมากน้อยกว่าไปงานยาว"""
+    from app import dispatch as D
+    t = lambda row, km, load, **kw: {**dsp_t(km, f"2026-12-{load}"), "row": row, "vno": "", "org": "TOP SR", "open": "2026-12-29 01:00", **kw}  # noqa: E731
+    v = lambda n, long, d, h, last=(300,), nd=2, **kw: dsp_v(n, nd, last, tload="", back=datetime(2026, 12, d, h), long=(long, 2), share=(0, 0), **kw)  # noqa: E731
+    far, near = t(1, 459, "29 09:00"), t(2, 151, "29 09:00")
+
+    def go(ts, vs, got=None):
+        r = D.Review(ts, vs, got or {1: "A", 2: "B"}, True)
+        why = r.fair()
+        assert not r.turns() and len(set(r.got.values())) == len(r.got) and not set(r.free) & set(r.got.values())       # จบแล้วไม่มีคันที่ควรเปลี่ยนเหลือ
+        return r.got, why
+    a, b = v("A", 9, 28, 23), v("B", 6, 29, 2)                              # จอดต่างกัน 3 ชม.
+    got, why = go([far, near], [a, b])
+    assert got == {1: "B", 2: "A"} and list(why) == [1] and why[1][0] == "B"
+    assert "จอดต่างกันแค่ 3:00 ชม." in why[1][1] and "คันนี้ไป 6 เที่ยว เที่ยวก่อน 300 กม. · รถ A ไป 9 เที่ยว" in why[1][1]
+    assert go([t(1, 650, "29 09:00"), near], [a, b])[0][1] == "B"            # ไกลมากก็ดูด้วย
+    same = {1: "A", 2: "B"}
+    # จอดต่างกันเกิน 4 ชม. / ได้ไปต่างกันแค่ 1 เที่ยว / คันใหม่ซ้ำสาย / มาไม่ทัน / ต้องจอดรอเกิน 13 ชม. / ไฟล์ใส่รถมาแล้ว / ขับ 1 คน / ไม่มีพิกัด = ไม่เปลี่ยน
+    for ts, vs in (([far, near], [a, v("B", 6, 29, 4)]), ([far, near], [a, v("B", 8, 29, 2)]), ([far, near], [a, v("B", 6, 29, 2, (459,))]),
+                   ([t(1, 459, "29 02:00"), near], [a, b]), ([t(1, 459, "29 13:00"), t(2, 151, "29 04:00")], [v("A", 9, 29, 1), v("B", 6, 28, 22)]),
+                   ([{**far, "vno": "A"}, near], [a, b]), ([far, near], [a, v("B", 6, 29, 2, nd=1)]), ([far, near], [a, {**b, "back": None}])):
+        assert go(ts, vs) == (same, {}), (ts, vs)
+    assert go([{**far, "tload": "2026-12-29 15:00"}, {**near, "tload": "2026-12-29 15:00"}], [v("A", 9, 29, 0), v("B", 6, 28, 22)]) == (same, {})       # เดิมรอ 14 ชม. อยู่แล้ว ไม่ให้คันใหม่รอนานกว่านั้น
+    # รถว่างที่จอดใกล้เคียงกันและได้ไปน้อยกว่า มาแทนได้ / รอบแรกไม่ใช้แต้มนี้: ไม่ให้ไปแลกกับเรื่องหนักของรถคันอื่น
+    assert go([far], [a, b], {1: "A"})[0] == {1: "B"}
+    assert D.pair(far, a, True)[0] == D.pair(far, {**a, "long": (2, 2)}, True)[0] < D.pair(far, a, True, True)[0]
+    # แต้มคิวเบากว่าสายซ้ำเสมอ
+    assert D.queue(t(1, 650, "29 09:00"), {"long": (40, 0), "share": (20, 0)}) == D.TURN_MAX < D.C_REPEAT and not D.queue(near, a)
 
 
 def test_dispatch_audit_counts_waiting():
