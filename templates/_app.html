@@ -4690,6 +4690,8 @@ function rtLegTable(o) {
   }).join('');
   return `<div class="tscroll"><table class="t rt-t"><thead><tr><th>ช่วง</th><th class="num">ระยะทาง (กม.)</th><th class="num">เวลา</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
+/** ชื่อปลายทางตามลำดับวิ่ง ต่อกันด้วย + เหมือนในตารางปั๊ม (ไม่รวมต้นทาง / ขากลับ / รหัส) */
+const rtDests = (o) => o.route.seq.filter((i) => i).map((i) => RT.res.pts[i].name || rtName(i));
 function rtPanel(kind, one) {
   const r = RT.res, o = r[kind], km = o.route.distance, isBest = kind === 'best';
   let note = '';
@@ -4703,7 +4705,8 @@ function rtPanel(kind, one) {
     note = `<div class="rt-note">${save}${r.applied ? '<span class="rt-done">✓ เปลี่ยนช่องดรอปเป็นลำดับนี้แล้ว</span>' : '<button type="button" class="btn sm primary" data-rtuse>ใช้ลำดับนี้</button>'}</div>`;
   }
   const title = one ? '🧭 เส้นทาง' : isBest ? '⭐ เส้นทางที่แนะนำ' : r.applied ? '📝 ลำดับเดิมที่กรอก' : '📝 ตามลำดับที่กรอก';
-  return `<div class="rt-pane${isBest && !one ? ' best' : ''}">
+  const dest = `<div class="rt-dst"><div><small>${one ? 'ปลายทาง' : isBest ? 'ปลายทางที่เรียงแล้ว' : 'ปลายทางเดิม'}</small><b>${rtDests(o).map(esc).join('+<wbr>')}</b></div><button type="button" class="btn sm" data-rtcopy="${kind}">📋 คัดลอก</button></div>`;
+  return `<div class="rt-pane${isBest && !one ? ' best' : ''}">${dest}
     <div class="rt-ph"><h4>${title}</h4><div class="rt-seq">${o.route.seq.map(rtBadge).join('<span class="arw">→</span>')}</div>${rtGlink(o)}</div>
     <div class="rt-tot"><span><small>ระยะทางรวม</small><b>${rtKm(km)}</b> กม.</span><span><small>เวลารวม (${RT_SPEED} กม./ชม.)</small><b>${rtHm(km / 1000 / RT_SPEED)}</b></span></div>
     ${note}${rtLegTable(o)}</div>`;
@@ -4823,6 +4826,8 @@ function bindRoute() {
   $('rtMulti').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); rtSplit(); } });
   $('rtOut').addEventListener('click', (e) => {
     if (e.target.closest('[data-rtuse]')) return rtUseBest(false);
+    const cp = e.target.closest('[data-rtcopy]');
+    if (cp) { const t = rtDests(RT.res[cp.dataset.rtcopy]).join('+'); return navigator.clipboard.writeText(t).then(() => toast('คัดลอกแล้ว: ' + t), () => toast('เบราว์เซอร์ไม่ให้คัดลอก', true)); }
     const v = e.target.closest('[data-rtview]');
     if (v && RT.res && RT.res.view !== v.dataset.rtview) {
       RT.res.view = v.dataset.rtview;
