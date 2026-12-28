@@ -1884,7 +1884,7 @@ function renderDashPeopleBody() {
     const tv = ST_BTN.map((s) => (tot && tot[s] != null ? tot[s] || '' : '')), dv = days.map((d, i) => f(i, d));
     xFoot.push({ top: / top|tot/.test(' ' + cls), row: [label.replace(/<[^>]+>/g, ''), '', '', '', '', ...tv, ...dv] });
     return `<tr class="${cls}"><td class="sticky">${dot ? `<span class="dot" style="background:${dot}"></span>` : ''}${label}</td>`
-      + `<td colspan="3"></td>${tv.map((v) => `<td class="num">${v}</td>`).join('')}`
+      + `<td colspan="3"></td>${tv.map((v) => `<td class="num st">${v}</td>`).join('')}`
       + dv.map((v) => `<td class="num">${v}</td>`).join('') + '</tr>';
   };
   const stRow = (s) => frow('s', esc(stName(s)), (i) => perDay[s][i] || '', { [s]: total[s] });
