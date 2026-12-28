@@ -91,7 +91,7 @@ C_CHANGE, C_MOVE, C_HASREF = 5000, 5 * 10 ** 4, 3 * 10 ** 4      # C_MOVE: ต�
 C_LATE_H = 15 * 10 ** 4                  # ช้า 4 ชม. = หนักกว่า 1 คันที่โหลดเย็นเมื่อวานแล้วได้งานเร็ว
 # โหลดช้าเมื่อวาน = วันนี้ได้งานโหลดช้า (Got 2026-12-27) รอบ 2 / โหลดเย็น = เรื่องหนัก  สายอื่น = เลี่ยง  เวลาเข้าจริงที่ช้ากว่าตั้ง = ดูประกอบ
 C_ORDER, C_ORDER_H, C_ORDER2, C_ORDER2_H, C_ACT_H, EVENING = 5 * 10 ** 5, 4 * 10 ** 4, 3 * 10 ** 4, 2000, 1500, 15
-C_REST, C_REST_H, C_WAIT = 3 * 10 ** 4, 4000, 20       # ขับ 1 คนพักตามรอบแล้วไปไม่ทันเวลาถึงปั๊ม: ช้าเกิน 1 ชม. ยิ่งช้ายิ่งเลี่ยง (คนพักครบแล้วไปโหลดเร็ว คนที่เพิ่งกลับไปโหลดสาย) / สายซ้ำ: ยิ่งรถรอนานยิ่งเลี่ยง (ชม.² จึงจับคู่ถึงเร็ว-โหลดเร็ว)
+C_REST, C_REST_H, C_WAIT = 3 * 10 ** 4, 8000, 20       # ขับ 1 คนพักตามรอบแล้วไปไม่ทันเวลาถึงปั๊ม: ช้าเกิน 1 ชม. ยิ่งช้ายิ่งเลี่ยง (คนพักครบแล้วไปโหลดเร็ว คนที่เพิ่งกลับไปโหลดสาย) / สายซ้ำ: ยิ่งรถรอนานยิ่งเลี่ยง (ชม.² จึงจับคู่ถึงเร็ว-โหลดเร็ว)
 # พขร. ลาคาบเที่ยว = เลี่ยงก่อนเรื่องโหลดเย็นเมื่อวาน / เหลือคนขับ 1 คนไปใกล้-กลาง = เลี่ยงถ้าเลือกได้  ไม่มีพิกัด = เลือกหลังคันที่รู้ว่าพร้อม แต่ก่อนคันที่รู้ว่าช้า
 C_LEAVE, C_LEAVE_H, C_LEAVE_ONE, C_BLIND, C_SAME = 2 * 10 ** 6, 2 * 10 ** 4, 10 ** 5, 6 * 10 ** 4, 10 ** 4
 C_PUMP, C_PUMP_H = 3 * 10 ** 5, 5 * 10 ** 4      # ถึงปั๊มช้ากว่าเวลาในไฟล์ (Got 2026-12-28)
@@ -107,6 +107,9 @@ TIGHT_H, TP_OK = 1, .5                  # ชม.: ขับ 1 คน คนเ�
 LATE_OK = 15                            # นาที: เวลาเผื่อเป็นค่าประมาณ ช้าไม่เกินนี้ = เตือนเหลือง ไม่ใช่แดง
 PREP = 1                                # ชม.: กลับถึงฟลีต -> ถึงจุดโหลด (Got 2026-12-26 เดิม 2 ชม. ลดเหลือ 1)
 DRIVE_STOPS = ((4, .5), (8, .5), (10, 10))   # ขับ 1 คน: ขับครบกี่ ชม. ในรอบ -> พักกี่ ชม. (Got 2026-12-26)
+# พักไม่ครบ 10 ชม. แล้วออกรถ = พักเพิ่มเฉพาะที่ขาด (Got 2026-12-28 เลือก "พักแค่ที่ขาด") จอดที่ฟลีตนับทุกครั้ง ที่อื่นนับตั้งแต่ PART_H ชม. (สั้นกว่านั้นอาจเป็นการรอโหลดหรือลงน้ำมัน) หรือจอดจนครบที่ขาด
+PART_H, REST_FULL = 4, 10 - 10 / 60     # REST_FULL: บันทึกจอดรถจดทุก 5 นาที จึงเผื่อ 10 นาที เท่ากับ LONG_MIN ใน rest_log.gs
+REST_ROWS = 5000                        # อ่านประวัติการจอดท้ายแท็บเท่านี้ (ราว 1 สัปดาห์)
 PARKED_DAYS = 6                         # ไม่มีเที่ยวติดกันตั้งแต่กี่วันใน 14 วันล่าสุด = จอดนาน
 CARD_NEAR, RUN_WARN = 30, 28            # วัน: บัตรใกล้หมด (เท่าหน้าแดชบอร์ดบัตร) / ทำงานติดกันโดยไม่หยุด (4 สัปดาห์)
 NEW_MONTHS = 4                          # พขร. เข้างานยังไม่ถึงกี่เดือน = เตือน (Got 2026-12-28)
@@ -699,17 +702,30 @@ def gate(t, v, now, since):
     return {"s": "no", "t": "", "x": lateby or prev, "lv": "warn" if lateby else ""}
 
 
-def drive(h, used=0):
-    """ขับ 1 คน: ต้องขับ h ชม. โดยขับไปแล้ว used ชม. ในรอบนี้ -> (ชม. รวมเวลาพัก, ชม. ที่ขับไปแล้วในรอบล่าสุด)"""
+def drive_on(h, used=0, rested=0):
+    """ขับ 1 คน: ต้องขับ h ชม. โดยขับไปแล้ว used ชม. และพักสะสมแล้ว rested ชม. ในรอบนี้ -> (ชม. รวมเวลาพัก, ชม. ที่ขับไปแล้วในรอบล่าสุด, ชม. พักสะสมที่ยังไม่ได้ใช้)
+    ครบ 10 ชม. ขับ = พักเฉพาะที่ยังขาดจาก 10 ชม. แล้วเริ่มรอบใหม่ / ขับต่อกี่ ชม. พักสะสมลดลงเท่านั้น (พักเมื่อคืนแล้วขับทั้งวัน = ไม่เหลือให้หัก)"""
+    if rested >= DRIVE_STOPS[-1][1]:
+        used = rested = 0
     total, pos = 0, used
     while h > 1e-6:
         stop, rest = next((x for x in DRIVE_STOPS if pos < x[0] - 1e-6), (pos, DRIVE_STOPS[-1][1]))
         step = min(h, stop - pos)
-        total, pos, h = total + step, pos + step, h - step
+        total, pos, h, rested = total + step, pos + step, h - step, max(0, rested - step)
         if h > 1e-6:
             total += rest
-            pos = 0 if stop >= DRIVE_STOPS[-1][0] else pos
-    return total, pos
+            if stop >= DRIVE_STOPS[-1][0]:
+                total, pos, rested = total - rested, 0, 0
+    return total, pos, rested
+
+
+def drive(h, used=0, rested=0):
+    return drive_on(h, used, rested)[:2]
+
+
+def bank(rested, h, yard=False, full=DRIVE_STOPS[-1][1]):
+    """พักสะสมหลังจอดอีก h ชม. (ยังไม่ครบ 10 ชม. ในครั้งเดียว)"""
+    return rested + h if yard or h >= PART_H or rested and rested + h >= full else rested
 
 
 def _in_cycle(h):
@@ -726,19 +742,19 @@ def _start(x):
 
 
 def duty(p, x, now):
-    """ขับ 1 คน จากเที่ยวล่าสุดของเขา x (ก่อนวันที่จัด) + พิกัด p -> (เวลากลับถึงฟลีตที่รวมพักแล้ว, ชม. ที่ขับไปแล้วในรอบตอนถึงฟลีต, เริ่มพักตั้งแต่)"""
+    """ขับ 1 คน จากเที่ยวล่าสุดของเขา x (ก่อนวันที่จัด) + พิกัด p -> (เวลากลับถึงฟลีตที่รวมพักแล้ว, ชม. ที่ขับไปแล้วในรอบตอนถึงฟลีต, เริ่มพักตั้งแต่, ชม. พักสะสมก่อนหน้านั้น)"""
     t, back = _start(x) if x else None, p["back"] if p and not p["old"] else None
     away = p["km"] / SPEED if back and p["km"] > HOME_KM else 0
     r = _known(p)
     if back and r:                                # มีเวลาจอดจริงจาก GPS: พักที่ไหนก็นับ (Got 2026-12-26)
         stop = max(0, _hours(_pdt(r["since"]), now)) if r["stop"] else 0
+        had = r.get("bank", 0)
         if not away:
-            return back, r["used"], _pdt(r["since"]) if r["stop"] else now
-        h, used = drive(away, r["used"])
-        if r["used"] >= DRIVE_STOPS[-1][0]:       # ครบรอบแล้วและกำลังจอดอยู่ = เหลือพักเท่าที่ยังไม่ครบ 10 ชม.
-            h -= min(stop, DRIVE_STOPS[-1][1])
+            return back, r["used"], _pdt(r["since"]) if r["stop"] else now, had
+        # ครบรอบแล้วและกำลังจอดอยู่ = จอดต่อจนครบ 10 ชม. จึงนับช่วงที่จอดอยู่ทั้งหมด
+        h, used, left = drive_on(away, r["used"], had + stop if r["used"] >= DRIVE_STOPS[-1][0] else bank(had, stop))
         back = (back + timedelta(hours=h - away)).replace(second=0, microsecond=0)
-        return back, used, back
+        return back, used, back, left
     full = 2 * x["km"] / SPEED if t and x["km"] else 0
     # เที่ยวนานแล้ว (วิ่งครบพร้อมพัก + 12 ชม. ก็ยังไม่ถึงตอนนี้) = ไม่รู้ว่าขับมาแล้วเท่าไร เริ่มนับใหม่
     fresh = not full or now > t + timedelta(hours=drive(full)[0] + 12)
@@ -746,11 +762,11 @@ def duty(p, x, now):
     if back and away:
         h, used = drive(away, done)
         back = back + timedelta(hours=h - away)
-        return back.replace(second=0, microsecond=0), used, back
+        return back.replace(second=0, microsecond=0), used, back, 0
     if back:
         since = _dmy(p.get("since", "")) or now
-        return back, 0 if fresh else _in_cycle(full), min(since, now)
-    return back, 0 if fresh else _in_cycle(full), None if fresh else t + timedelta(hours=drive(full)[0])
+        return back, 0 if fresh else _in_cycle(full), min(since, now), 0
+    return back, 0 if fresh else _in_cycle(full), None if fresh else t + timedelta(hours=drive(full)[0]), 0
 
 
 def over(v):
@@ -759,7 +775,8 @@ def over(v):
     if not r or v["nd"] != 1 or r["stop"] or (v.get("before") or {}).get("same") is False:      # คนอื่นขับรถคันนี้อยู่ = ไม่ใช่เวลาขับของเขา
         return []
     if r["used"] > DRIVE_STOPS[-1][0] + .25:
-        return [["warn", f"GPS: ขับมาแล้ว {_hm(r['used'])} ยังไม่ได้จอดพัก 10 ชม.", "พักไม่พอ (GPS)"]]
+        had = r.get("bank", 0)
+        return [["warn", f"GPS: ขับมาแล้ว {_hm(r['used'])} " + (f"พักสะสม {_hm(had)} ยังขาดอีก {_hm(DRIVE_STOPS[-1][1] - had)}" if had else "ยังไม่ได้จอดพัก 10 ชม."), "พักไม่พอ (GPS)"]]
     if r["cont"] > DRIVE_STOPS[0][0] + .25:
         return [["warn", f"GPS: ขับต่อเนื่อง {_hm(r['cont'])} ยังไม่ได้จอดพัก 30 นาที", "พักไม่พอ (GPS)"]]
     return []
@@ -835,9 +852,38 @@ def _clock(v):
     return int(m[1]) + int(m[2]) / 60 if m else None
 
 
-def parse_rest(rows, now):
-    """แท็บ "บันทึกจอดรถ" (apps-script/rest_log.gs จดทุก 5 นาที) -> {เบอร์รถ: {stop: จอดอยู่ไหม, since, loc, used, cont: ชม. ที่ขับ, long: พักยาวล่าสุด, at}}
-    พักที่ไหนก็นับ (Got 2026-12-26) / ข้ามคันที่ข้อมูลเก่าเกิน 1 ชม."""
+def parse_stops(rows):
+    """แท็บ "ประวัติการจอด" (เบอร์รถ, จอดตั้งแต่, ถึง, นาน, สถานที่) -> {เบอร์รถ: [(ตั้งแต่, ถึง, สถานที่)]} ข้ามแถวที่อ่านไม่ได้"""
+    out = {}
+    for r in rows:
+        r = [str_(x).strip() for x in r] + [""] * 5
+        v, a, b = _vno(r[0]), _dmy(r[1]), _dmy(r[2])
+        if v and a and b and b > a:
+            out.setdefault(v, []).append((a, b, r[4]))
+    return out
+
+
+def part_rest(r, stops, now):
+    """การจอดหลังพักยาวครั้งล่าสุด -> (ชม. พักสะสมของรอบนี้, ชม. ที่ขับหลังพักสะสมครบ 10 ชม. / ยังไม่เคยครบ = None)  ไม่นับการจอดที่กำลังจอดอยู่ และการจอดในโรงจ่าย (กำลังโหลด)"""
+    t, end = _pdt(r["long"]["to"]) if r["long"] else None, _pdt(r["since"]) if r["stop"] else now
+    if not t:
+        return 0, None
+    had, ran = 0, None
+    for a, b, loc in sorted({x for x in stops if x[0] >= t and x[1] <= end}):
+        gap = max(0, _hours(t, a))
+        had, ran = max(0, had - gap), ran if ran is None else ran + gap
+        if not re.match("โรงจ่าย|จุดดันน้ำมัน", loc):
+            had = bank(had, _hours(a, b), bool(re.search("ขนส่งฟรีต", loc)), REST_FULL)
+        if had >= REST_FULL:
+            had, ran = 0, 0
+        t = b
+    gap = max(0, _hours(t, end))
+    return max(0, had - gap), None if ran is None else ran + gap
+
+
+def parse_rest(rows, now, stops=None):
+    """แท็บ "บันทึกจอดรถ" (apps-script/rest_log.gs จดทุก 5 นาที) -> {เบอร์รถ: {stop: จอดอยู่ไหม, since, loc, used, cont: ชม. ที่ขับ, long: พักยาวล่าสุด, bank: ชม. พักสะสม, at}}
+    พักที่ไหนก็นับ (Got 2026-12-26) / ข้ามคันที่ข้อมูลเก่าเกิน 1 ชม. / stops = parse_stops()"""
     head = [re.sub(r"\s", "", str_(x)) for x in rows[0]] if rows else []
     col = {k: head.index(h) for k, h in REST_COLS.items() if h in head}
     if len(col) < len(REST_COLS):
@@ -851,13 +897,31 @@ def parse_rest(rows, now):
         a, b = _dmy(g("from")), _dmy(g("to"))
         out[v] = {"stop": g("now") == "จอด", "run": g("now") == "วิ่ง", "since": _fmt(since), "loc": g("loc")[:80], "used": used, "cont": cont, "at": _fmt(at),
                   "long": {"from": _fmt(a), "to": _fmt(b) if b else "", "loc": g("where")[:80]} if a else None}
+        # เพิ่งออกรถไม่ถึง 15 นาที: การจอดที่เพิ่งจบยังไม่ลงประวัติ อยู่ในช่องข้อมูลระบบ (p = {s, e} เป็น ms)
+        try:
+            p = json.loads(str_(r[head.index("ข้อมูลระบบ(ห้ามแก้)")])).get("p") or {}
+            tail = [(*(datetime(1970, 1, 1, 7) + timedelta(milliseconds=p[k]) for k in ("s", "e")), str_(p.get("loc", "")))]
+        except (ValueError, IndexError, KeyError, TypeError, AttributeError, OverflowError):
+            tail = []
+        had, ran = part_rest(out[v], (stops or {}).get(v, []) + tail, now)
+        out[v] |= {"bank": round(had, 2)} | ({"used": round(min(used, ran), 2), "split": True} if ran is not None else {})
     return out
 
 
-def add_rest(pos, now, sh=None):
+def add_rest(pos, now, sh=None, notes=None):
     """ใส่เวลาจอด/ขับจริงให้พิกัด p["real"] / ยังไม่มีแท็บหรืออ่านไม่ได้ = ใช้แบบประมาณเหมือนเดิม"""
+    stops = {}
     try:
-        real = parse_rest((sh or Sheets(config.POS_SHEET_ID)).get(config.REST_TAB, "A1:J3000"), now)
+        sh = sh or Sheets(config.POS_SHEET_ID)
+        rows = sh.get(config.REST_TAB, "A1:K3000")
+        try:
+            tab = sh.sheet_by_name(config.REST_LOG_TAB)
+            n = tab["gridProperties"]["rowCount"] if tab else 0
+            stops = parse_stops(sh.get(config.REST_LOG_TAB, f"A{max(2, n - REST_ROWS + 1)}:E{n}")) if n > 1 else {}
+        except SheetsError:
+            if notes is not None:
+                notes.append("อ่านแท็บประวัติการจอดไม่ได้ รอบนี้จึงนับพัก 10 ชม. ใหม่เต็มๆ ยังไม่หักชั่วโมงที่พักไปแล้ว ลองกดจัดรถใหม่อีกครั้ง")
+        real = parse_rest(rows, now, stops)
     except SheetsError:
         return
     for v, r in real.items():
@@ -926,15 +990,18 @@ def _hours(a, b):
 def reach(t, v, nd=None):
     """คาดว่าถึงปั๊มแรกกี่โมง เทียบเวลาถึงปั๊มในไฟล์ (Got 2026-12-28 "คุณต้องดูควบคู่เวลาถึงปั๊มด้วย")
     = เวลาโหลด (หรือเวลาที่รถถึงจุดโหลด ถ้าช้ากว่า) + โหลดน้ำมัน 2:10 ชม. (ค่ากลางเที่ยวจริง) + ขับถึงปั๊มแรก ÷ 40 รวมพักของคนขับ 1 คน
-    -> {at, tp: เวลาในไฟล์ (ไม่มีหรือเป็นไปไม่ได้ = None), over: ช้ากี่ ชม. (ลบ = เผื่อ), h: ชม. ขับ, need: ชม. ขับรวมพัก, used, free, end: ชม. ที่ขับแล้วในรอบตอนถึงปั๊ม}"""
+    -> {at, tp: เวลาในไฟล์ (ไม่มีหรือเป็นไปไม่ได้ = None), over: ช้ากี่ ชม. (ลบ = เผื่อ), h: ชม. ขับ, need: ชม. ขับรวมพัก, used, free, had: พักสะสมก่อนโหลด, end/left: ชม. ที่ขับแล้ว/พักสะสมในรอบตอนถึงปั๊ม}"""
     nd = v["nd"] if nd is None else nd
     tl, at, tp = _pdt(t["tload"]), ready(v, t.get("org")), _pdt(t["tpump"]) if t.get("tpump") and not t.get("tight") else None
     start, h = max(tl, at) if at else tl, (t.get("first") or t["km"] or 0) / SPEED
-    used, free = (v.get("duty") or (0, None)) if nd == 1 else (0, None)
-    used = 0 if not free or _hours(free, start) >= DRIVE_STOPS[-1][1] else used
-    need, end = drive(h, used) if nd == 1 else (h, 0)
+    used, free, had = (*(v.get("duty") or (0, None)), 0)[:3] if nd == 1 else (0, None, 0)
+    wait = _hours(free, start) if free else DRIVE_STOPS[-1][1]
+    had = bank(had, wait, wait >= PREP + .5)      # จอดที่ฟลีตก่อนโหลด นับถึงเวลาโหลด / แค่แวะแล้วไปโหลดต่อ ไม่นับ
+    if max(wait, had) >= DRIVE_STOPS[-1][1]:
+        used = had = 0
+    need, end, left = drive_on(h, used, had) if nd == 1 else (h, 0, 0)
     x = start + timedelta(hours=jobs.H_YARD + need)
-    return {"at": x, "tp": tp, "over": _hours(tp, x) if tp else None, "h": h, "need": need, "used": used, "free": free, "end": end}
+    return {"at": x, "tp": tp, "over": _hours(tp, x) if tp else None, "h": h, "need": need, "used": used, "free": free, "end": end, "had": had, "left": left}
 
 
 def waiting(t, v, nd=None):
@@ -960,7 +1027,7 @@ def finish(t, v):
     """เที่ยวนี้กลับถึงฟลีตประมาณกี่โมง: ถึงปั๊มแรก (ไม่ก่อนเวลาในไฟล์) ไปปั๊มไกลสุด แล้วขับกลับ / ยังไม่รวมเวลาลงน้ำมัน (Got 2026-12-28 "ข้ามไปก่อน")"""
     r, km = reach(t, v), t["km"] or 0
     h = (km + max(0, km - (t.get("first") or km))) / SPEED
-    return max(r["at"], r["tp"] or r["at"]) + timedelta(hours=drive(h, r["end"])[0] if v["nd"] == 1 else h)
+    return max(r["at"], r["tp"] or r["at"]) + timedelta(hours=drive(h, r["end"], r["left"])[0] if v["nd"] == 1 else h)
 
 
 def leave(t, v):
@@ -1080,10 +1147,11 @@ def pair(t, v, haspos, even=False):
     if pump:
         slow, rest = (pump["over"] or 0) * 60 > LATE_OK, pump["need"] - pump["h"]
         x = due if nd != 1 else f"ขับ 1 คน: ขับ {_hm(pump['h'])} รวมพัก {_hm(pump['need'])}" + (
-            f" (ก่อนโหลดได้พัก {_hm(max(0, _hours(pump['free'], tl)))} เที่ยวก่อนขับมาแล้ว {_hm(pump['used'])} ในรอบ)" if pump["used"] else "") + (f" {due}" if due else "")
+            f" (ก่อนโหลดได้พัก {_hm(max(0, _hours(pump['free'], tl)))} เที่ยวก่อนขับมาแล้ว {_hm(pump['used'])} ในรอบ" + (
+                f" · พักสะสม {_hm(pump['had'])} จึงพักเพิ่มแค่ที่ขาด {_hm(DRIVE_STOPS[-1][1] - pump['had'])}" if pump["had"] and not pump["left"] else "") + ")" if pump["used"] else "") + (f" {due}" if due else "")
         # ช้าเพราะต้องพัก / งานที่ไฟล์ไม่มีเวลาถึงปั๊ม: เตือนถ้าต้องหยุดพักยาว 10 ชม. ก่อนถึง
         if slow and (pump["over"] - rest) * 60 <= LATE_OK or not pump["tp"] and rest >= DRIVE_STOPS[-1][1]:
-            c += C_REST + int(min(max(0, 10 if pump["over"] is None else pump["over"] - 1), 10) * C_REST_H)
+            c += C_REST + int(min(max(0, 10 if pump["over"] is None else pump["over"] - 1), 8) * C_REST_H)      # ไม่เกินโทษปั๊มศรีราชาไปกลาง (C_SINGLE_MID)
             w.append(["warn", x + ("" if pump["tp"] else " ต้องพัก 10 ชม. ก่อนถึงปั๊ม"), "พักไม่พอ"])
         elif slow:                               # รถมาโหลดช้าจนส่งไม่ทันด้วย = หนักกว่ารถที่ช้าแต่ยังส่งทัน / รถมาทันแต่ยังช้า = เวลาในไฟล์ให้น้อยไป
             c += C_PUMP + int(min(pump["over"], 48) * C_PUMP_H)
@@ -1750,7 +1818,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             add_road(pos, vnos, now, notes, road)
             add_load(pos, vnos, sorted({t["org"] for t in pump["trips"]}), now, road and (lambda pts, _org: [None] * len(pts)))
             if rest or not sh:
-                add_rest(pos, now, rest)
+                add_rest(pos, now, rest, notes)
         sheet = ask.result() if ask else None
         if pos:
             _save("dsp_pos", {"pump": pat, "at": _fmt(now), "jobs": sheet, "pos": {v: {**pos[v], "back": _fmt(pos[v]["back"])} for v in vnos if v in pos}}, {"n": len(pos)}, user)
@@ -1834,18 +1902,17 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             r = wait[-1]
             b = max(_pdt(r["back"]), p["back"]) if p["back"] and not p["old"] else _pdt(r["back"])
             p.update(back=b, out=f"งาน {r['trip']}", jobs=[{**x, "text": jobs.text(x)} for x in wait])
-            work = (r["used"], b) if single else None
+            work = (r["used"], b, r["bank"]) if single else None
         elif out:
             p.update(back=out, out=f"{h[-1]['to']} {h[-1]['km']:.0f} กม.")
             work = (_in_cycle(2 * h[-1]["km"] / SPEED), out) if single else None
         elif single:
-            b, used, free = duty(p, h[-1] if other and h else last, now)
+            b, *work = duty(p, h[-1] if other and h else last, now)
             if other and prev["n"] > 1 and p:
                 b = p["back"]                    # รอบก่อนขับ 2 คน ขากลับไม่ต้องพัก
             if p and b:
                 p["rest"] = round((b - p["back"]).total_seconds() / 3600, 1) if not p["old"] else 0
                 p["back"] = b
-            work = (used, free)
         solo = next((x for x in reversed(both) if x["who"] & me), None) if other else None
         if other:                                # เวลาขับในรอบต้องนับจากเที่ยวของเขาเอง ไม่ใช่ของคนที่ขับรถคันนี้รอบก่อน
             work = duty(None, solo, now)[1:] if solo else (0, None)

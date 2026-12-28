@@ -2220,12 +2220,12 @@ def test_dispatch_single_driver_rest():
     p = {"km": 120, "old": False, "back": datetime(2026, 12, 24, 15), "since": ""}
     assert D.duty(p, x, now)[:2] == (datetime(2026, 12, 24, 15, 30), 10)                     # ไป-กลับ 10 ชม. เหลือ 3 ชม. = ขับมา 7 พักอีก 30 นาที
     assert D.duty(p, {**x, "d": "2026-12-20"}, now)[:2] == (datetime(2026, 12, 24, 15), 3) and D.duty(p, None, now)[1] == 3
-    assert D.duty({**p, "km": 0, "back": now, "since": "24/12/2026, 11:00:00"}, x, now) == (now, 10, datetime(2026, 12, 24, 11))
-    assert D.duty(None, x, now) == (None, 10, datetime(2026, 12, 24, 13))
+    assert D.duty({**p, "km": 0, "back": now, "since": "24/12/2026, 11:00:00"}, x, now) == (now, 10, datetime(2026, 12, 24, 11), 0)
+    assert D.duty(None, x, now) == (None, 10, datetime(2026, 12, 24, 13), 0)
     trip = {**x, "to": "x"}
     assert D.outbound({**p, "line": 90}, [{**trip, "t": "09:00"}], now) == datetime(2026, 12, 24, 19)
     assert D.outbound({**p, "line": 90}, [{**trip, "t": "09:00"}], now, True) == datetime(2026, 12, 24, 20)
-    # พักไม่พอ: เที่ยวก่อนขับมา 7.5 ชม. ได้พักแค่ 4 ชม. -> ต้องพัก 10 ชม. ระหว่างทาง
+    # พักไม่พอ: เที่ยวก่อนขับมา 7.5 ชม. ได้พักแค่ 4 ชม. -> ต้องพักอีก 6 ชม. ระหว่างทาง
     t = {**dsp_t(180), "tpump": "2026-12-25 09:00"}
     tag = lambda **k: [q[2] for q in D.pair(t, dsp_v(last=[300], **k), True)[1] if q[2]]  # noqa: E731
     free = lambda h: datetime(2026, 12, 25, 1) - timedelta(hours=h)  # noqa: E731
@@ -2236,11 +2236,74 @@ REST_HEAD = ["เบอร์รถ", "ตอนนี้", "ตั้งแต�
 
 
 class RestSheet:
-    def __init__(self, *rows):
-        self.rows = [REST_HEAD, *rows]
+    """แท็บบันทึกจอดรถ + ประวัติการจอด (log)"""
+    def __init__(self, *rows, log=None):
+        self.rows, self.log, self.asked = [REST_HEAD, *rows], log, []
 
-    def get(self, *_a):
-        return self.rows
+    def sheet_by_name(self, _name):
+        return self.log and {"gridProperties": {"rowCount": len(self.log) + 1}}
+
+    def get(self, tab, rng):
+        self.asked.append((tab, rng))
+        return self.rows if tab == "บันทึกจอดรถ" else self.log
+
+
+def test_dispatch_rest_only_what_is_missing(fake):
+    """Got 2026-12-28 เลือก "พักแค่ที่ขาด": พักแล้ว 8 ชม. ขยับรถ ไม่ต้องเริ่มพัก 10 ชม. ใหม่ พักอีก 2 ชม. ก็ไปต่อได้"""
+    from app import dispatch as D
+    assert D.drive_on(5, 12, 8) == (7.5, 5, 0) and D.drive_on(3, 12, 10) == (3, 3, 0)
+    # ขับต่อกี่ ชม. พักสะสมลดลงเท่านั้น: ขับ 1 ชม. เหลือ 7 จึงขาดอีก 3
+    assert D.drive_on(1, 9, 8) == (1, 10, 7) and D.drive_on(3, 9, 8) == (6, 2, 0) and D.drive_on(8, 2, 6) == (9, 10, 0)
+    # สะสมเฉพาะจอดตั้งแต่ 4 ชม. / จอดจนครบที่ขาด / จอดที่ฟลีต
+    assert (D.bank(0, 3.9), D.bank(0, 4), D.bank(8, 1), D.bank(8, 2), D.bank(0, 1, True)) == (0, 4, 8, 10, 1)
+    now, ms = datetime(2026, 12, 24, 20), lambda h, m=0, d=24: int((datetime(2026, 12, d, h, m) - datetime(1970, 1, 1, 7)).total_seconds() * 1000)
+    row = lambda st, since, used, sys="{}": ["901", st, since, "จุดจอด", used, "0:10", "23/12/2026 10:00", "23/12/2026 20:00", "ที่พัก", "24/12/2026 19:58", sys]  # noqa: E731
+    log = lambda *x: D.parse_stops([[v, f"{a}", f"{b}", "", loc] for v, a, b, loc in x])  # noqa: E731
+    real = lambda r, *x, at=now.replace(hour=16): D.parse_rest([REST_HEAD, r], at, log(*x))["901"]  # noqa: E731
+    A = ("901", "24/12/2026 08:00", "24/12/2026 16:00", "ข้างทาง/ ตำบล")
+    # จอด 8 ชม. / จอด 2 ชม. ระหว่างทาง และจอดก่อนพักยาว ไม่นับ / จอดโหลดในโรงจ่าย ไม่นับ / รถคันอื่น ไม่นับ
+    assert real(row("วิ่ง", "24/12/2026 16:00", "13:30"), A)["bank"] == 8
+    assert real(row("วิ่ง", "24/12/2026 16:00", "13:30"), ("901", "23/12/2026 10:00", "23/12/2026 20:00", ""), ("901", "24/12/2026 01:00", "24/12/2026 03:00", ""),
+                ("901", "24/12/2026 03:30", "24/12/2026 07:45", "โรงจ่าย ไทยออยล์/ ก"), ("902", "24/12/2026 03:30", "24/12/2026 09:45", ""), A)["bank"] == 8
+    # ขับต่ออีก 3 ชม. แล้ว = เหลือให้หัก 5 / พักเมื่อคืนแล้วขับทั้งวัน = ไม่เหลือ ต้องพักเต็ม 10 ชม.
+    assert [real(row("วิ่ง", "24/12/2026 16:00", "13:30"), A, at=now.replace(hour=h))["bank"] for h in (19, 20)] == [5, 4]
+    assert real(row("วิ่ง", "24/12/2026 16:00", "13:30"), ("901", "23/12/2026 21:00", "24/12/2026 03:00", ""), ("901", "24/12/2026 11:00", "24/12/2026 12:00", ""))["bank"] == 0
+    # เพิ่งออกรถ ยังไม่ลงประวัติ: ดูจากช่องข้อมูลระบบ และไม่นับซ้ำเมื่อลงประวัติแล้ว / ข้อมูลระบบเสีย = ไม่พัง
+    sys = json.dumps({"p": {"s": ms(8), "e": ms(16), "loc": "ข้างทาง/ ตำบล"}})
+    assert real(row("วิ่ง", "24/12/2026 16:00", "13:30", sys))["bank"] == real(row("วิ่ง", "24/12/2026 16:00", "13:30", sys), A)["bank"] == 8
+    assert {real(row("วิ่ง", "24/12/2026 16:00", "13:30", s))["bank"] for s in ("", "x", "[]", '{"p":null}', '{"p":{"s":1}}', '{"p":{"s":"a","e":2}}')} == {0}
+    # พัก 8 + 2 ชม. = ครบ เริ่มรอบใหม่: ขับในรอบ = หลังพักครบเท่านั้น / จอดอยู่ตอนนี้ไม่นับซ้ำ
+    x = real(row("วิ่ง", "24/12/2026 19:00", "14:30"), A, ("901", "24/12/2026 16:30", "24/12/2026 19:00", ""), at=now)
+    assert (x["bank"], x["used"], x["split"]) == (0, 1, True)
+    x = real(row("จอด", "24/12/2026 17:00", "14:30"), A, at=now)
+    assert (x["bank"], x["used"]) == (7, 14.5) and "split" not in x
+    # ถึงฟลีต: 200 กม. = ขับ 5 ชม. + พักย่อย 30 นาที + พักที่ขาด 2 ชม. (เดิม 10 ชม.)
+    back = datetime(2026, 12, 25, 1)
+    p = lambda km=200, **r: {"km": km, "old": False, "back": back if km else now, "since": "", "real": {"stop": False, "since": "2026-12-24 16:00", "used": 13.5, "cont": 0, "bank": 8, "long": {"from": "x"}, **r}}  # noqa: E731
+    assert D.duty(p(), None, now) == (back + timedelta(hours=2.5), 5, back + timedelta(hours=2.5), 0)
+    assert D.duty(p(stop=True, since="2026-12-24 19:00"), None, now)[0] == back + timedelta(hours=1.5)      # กำลังจอดพักส่วนที่ขาดมา 1 ชม.
+    assert D.duty(p(used=2), None, now) == (back + timedelta(hours=.5), 7, back + timedelta(hours=.5), 3)      # ขับกลับอีก 5 ชม. เหลือให้หัก 3
+    assert D.duty(p(0), None, now) == (now, 13.5, now, 8)
+    assert "พักสะสม 8:00 ชม. ยังขาดอีก 2:00 ชม." in D.over({"nd": 1, "pos": p()})[0][1]
+    # ก่อนโหลด: จอดที่ฟลีต 8 ชม. แล้วโหลด = พักเพิ่ม 2 ชม. ระหว่างทาง / แวะฟลีตแล้วไปโหลดต่อ 1 ชม. = ไม่ใช่การพัก
+    t = {**dsp_t(80), "tpump": "2026-12-25 07:30", "org": "TOP SR"}
+    r = lambda free, had=0: D.reach(t, dsp_v(duty=(12, free, had)))  # noqa: E731
+    at = datetime(2026, 12, 25, 1)
+    assert (r(at - timedelta(hours=8))["need"], r(at - timedelta(hours=1))["need"], r(at - timedelta(hours=2), 8)["need"], r(at - timedelta(hours=1.6), 8)["need"]) == (4, 12, 2, pytest.approx(2.4))
+    w = D.pair(t, dsp_v(duty=(12, at - timedelta(hours=8))), True)[1]
+    assert not [x for x in w if x[2] == "พักไม่พอ"] and any("พักสะสม 8:00 ชม. จึงพักเพิ่มแค่ที่ขาด 2:00 ชม." in x[1] for x in w)
+    # ทั้งหน้า: อ่านท้ายแท็บประวัติ / อ่านประวัติไม่ได้ = นับใหม่เต็มและบอก
+    dsp_setup()
+    go = lambda s: D.build("Got", sh=DspSheet(), now=now, road=lambda q: [None] * len(q), rest=s)  # noqa: E731
+    s = RestSheet(row("วิ่ง", "24/12/2026 16:00", "13:30"), log=[["901", *A[1:3], "8:00", A[3]]])
+    R = go(s)
+    assert ("ประวัติการจอด", "A2:E2") in s.asked and next(v for v in R["vehicles"] if v["vno"] == "901")["pos"]["real"]["bank"] == 4      # ขับต่อมา 4 ชม. (16:00-20:00)
+
+    class Bad(RestSheet):
+        def sheet_by_name(self, _name):
+            raise D.SheetsError("x")
+    R = go(Bad(row("วิ่ง", "24/12/2026 16:00", "13:30")))
+    assert any("อ่านแท็บประวัติการจอดไม่ได้" in n for n in R["notes"]) and next(v for v in R["vehicles"] if v["vno"] == "901")["pos"]["real"]["bank"] == 0
 
 
 def test_dispatch_rest_anywhere_from_gps(fake):
@@ -2259,8 +2322,8 @@ def test_dispatch_rest_anywhere_from_gps(fake):
     assert D.duty(p(), x, now)[:2] == (h(.5), 5)                                   # เพิ่งพักครบมา ขับกลับ 5 ชม. พักย่อย 1 ครั้ง
     assert D.duty(p(used=7), x, now)[:2] == (h(10.5), 2)                           # ขับมา 7 เหลือ 5: พัก 30 นาที + 10 ชม.
     assert D.duty(p(used=10, stop=True, since="2026-12-24 14:00"), x, now)[:2] == (h(4.5), 5)     # ครบรอบ จอดข้างทางมา 6 ชม. เหลือพัก 4 ชม. + พักย่อย
-    assert D.duty(p(0, used=6, stop=True, since="2026-12-24 12:00"), x, now) == (now, 6, datetime(2026, 12, 24, 12))
-    assert D.duty(p(0, used=6), x, now) == (now, 6, now)
+    assert D.duty(p(0, used=6, stop=True, since="2026-12-24 12:00"), x, now) == (now, 6, datetime(2026, 12, 24, 12), 0)
+    assert D.duty(p(0, used=6), x, now) == (now, 6, now, 0)
     est = {**p(), "real": None}
     assert D.duty(p(long=None), x, now) == D.duty(est, x, now)                       # เพิ่งเริ่มจด = ประมาณเหมือนเดิม
 

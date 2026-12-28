@@ -132,7 +132,7 @@ def _finish(x, p, now, free, km, at, nd, used):
         return None
     if seen and p and i is None and (parked or all(ks) and p["km"] < RETURN * min(ks)):
         return None                              # ส่งไปแล้วอย่างน้อย 1 ปั๊ม และรถกลับถึงฟลีต/คลัง หรือใกล้ฟลีตกว่าปั๊มที่เหลือมาก = จบแล้ว ชีตยังไม่ลงเวลา
-    run = lambda h, u: D.drive(h, u) if nd == 1 else (h, u)  # noqa: E731
+    run = lambda h, u: ((x := D.drive_on(h, *u))[0], x[1:]) if nd == 1 else (h, u)  # noqa: E731
     if x["out"] and not seen and i is None and parked and far:
         # ชีตไม่มีเวลาปั๊มเลย แต่รถกลับมาจอดหลังออกโรงจ่ายนานพอที่จะไป-กลับ = จบแล้ว / จอดตั้งแต่เพิ่งโหลดเสร็จ = ยังรอออกไปส่ง
         real = p.get("real") or {}
@@ -177,7 +177,7 @@ def _finish(x, p, now, free, km, at, nd, used):
         end = max(end, _pdt(left[-1][3]) + H(H_STOP)) if left[-1][3] else end
     w, used = run((ks[-1] or far or 0) / D.SPEED, used)
     return {"trip": label(x), "ref": x["ref"], "to": [s[0] for s in st], "stage": stage, "left": [s[0] for s in left],
-            "end": _fmt(end.replace(second=0, microsecond=0)), "back": _fmt((end + H(w)).replace(second=0, microsecond=0)), "used": used}
+            "end": _fmt(end.replace(second=0, microsecond=0)), "back": _fmt((end + H(w)).replace(second=0, microsecond=0)), "used": used[0], "bank": used[1]}
 
 
 def unfinished(mine, p, now, km, at, nd):
@@ -187,12 +187,14 @@ def unfinished(mine, p, now, km, at, nd):
     last = max((i for i, x in enumerate(mine) if started(x)), default=0)       # เที่ยวหลังเริ่มแล้ว = เที่ยวก่อนหน้านั้นจบแล้ว
     p = p if p and not p["old"] else None
     real = (p or {}).get("real") or {}
-    out, free, used = [], None, real.get("used", 0) if nd == 1 and real.get("long") else 0
+    out, free, used = [], None, (0, 0)           # used = (ชม. ที่ขับ, ชม. พักสะสม) ในรอบนี้
+    if nd == 1 and real.get("long"):
+        used = (real.get("used", 0), D.bank(real.get("bank", 0), max(0, D._hours(_pdt(real["since"]), now)) if real.get("stop") and real.get("since") else 0))
     for x in mine[last:]:
         r = _finish(x, p, now, free, km, at, nd, used)
         if r:
             out.append(r)
-            free, used = _pdt(r["back"]), r["used"]
+            free, used = _pdt(r["back"]), (r["used"], r["bank"])
     return out
 
 
