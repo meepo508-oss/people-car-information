@@ -10,6 +10,7 @@
 0. ใส่รถให้ครบทุกเที่ยวก่อน แล้วเตือน เว้นว่างเฉพาะตอนรถไม่พอ (Got 2026-12-26)
 1. ขับ 1 คน เลี่ยงสายไกล ถ้ารถขับ 2 คนไม่พอ = ไปเที่ยวไกลที่กม. น้อยสุด ขึ้นแดง (ปั๊มศรีราชาเป็นคันสุดท้าย) ไปสายกลางได้ เลือกเที่ยวที่กม. น้อยสุดก่อน
 2. กลับถึงฟลีต + 1 ชม. = ถึงจุดโหลด (Got 2026-12-26) ช้ากว่าเวลาโหลด = เตือนแดง
+   งานไกลที่รถขับ 2 คนช้าจนส่งปั๊มไม่ทัน = ให้คันที่พร้อมและถึงปั๊มก่อนไปแทน แม้เป็นปั๊มศรีราชาหรือขับ 1 คน (Got 2026-12-28)
    ดูคู่กับเวลาถึงปั๊มในไฟล์ทุกเที่ยว (Got 2026-12-28): โหลด 2:10 ชม. + ขับถึงปั๊มแรก ถ้าไม่ทัน = เตือน และเลี่ยงคันที่ทำให้ส่งไม่ทัน
    ขับ 1 คน: ขับ 4 ชม. พัก 30 นาที / ขับ 4 พัก 30 / ขับ 2 พัก 10 ชม. วนไป ใช้คิดทั้งเวลากลับและเวลาถึงปั๊ม / ขับ 2 คน ขับต่อเนื่องได้
 3. ไม่ให้สายเดิมซ้ำติดกัน (ใกล้-ใกล้ / ไกล-ไกล / ไกลมาก-ไกลมาก) โดยเฉพาะ 3 รอบ / ไกล-ไกลมากต่อกันได้ถ้าไม่มีคันที่เพิ่งไปใกล้-กลาง
@@ -90,6 +91,7 @@ C_REST, C_WAIT = 3 * 10 ** 4, 20        # ขับ 1 คนพักตาม�
 # พขร. ลาคาบเที่ยว = เลี่ยงก่อนเรื่องโหลดเย็นเมื่อวาน / เหลือคนขับ 1 คนไปใกล้-กลาง = เลี่ยงถ้าเลือกได้  ไม่มีพิกัด = เลือกหลังคันที่รู้ว่าพร้อม แต่ก่อนคันที่รู้ว่าช้า
 C_LEAVE, C_LEAVE_H, C_LEAVE_ONE, C_BLIND, C_SAME = 2 * 10 ** 6, 2 * 10 ** 4, 10 ** 5, 6 * 10 ** 4, 10 ** 4
 C_PUMP, C_PUMP_H = 3 * 10 ** 5, 5 * 10 ** 4      # ถึงปั๊มช้ากว่าเวลาในไฟล์ (Got 2026-12-28)
+RESCUE_H = 1                            # ชม.: งานไกล คันที่พร้อมต้องถึงปั๊มก่อนคันที่ช้าอย่างน้อยเท่านี้ จึงให้ไปแทน
 LEAVE_OK = 3                            # ชม.: งานเกินเข้าไปในวันลาได้ไม่เกินนี้ (Got 2026-12-28)
 TIGHT_H, TP_OK = 1, .5                  # ชม.: ขับ 1 คน คนเดิมเพิ่งกลับ เหลือเวลาก่อนโหลดไม่ถึงนี้ = เตือน / เวลาถึงปั๊มในไฟล์เร็วกว่าขับตรงได้ไม่เกินนี้
 LATE_OK = 15                            # นาที: เวลาเผื่อเป็นค่าประมาณ ช้าไม่เกินนี้ = เตือนเหลือง ไม่ใช่แดง
@@ -1334,6 +1336,36 @@ class Review:
                 self.free = [y for y in self.free if y != x] + [a]
         return limit
 
+    def rescue(self):
+        """งานไกลที่ได้รถซึ่งกลับช้าจนส่งปั๊มไม่ทัน: ให้คันที่พร้อมไปแทน แม้เป็นปั๊มศรีราชาหรือขับ 1 คน (Got 2026-12-28 เลือก "คันที่พร้อม") -> {แถว: เหตุผล}
+        เฉพาะเมื่อคันนั้นถึงปั๊มก่อนอย่างน้อย RESCUE_H ชม. และรถที่ช้าไปทำงานของคันนั้นแล้วยังส่งทัน ไม่งั้นแค่ย้ายความช้าไปอีกเที่ยว"""
+        out = {}
+        miss = lambda t, x: (reach(t, self.by[x])["over"] or 0) * 60 > LATE_OK  # noqa: E731
+        heavy = lambda t, x: {w[2] for w in pair(t, self.by[x], self.haspos)[1] if w[0] == "bad" and re.search("^ช่องไม่ตรง|^พขร|^ไม่มี พขร", w[2])}  # noqa: E731
+        for t in sorted((t for t in self.todo if t["band"] == "far"), key=lambda t: (t["tload"], t["row"])):
+            a, best = self.got[t["row"]], None
+            if not self.at(t, a)[2] or not miss(t, a):
+                continue
+            was = reach(t, self.by[a])
+            for u, x in [*((u, self.got[u["row"]]) for u in self.todo if u is not t), *((None, x) for x in self.free)]:
+                if ready(self.by[x], t.get("org")) is None or self.at(t, x)[2] or _hours(reach(t, self.by[x])["at"], was["at"]) < RESCUE_H or heavy(t, x) - heavy(t, a):
+                    continue
+                if u and (miss(u, a) or reach(u, self.by[a])["tp"] is None and self.at(u, a)[2] or heavy(u, a) - heavy(u, x)):
+                    continue
+                c = self.at(t, x)[0] + (self.at(u, a)[0] - self.at(u, x)[0] if u else 0)
+                if best is None or c < best[0]:
+                    best = (c, u, x)
+            if best:
+                _, u, x = best
+                self.got[t["row"]] = x
+                if u:
+                    self.got[u["row"]] = a
+                else:
+                    self.free = [y for y in self.free if y != x] + [a]
+                now = reach(t, self.by[x])["at"]
+                out[t["row"]] = (x, f"ใช้แทนรถ {a} ที่กลับช้าจนส่งปั๊มไม่ทัน: รถ {a} จะถึงปั๊ม {_fmt(was['at'])[-5:]} น. ({was['at'].day}/{was['at'].month}) คันนี้ถึง {_fmt(now)[-5:]} น. ({now.day}/{now.month}) กำหนด {t['tpump'][-5:]} น.")
+        return out
+
     def tried(self, t):
         """เที่ยวที่ยังมีป้าย: ลองรถทุกคันแล้วเป็นอย่างไร -> ข้อความ / ไม่มีปัญหาที่เปลี่ยนรถแก้ได้ = ว่าง"""
         if self.got.get(t["row"]) not in self.by or not self.at(t, self.got[t["row"]])[1]:
@@ -1766,7 +1798,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
     if twice:
         notes.append("พขร. ชื่อเดียวกันอยู่ในรถมากกว่า 1 คัน: รถ " + " / ".join(twice))
     pool, todo = veh, [t for t in trips if not t["fixed"]]
-    got, first = {}, {}
+    got, first, saved = {}, {}, {}
     if isinstance(assign, dict) and isinstance(opts.get("first"), dict):
         first = {t["row"]: _vno(opts["first"].get(str(t["row"]))) for t in trips if not t["vno"]}
     by = {v["vno"]: v for v in pool}
@@ -1781,7 +1813,9 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         gone = {t["vno"] for t in todo if t["gone"] and not past}
         got = {t["row"]: t["vno"] for t in todo if t["vno"] in gone}
         got |= arrange([t for t in todo if t["row"] not in got], [v for v in pool if v["vno"] not in gone], haspos, first)
-        Review([t for t in todo if t["vno"] not in gone], [v for v in pool if v["vno"] not in gone], got, haspos).settle()
+        rv = Review([t for t in todo if t["vno"] not in gone], [v for v in pool if v["vno"] not in gone], got, haspos)
+        rv.settle()
+        saved = rv.rescue() if haspos else {}
         file = {t["row"] for t in trips if t["vno"]}
         for g in groups(first, got):             # สลับกันเองในเที่ยวที่ไฟล์ยังว่าง = การจัดรอบแรก ไม่ใช่การแก้
             if not file & set(g):
@@ -1807,6 +1841,8 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             w.append(["bad", "ยังไม่มีรถ" + ("" if idle else " (รถในไฟล์ไม่พอกับจำนวนเที่ยว)"), "ยังไม่มีรถ"])
         else:
             w += pair(t, v, haspos)[1]
+            if saved.get(t["row"], ("",))[0] == v["vno"]:
+                w.append(["info", saved[t["row"]][1], ""])
             if t["band"] == "far" and v["nd"] == 1 and helper:
                 w.append(["info", "เพิ่มเป็นคนขับที่ 2 ได้ จากรถที่ยังไม่ได้งาน: " + ", ".join(helper[:6]), ""])
             # ชีตรายงานมีเวลาของเที่ยวนี้แล้ว = ใช้แทนชีตพิกัด (ชีตพิกัดล้างเวลาทุกวัน 21:00)

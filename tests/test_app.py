@@ -3158,6 +3158,31 @@ def test_dispatch_pump_time_with_load_time():
         assert got[1 if a == "14:00" else 2] == "1"
 
 
+def test_dispatch_ready_truck_replaces_hopeless_one():
+    """Got 2026-12-28 เลือก "คันที่พร้อม": งานไกลที่รถขับ 2 คนช้าจนส่งปั๊มไม่ทัน = คันที่พร้อมไปแทน"""
+    from app import dispatch as D
+    t = lambda row, km, load, tp: {**dsp_t(km, f"2026-12-{load}"), "row": row, "vno": "", "org": "TOP SR", "tpump": f"2026-12-{tp}", "depot": "ก", "seq": row}  # noqa: E731
+    far, near = t(1, 489, "25 09:00", "26 08:00"), t(2, 100, "25 17:00", "26 10:00")
+    late = lambda h, **kw: dsp_v("A", 2, [100], back=datetime(2026, 12, 25, 8) + timedelta(hours=h), pos={"km": 300, "old": False}, tload="", **kw)  # noqa: E731
+    sr = lambda n="B", nd=1, **kw: dsp_v(n, nd, [100], vtype=D.SR_TYPE, tload="", **kw)  # noqa: E731
+
+    def go(ts, vs):
+        got = D.arrange(ts, vs, True)
+        r = D.Review(ts, vs, got, True)
+        r.settle()
+        return got, r.rescue()
+    # A ช้า 20 ชม. ถึงปั๊ม 19:25 (26/12) / B ขับ 1 คน พร้อม ถึง 10:25 -> B ไปไกล A ไปงานใกล้ที่ยังส่งทัน
+    got, why = go([far, near], [late(20), sr()])
+    assert got == {1: "B", 2: "A"} and why[1][0] == "B" and "ใช้แทนรถ A" in why[1][1] and "ถึงปั๊ม 19:25 น. (26/12)" in why[1][1]
+    assert go([far], [late(20), sr()])[0] == {1: "B"}                                  # B ยังว่าง
+    # ช้าแต่ยังส่งทัน / ช้ากว่าคันที่พร้อมไม่ถึง 1 ชม. / A ไปอีกงานก็ส่งไม่ทัน / B ลา / ไม่มีพิกัด B = คงเดิม
+    assert go([far, near], [late(5), sr()]) == ({1: "A", 2: "B"}, {}) and go([far, near], [late(11.5), sr()])[1] == {}
+    assert go([far, t(2, 100, "25 09:00", "25 14:00")], [late(20), sr()])[0] == {1: "A", 2: "B"}
+    assert go([far, near], [late(20), sr(off=[("ก", {"2026-12-25": "AL"})])])[0][1] == "A" and go([far, near], [late(20), sr(back=None, pos=None)])[0][1] == "A"
+    # มีรถขับ 2 คนที่พร้อม = ใช้คันนั้นตั้งแต่แรก ไม่ต้องให้ปั๊มศรีราชาไป
+    assert go([far, near], [late(20), sr(), dsp_v("C", 2, [100], tload="")])[0][1] == "C"
+
+
 def test_dispatch_late_yesterday_sr_takes_later_mid():
     """รถปั๊มศรีราชาที่โหลดช้าเมื่อวาน: ได้งานโหลดช้ากว่า แม้เป็นสายกลาง ไม่ใช่งานใกล้ที่โหลดเร็ว"""
     from app import dispatch as D
