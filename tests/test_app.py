@@ -2082,7 +2082,7 @@ def dsp_pump_xlsx(vehicles=((901, 1, 1, "ก หนึ่ง", ""), (902, 1, 2, 
         ws.cell(r, 10, f'=IF(L{r}="","",VLOOKUP(H{r},ข้อมูล!A:C,L{r}+1,0))')
         ws.cell(r, 11, 1), ws.cell(r, 12, 2)
     for i, (d, h) in enumerate(dests):
-        for c, v in ((2, i + 1), (3, "ไทยออยล์ ศรีราชา"), (4, datetime(2026, 12, 25, h)), (5, datetime(2026, 12, 25, h + 5)), (6, d)):
+        for c, v in ((2, i + 1), (3, "ไทยออยล์ ศรีราชา"), (4, datetime(2026, 12, 25, h)), (5, datetime(2026, 12, 25, h) + timedelta(hours=(7, 15, 9.75)[i % 3])), (6, d)):
             ws.cell(6 + i, c, v)
     for i, (v, h, nd, n1, n2) in enumerate(vehicles):
         r = 10 + i
@@ -2323,7 +2323,7 @@ def test_dispatch_person_history_parked_and_early(fake):
 
 
 def test_dispatch_checks_warn_only(fake):
-    """ลา/หยุด รถไม่พร้อม บัตร TOP ทำงานติดกัน = เตือนอย่างเดียว"""
+    """รถไม่พร้อม บัตร TOP ทำงานติดกัน = เตือนอย่างเดียว / พขร. ลาและไม่มีรถอื่นให้เลือก = ยังใส่รถให้ แล้วเตือนแดง"""
     from app import dispatch as D
     dsp_setup()
     now = datetime(2026, 12, 24, 19)
@@ -2343,11 +2343,11 @@ def test_dispatch_checks_warn_only(fake):
     R = D.build("Got", sh=DspSheet(), now=now, road=lambda p: [None] * len(p))
     assert [r["vno"] for r in R["rows"]] == [r["vno"] for r in R0["rows"]] == ["902", "903", "901"]
     g = {r["vno"]: [(x[0], x[2]) for x in r["w"] if x[0] != "info"] for r in R["rows"]}
-    assert ("warn", "พักไม่พอ") in g["901"]                        # 300 กม. = ขับ 7:30 + พัก 0:30 แต่ไฟล์ให้ 5 ชม.
-    assert ("warn", "พขร. SL") in g["901"] and ("bad", "บัตร TOP หมด") in g["901"] and not any("รถไม่พร้อม" in x[1] for x in g["901"])       # บันทึกเก่าเกิน 3 วัน
+    assert ("warn", "พักไม่พอ") in g["901"]                        # 300 กม. = โหลด 2:12 + ขับ 7:30 + พัก 0:30 แต่ไฟล์ให้ 9:45 ชม.
+    assert ("bad", "พขร. SL") in g["901"] and ("bad", "บัตร TOP หมด") in g["901"] and not any("รถไม่พร้อม" in x[1] for x in g["901"])       # บันทึกเก่าเกิน 3 วัน
     assert ("warn", "บัตร TOP เหลือ 16 วัน") in g["902"] and ("bad", "บัตร TOP หมด") in g["902"]
     assert ("warn", "ทำงาน 30 วันติด") in g["903"] and ("warn", "รถไม่พร้อม (CM)") in g["903"]
-    assert R["sum"]["chk"] == {"solo": 0, "leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1, "order": 0}
+    assert R["sum"]["chk"] == {"solo": 0, "leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1, "order": 0, "tp": 0, "pump": 0, "tight": 0, "gps": 0}
 
 
 def dsp_t(km, at="2026-12-25 01:00"):
@@ -2378,7 +2378,7 @@ def test_dispatch_pair_costs():
     assert "คนโหลดว่าง" in msg(dsp_t(100), dsp_v(n1="", n2="ข")) and "เหมือนกัน" in msg(dsp_t(100), dsp_v(k1=2))
     late = dsp_v(back=datetime(2026, 12, 25, 2, 30), pos={"km": 180, "old": False})
     assert "ไม่ทันเวลาโหลด" in msg(dsp_t(100), late) and "ช้าไป 2:30" in msg(dsp_t(100), late)              # กลับ 2:30 + 1 ชม. (Got 2026-12-26 ลดจาก 2)
-    assert "เฉียดเวลา" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 24, 23, 45)}) and not msg(dsp_t(100), {**late, "back": datetime(2026, 12, 24, 23, 30)})
+    assert "เฉียดเวลา" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 24, 23, 45)}) and not msg(dsp_t(100), {**late, "back": datetime(2026, 12, 24, 23)})
     assert "ช้ากว่าเวลาโหลด 0:15" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 25, 0, 15)}) and "ไม่ทัน" in msg(dsp_t(100), {**late, "back": datetime(2026, 12, 25, 0, 16)})
 
 
@@ -3088,6 +3088,104 @@ def test_dispatch_review_and_audit(fake):
     assert D.Review(todo[:1], [one], {1: "1"}, True).tried(todo[0]) == "" and D.Review(todo, [one], {}, True).tried(todo[0]) == ""
 
 
+def test_dispatch_leave_days():
+    """Got 2026-12-28 "ต้องไม่เกินวันที่ 30 หรือเกินได้ 1-3 ชม." = งานต้องจบก่อนวันลา เกินได้ไม่เกิน 3 ชม."""
+    from app import dispatch as D
+    off = lambda **k: [(n, {"2026-12-26": "AL"}) for n in k.get("who", ("ก",))]  # noqa: E731
+    t = lambda km, h, row=1, day=25, tp="": {**dsp_t(km, f"2026-12-{day} {h:02d}:00"), "row": row, "vno": "", "org": "TOP SR", "tpump": tp}  # noqa: E731
+    v = lambda n="1", nd=2, **kw: dsp_v(n, nd, [100] if nd == 2 else [], back=datetime(2026, 12, 24, 20), **kw)  # noqa: E731
+    say = lambda t, v: [(x[0], x[2]) for x in D.pair(t, v, True)[1] if "ลงสถานะ" in x[1]]  # noqa: E731
+    # ขับ 2 คน 300 กม. โหลด 2:12 + ไป-กลับ 15 ชม.: โหลด 06:00 = กลับ 23:12 / 09:00 = 02:12 ยอมได้ / 10:00 = 03:12 เกิน
+    assert [say(t(300, h), v(off=off())) for h in (6, 9, 10)] == [[], [("info", "")], [("bad", "พขร. AL")]]
+    assert D.finish(t(300, 9, tp="2026-12-25 20:00"), v()) == datetime(2026, 12, 26, 3, 30)               # ปั๊มนัดช้ากว่าที่ขับถึง
+    assert D.finish(t(200, 9), v(nd=1)) == datetime(2026, 12, 25, 22, 12) and D.finish({**t(200, 9, tp="2026-12-25 08:00"), "tight": True}, v()) == datetime(2026, 12, 25, 21, 12)
+    assert D.finish({**t(200, 9), "first": 100}, v()) == datetime(2026, 12, 25, 21, 12)                      # ปั๊มแรก 100 กม. แล้วไปไกลสุด 200 กม.
+    # ลาตั้งแต่วันโหลด: เหลือ 1 คน = ใช้กฎขับ 1 คน / ไม่เหลือใคร = แดง / ลาวันก่อนหรือหลังเที่ยว ไม่เกี่ยว
+    assert say(t(100, 9, day=26), v(off=off())) == [("warn", "พขร. AL เหลือขับ 1 คน")] and say(t(100, 9, day=26), v(off=off(who=("ก", "ข")))) == [("bad", "พขร. AL")] * 2
+    assert "ขับ 1 ไปไกล" in [x[2] for x in D.pair(t(500, 9, day=26), v(off=off()), True)[1]] and say(t(100, 9, day=26), v(nd=1, off=off())) == [("bad", "พขร. AL")]
+    assert say(t(100, 1, day=27), v(off=off())) == [] and say(t(100, 1), v(off=off())) == []
+    # แบบไฟล์จริง: รถที่คนลาพรุ่งนี้ ได้งานใกล้ คันอื่นไปไกลแทน / ไม่มีคันอื่น = ยังได้งาน
+    todo = [t(489, 9), t(150, 9, 2)]
+    a, b = v("1", off=off()), v("2")
+    for pool in ([a, b], [b, a]):
+        got = D.arrange(todo, pool, True)
+        assert got == {1: "2", 2: "1"}
+    assert D.arrange(todo[:1], [a], True) == {1: "1"}
+    # ไฟล์ใส่รถมาแล้ว: สลับให้ และบอกเหตุผล / สลับแล้วไม่ดีขึ้น = ไม่แตะ
+    file = [{**todo[0], "vno": "1"}, {**todo[1], "vno": "2"}]
+    pool = [{**a, "trip": 1}, {**b, "trip": 2}]
+    assert D.arrange(file, pool, True) == {1: "2", 2: "1"} and any("กินเข้าไปในวันลา" in x for _, x in D.problems(file[0], a, True))
+    assert D.arrange(file, [pool[0], {**pool[1], "off": off()}], True) == {1: "1", 2: "2"}
+
+
+def test_dispatch_tight_same_driver_and_no_gps():
+    """Got 2026-12-28 "ต้องไปเช็คด้วยว่ารอบก่อนหน้าคนเดียวกันรึป่าว ... ถ้าขับ 2 คนไม่ติด" / รถไม่มี GPS = บอกเบอร์รถ"""
+    from app import dispatch as D
+    t = {**dsp_t(150), "row": 1, "vno": "", "org": "TOP SR"}
+    v = lambda nd, same, m: dsp_v("1", nd, [], back=datetime(2026, 12, 24, 23, 59 - m), pos={"km": 90, "old": False}, before={"job": "24/12 ก", "same": same, "n": 1})  # noqa: E731
+    tag = lambda *a: "เฉียดเวลา" in [x[2] for x in D.pair(t, v(*a), True)[1]]  # noqa: E731
+    # เหลือ 45 นาที: คนเดียวกันหรือไม่รู้ = เตือน / คนละคน หรือขับ 2 คน = ไม่เตือน
+    assert [tag(1, True, 44), tag(1, None, 44), tag(1, False, 44), tag(2, True, 44)] == [True, True, False, False]
+    assert tag(2, True, 10) and tag(1, False, 10) and not tag(1, True, 59)           # ไม่ถึง 30 นาที = ตัวรถเองอาจมาไม่ทัน / ครบ 1 ชม. = พอ
+    h = [{"d": "2026-12-23", "t": "10:00", "ref": "R1", "who": {"ก"}, "to": "ปั๊มเก่า"}, {"d": "2026-12-24", "t": "03:00", "ref": "R2", "who": set(), "to": "ปั๊มใหม่"}]
+    s = [{"load": "2026-12-24 01:00", "ref": "R2", "who": ["นายข"], "st": [["ปั๊มใหม่", "", ""]]}]
+    assert D.last_crew({"ข"}, h, s) == {"job": "24/12 ปั๊มใหม่", "same": True, "n": 1} and D.last_crew({"ก"}, h, s)["same"] is False      # KM ไม่มีชื่อ ใช้ชื่อจากชีตรายงาน
+    assert D.last_crew({"ก"}, h, [])["same"] is None and D.last_crew({"ก"}, [], []) is None
+    assert D.over({"nd": 1, "pos": {"real": {"stop": False, "used": 12, "cont": 1}}, "before": {"same": False}}) == []
+    # ไม่มีพิกัด: เลือกหลังรถที่พร้อมแม้ต้องซ้ำสาย แต่ก่อนรถที่รู้ว่าช้า
+    blind = dsp_v("1", 2, [300], back=None, pos=None)
+    pick = lambda *vs: D.arrange([t], list(vs), True)[1]  # noqa: E731
+    assert pick(blind, dsp_v("2", 2, [150])) == "2" and pick(blind, dsp_v("2", 2, [300], back=datetime(2026, 12, 25, 3), pos={"km": 200, "old": False})) == "1"
+
+
+def test_dispatch_pump_time_with_load_time():
+    """Got 2026-12-28 "คุณต้องดูควบคู่เวลาถึงปั๊มด้วย" = โหลด 2:12 ชม. + ขับถึงปั๊มแรก เทียบเวลาถึงปั๊มในไฟล์ ทั้งขับ 1 และ 2 คน"""
+    from app import dispatch as D
+    t = lambda tp, **kw: {**dsp_t(300), "row": 1, "vno": "", "org": "TOP SR", "first": 200, "tpump": f"2026-12-25 {tp}", **kw}  # noqa: E731
+    late = lambda n, h: dsp_v(n, 2, [100], back=datetime(2026, 12, 25, 0) + timedelta(hours=h), pos={"km": 200, "old": False})  # noqa: E731
+    tag = lambda t, v: [(x[0], x[2]) for x in D.pair(t, v, True)[1] if x[2] in ("ถึงปั๊มช้า", "ไม่ทันโหลด", "พักไม่พอ")]  # noqa: E731
+    # 01:00 + 2:12 + 5:00 = 08:12
+    assert D.reach(t("09:00"), dsp_v(nd=2))["at"] == datetime(2026, 12, 25, 8, 12)
+    assert tag(t("08:00"), dsp_v(nd=2)) == [] and tag(t("07:30"), dsp_v(nd=2)) == [("warn", "ถึงปั๊มช้า")]
+    assert tag(t("08:15"), dsp_v(nd=1)) == [("warn", "พักไม่พอ")] and tag(t("08:45"), dsp_v(nd=1)) == []                # ขับ 1 คน พักเพิ่ม 30 นาที
+    # รถมาโหลดช้า 2 ชม. แต่ยังส่งทัน = แดงเรื่องโหลดอย่างเดียว และบอกว่าส่งทัน / ส่งไม่ทันด้วย = แดงทั้งสองเรื่อง คะแนนแย่กว่า
+    x = D.pair(t("10:30"), late("1", 2), True)
+    assert tag(t("10:30"), late("1", 2)) == [("bad", "ไม่ทันโหลด")] and any("ช้าไป 2:00" in q[1] and "ทัน เผื่อ 0:18" in q[1] for q in x[1])
+    assert tag(t("09:00"), late("1", 2)) == [("bad", "ไม่ทันโหลด"), ("bad", "ถึงปั๊มช้า")] and D.pair(t("09:00"), late("1", 2), True)[0] > x[0]
+    # สองงานโหลดพร้อมกัน รถช้า 1 คัน: ให้ไปงานที่ยังส่งทัน
+    for a, b in (("08:15", "14:00"), ("14:00", "08:15")):
+        got = D.arrange([t(a), t(b, row=2)], [late("1", 2), dsp_v("2", 2, [100])], True)
+        assert got[1 if a == "14:00" else 2] == "1"
+
+
+def test_dispatch_late_yesterday_sr_takes_later_mid():
+    """รถปั๊มศรีราชาที่โหลดช้าเมื่อวาน: ได้งานโหลดช้ากว่า แม้เป็นสายกลาง ไม่ใช่งานใกล้ที่โหลดเร็ว"""
+    from app import dispatch as D
+    last = "2026-12-29 17:00"
+    t = [{**dsp_t(349, "2026-12-29 12:00"), "row": 1, "vno": "", "org": "TOP SR", "last": last}, {**dsp_t(184, "2026-12-29 09:00"), "row": 2, "vno": "", "org": "TOP SR", "last": last}]
+    prev = {"set": "2026-12-28 13:00", "act": "", "rnd": "2", "day": "2026-12-28", "late": True}
+    v = [dsp_v(n, 1, [76], vtype=D.SR_TYPE, tload="", back=datetime(2026, 12, 29, 4), prev=p) for n, p in (("1", prev), ("2", None))]
+    assert D.arrange(t, v, True) == D.arrange(t, v[::-1], True) == {1: "1", 2: "2"}
+
+
+def test_dispatch_file_times_and_load_point_tag(fake, monkeypatch):
+    """เวลาถึงปั๊มก่อนเวลาโหลด / ขับไม่ทันแน่ = ผิดที่ไฟล์ ไม่ใช่เรื่องพัก  ป้ายรถอยู่จุดโหลด = ดูว่าตอนนี้อยู่จริง ไม่ใช่เคยเข้าคลัง"""
+    D = dsp_setup()
+    p, at = D._pump()
+    p["trips"][0]["tpump"], p["trips"][2]["tpump"] = "2026-12-25 00:00", "2026-12-25 03:00"
+    monkeypatch.setattr(D, "_pump", lambda: (p, at))
+    sh = DspSheet()
+    sh.rows = [DspSheet.rows[0]] + [[*r[:5], "24/12/2026, 05:00:00"] for r in DspSheet.rows[1:]]                # ทุกคันเข้าคลังมาแล้วเมื่อเช้า
+    sh.rows[4] = ["24/12/2026, 10:00:00", *sh.rows[4][1:]]                      # GPS ของ 904 หยุดส่งไป 10 ชม.
+    R = D.build("Got", sh=sh, now=datetime(2026, 12, 24, 20), road=lambda p: [None] * len(p))
+    g = {r["row"]: [(x[0], x[2]) for x in r["w"] if x[2]] for r in R["rows"]}
+    assert ("bad", "เวลาถึงปั๊มผิด") in g[6] and ("warn", "เวลาถึงปั๊มผิด") in g[8] and ("warn", "พักไม่พอ") not in g[8] and not [x for x in g[7] if x[1] == "เวลาถึงปั๊มผิด"]
+    assert not [1 for x in g.values() for y in x if y[1] == "รถอยู่จุดโหลด"]
+    assert any("รถไม่มีพิกัด GPS ตอนนี้ 1 คัน: 904 (GPS ล่าสุด 10:00 น. 24/12)" in n for n in R["notes"])
+    A = {a["t"]: a for a in R["audit"]}
+    assert A["ถึงปั๊มทันเวลาในไฟล์"]["hit"] == [6, 8] and R["sum"]["chk"]["tp"] == 2 and "รถขับ 1 คน รอบก่อนเป็นคนเดียวกันไหม" in A
+
+
 def test_dispatch_audit_says_what_is_missing(fake):
     from app import dispatch as D
     chk = type("C", (), {"who": {}, "car": {}, "log": {}, "att": {}, "lo": "2026-12-27"})()
@@ -3111,4 +3209,4 @@ def test_dispatch_audit_says_what_is_missing(fake):
     assert A["พขร. ลาหรือหยุด"]["n"] == 0 and "ยังไม่ได้ลงวันทำงานวันที่ 27/12: คน 1" in A["พขร. ลาหรือหยุด"]["miss"]      # ช่องว่าง = ยังไม่รู้ ไม่ใช่ไม่ลา
     chk.att = {"k1": {"2026-12-27": "W"}}
     miss = [a["t"] for a in D.audit(rows[:1], trips, by, chk, {}, [], {"1": [1]}, False) if a["miss"]]
-    assert miss == ["เวลาพักของรถขับ 1 คน"]
+    assert miss == ["เวลาพักของรถขับ 1 คน", "รถขับ 1 คน รอบก่อนเป็นคนเดียวกันไหม", "ถึงปั๊มทันเวลาในไฟล์"]
