@@ -3055,3 +3055,51 @@ def test_dispatch_late_yesterday_gets_late_today(fake):
     nine, slowin = v("9", D.loaded("2026-12-27", [x("2026-12-26", "1", "2026-12-26 09:00")], [])), v("I", D.loaded("2026-12-27", [x("2026-12-26", "1", "2026-12-26 01:00", "2026-12-26 10:30")], []))
     assert tags(todo[0], nine) == ["เมื่อวานโหลด 09:00"] and not tags(todo[1], nine) and D.order(todo[0], nine)[0] < D.order(todo[0], late)[0]
     assert not tags(todo[0], slowin) and D.arrange([t(1, 1), t(3, 12)], [slowin, early], True) == {1: "E", 3: "I"}
+
+
+def test_dispatch_review_and_audit(fake):
+    """Got 2026-12-28 "ช้าหน่อยไม่เป็นไร ให้เช็คอย่างละเอียด": สลับต่อจนไม่มีคู่ที่ดีขึ้น / บอกว่าลองรถกี่คัน / เรื่องไหนไม่มีข้อมูลให้ตรวจ"""
+    from app import dispatch as D
+    t = lambda row, km, h=9, v="": {**dsp_t(km, f"2026-12-27 {h:02d}:00"), "row": row, "vno": v, "org": "TOP SR", "depot": "SR", "seq": str(row)}  # noqa: E731
+    v = lambda n, nd, km, **kw: {**dsp_v(n, nd, [km]), "today": "", "tload": "", "back": datetime(2026, 12, 26, 20), **kw}  # noqa: E731
+    # ขับ 1 ไปไกล กับขับ 2 ไปใกล้ = สลับกัน แล้วหยุดเมื่อไม่มีคู่ที่ดีขึ้น
+    todo, one, two = [t(1, 450), t(2, 150)], v("1", 1, 300), v("2", 2, 300)
+    got = {1: "1", 2: "2"}
+    r = D.Review(todo, [one, two], got, True)
+    assert "มีคันที่ดีกว่า 1 คัน เช่น รถ 2 (สลับกับ SR ลำดับ 2)" in r.tried(todo[0])          # ตอนเลือกรถเอง: บอกคันที่ดีกว่า
+    assert r.settle() == 1 and got == {1: "2", 2: "1"} and r.settle() == 0 and r.tried(todo[0]) == ""
+    # รถว่างที่ดีกว่า ได้งานแทน
+    got = {1: "1"}
+    assert D.Review(todo[:1], [one, two], got, True).settle() == 1 and got == {1: "2"}
+    # คู่ที่ทำให้อีกเที่ยวช้า ไม่สลับ และบอกเหตุผล / ไม่มีรถอื่นเลย = ไม่มีข้อความ
+    late = {**two, "back": datetime(2026, 12, 27, 14)}
+    got = {1: "1", 2: "2"}
+    r = D.Review([t(1, 450), t(2, 150, 17)], [one, late], got, True)
+    assert r.settle() == 0 and got == {1: "1", 2: "2"} and "ไม่มีคันที่ดีกว่า: กลับไม่ทันโหลด 1 คัน" in r.tried(r.todo[0])
+    assert D.Review(todo[:1], [one], {1: "1"}, True).tried(todo[0]) == "" and D.Review(todo, [one], {}, True).tried(todo[0]) == ""
+
+
+def test_dispatch_audit_says_what_is_missing(fake):
+    from app import dispatch as D
+    chk = type("C", (), {"who": {}, "car": {}, "log": {}, "att": {}, "lo": "2026-12-27"})()
+    row = lambda n, vno, *tags, **kw: {"row": n, "vno": vno, "gone": False, "km": 150, "how": "", "parts": [{"name": "ก", "km": 150}], "w": [["warn", "", x] for x in tags], **kw}  # noqa: E731
+    car = lambda n, **kw: {"vno": n, "nd": 1, "n1": "คน " + n, "n2": "", "hist": [1], "pos": {"old": False}, "prev": None, **kw}  # noqa: E731
+    rows = [row(1, "1", "ไม่ทันโหลด"), row(2, "2", "พักไม่พอ"), row(3, ""), row(4, "4", "ไม่ทันโหลด", gone=True)]
+    by = {"1": car("1"), "2": car("2", pos=None, hist=[]), "4": car("4")}
+    trips = [{"row": i, "org": "TOP SR"} for i in (1, 2, 3, 4)]
+    A = {a["t"]: a for a in D.audit(rows, trips, by, chk, {}, [], {"1": [1]}, False)}
+    x = A["กลับมาทันเวลาโหลด (พิกัด GPS)"]
+    assert (x["n"], x["of"], x["hit"]) == (1, 2, [1]) and "รถ 2" in x["miss"]                      # เที่ยวที่เลยเวลาโหลดแล้วไม่นับ
+    assert A["ได้รถครบ และไม่มีรถซ้ำ 2 เที่ยว"]["hit"] == [3] and A["เวลาพักของรถขับ 1 คน"]["hit"] == [2]
+    assert (A["พขร. ลาหรือหยุด"]["n"], A["พขร. ลาหรือหยุด"]["of"]) == (0, 2) and "คน 1, คน 2" in A["พขร. ลาหรือหยุด"]["miss"]
+    assert A["บัตร TOP ของคนและรถ"]["n"] == 0 and "รถ 1" in A["บัตร TOP ของคนและรถ"]["miss"]
+    # ชีตอ่านไม่ได้ / โหมดย้อนหลัง = บอกว่าตรวจไม่ได้ ไม่ใช่บอกว่าผ่าน
+    B = {a["t"]: a for a in D.audit(rows, trips, by, chk, None, None, {}, True)}
+    assert B["งานวันก่อนจบหรือยัง และเวลาโหลดเมื่อวาน"]["n"] == 0 and B["กลับมาทันเวลาโหลด"]["n"] == 0 and B["กลับมาทันเวลาโหลด"]["miss"]
+    # ทุกเรื่องมีข้อมูล = ไม่มีช่องขาด
+    chk.who = {D.pkey("คน 1"): ("k1", "31/12/2027")}; chk.car = {"1": "31/12/2027"}; chk.log = {"1": 1}
+    A = {a["t"]: a for a in D.audit(rows[:1], trips, by, chk, {}, [], {"1": [1]}, False)}
+    assert A["พขร. ลาหรือหยุด"]["n"] == 0 and "ยังไม่ได้ลงวันทำงานวันที่ 27/12: คน 1" in A["พขร. ลาหรือหยุด"]["miss"]      # ช่องว่าง = ยังไม่รู้ ไม่ใช่ไม่ลา
+    chk.att = {"k1": {"2026-12-27": "W"}}
+    miss = [a["t"] for a in D.audit(rows[:1], trips, by, chk, {}, [], {"1": [1]}, False) if a["miss"]]
+    assert miss == ["เวลาพักของรถขับ 1 คน"]

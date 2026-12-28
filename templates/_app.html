@@ -5475,6 +5475,7 @@ function dspSetup() {
       <li>งานรอบก่อนที่ยังไม่จบ: ดูจาก<a class="lnk" href="${esc(s.tripUrl || '#')}" target="_blank" rel="noopener">ชีตรายงานสถานะรถส่งสถานี ↗</a> ถ้ายังไม่มีเวลาออกปั๊มสุดท้าย = รถยังไม่ว่าง คิดเวลาส่งปั๊มที่เหลือ (ปั๊มละ 1 ชม.) แล้วค่อยกลับฟลีต · ถ้าพิกัดบอกว่ารถกลับมาแล้ว ถือว่าจบ แม้ชีตยังไม่ลงเวลา</li>
       <li>สถานะรถปัจจุบัน / สถานะเข้าโรงจ่าย: มาจากชีตสถานะรถ ณ เวลาพิกัดที่แสดง กด "อัปเดตพิกัดรถ" เพื่อดูล่าสุด · ชีตนั้นล้างเวลาทุกวัน 21:00 น. หลังจากนั้นใช้เวลาจากชีตรายงาน ถ้ามี</li>
       <li>ไฟล์ที่ใส่รถมาแล้ว: ตรวจตามกฎเดียวกัน แก้เฉพาะเที่ยวที่ผิดกฎ และบอก เดิม → ใหม่ · ถ้าใส่มาบางเที่ยว ระบบสลับกับเที่ยวที่เพิ่งจัดให้ได้ด้วย เที่ยวที่เลยเวลาโหลดแล้วไม่แก้</li>
+      <li>จัดเสร็จแล้วตรวจซ้ำ: สลับต่อจนไม่มีคู่ไหนดีขึ้น · เที่ยวที่ยังติดป้าย ระบบลองรถทุกคันในไฟล์แล้ว กดที่เที่ยวเพื่อดูว่าทำไมคันอื่นไปแทนไม่ได้ · กล่อง "ตรวจแล้ว … เรื่อง" บอกว่าเรื่องไหนไม่มีข้อมูลให้ตรวจ</li>
       <li>ไฟล์ KM อัพเฉพาะวันใหม่ก็ได้ ระบบจำเที่ยวเก่าไว้ 60 วัน เพื่อเช็คสายซ้ำ</li>
       ${s.storeUrl ? `<li>ไฟล์ที่อัพเก็บไว้ใน<a class="lnk" href="${esc(s.storeUrl)}" target="_blank" rel="noopener">ชีต TMS ↗</a> อัพใหม่ = แทนไฟล์เก่าในชีต</li>` : ''}</ul></details>`;
 }
@@ -5598,7 +5599,7 @@ const dspCar = (v) => {
 const dspTags = (r, c) => (c ? `<span class="dsp-t chg">เดิม ${esc(c.old.vno || 'ไม่มีรถ')} → ${esc(r.vno || 'ไม่มีรถ')}</span>` : '') + (r.w.filter((x) => x[2]).map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('') || (c ? '' : '<span class="dsp-t ok">✓ ผ่าน</span>'));
 function dspList() {
   const R = DSP.R, V = dspV(), moved = new Set(R.moves.map((m) => m.row)), chg = new Map((R.changes || []).map((c) => [c.row, c])), q = DSP.q.trim().toLowerCase();
-  const show = { bad: (r) => dspLv(r) === 'bad', warn: (r) => dspLv(r) === 'warn', move: (r) => moved.has(r.row), ...Object.fromEntries(DSP_CHK.map(([k, , p]) => [k, (r) => r.w.some((x) => x[2].startsWith(p))])), chg: (r) => chg.has(r.row) }[DSP.f] || (() => true);
+  const show = { bad: (r) => dspLv(r) === 'bad', warn: (r) => dspLv(r) === 'warn', move: (r) => moved.has(r.row), ...Object.fromEntries(DSP_CHK.map(([k, , p]) => [k, (r) => r.w.some((x) => x[2].startsWith(p))])), chg: (r) => chg.has(r.row), ...Object.fromEntries((R.audit || []).map((a, i) => ['a' + i, (r) => a.hit.includes(r.row)])) }[DSP.f] || (() => true);
   const names = (r) => { const v = V[r.vno]; return (v ? [[v.n1, v.k1], [v.n2, v.k2]] : [[r.n1], [r.n2]]).map((x, i) => [...x, i]).filter((x) => x[0]); };
   const L = DSP.list = R.rows.filter(show).filter((r) => !q || [r.raw, r.vno, r.depot, ...names(r).map((x) => x[0])].join(' ').toLowerCase().includes(q));
   const run = []; L.forEach((r, i) => { if (i && L[i - 1].depot === r.depot) run[run.length - 1]++; else run.push(1); });
@@ -5616,6 +5617,15 @@ function dspList() {
   };
   $('dspList').innerHTML = L.length ? `<table class="dsp-tb"><thead><tr class="g"><th colspan="3">ตามไฟล์ตารางปั๊ม</th><th class="new" colspan="3">เฉพาะในแอป</th><th colspan="2">ตามไฟล์ตารางปั๊ม</th><th colspan="2">รถที่จัดให้</th><th>งาน</th><th class="o2">รถ</th><th class="o1">รถ</th><th>ผล</th><th></th></tr>
     <tr><th class="c">คลัง</th><th class="c">ลำดับ</th><th class="c">เวลาถึง<br>จุดโหลด</th><th class="c new">รถถึงจุด<br>โหลดจริง</th><th class="c new">สถานะรถ<br>ปัจจุบัน</th><th class="c new">สถานะ<br>เข้าโรงจ่าย</th><th class="c">เวลาถึง<br>ปั๊ม</th><th>ปลายทาง</th><th class="c">เบอร์รถ</th><th>ชื่อคนโหลด /<br>ชื่อ-สกุล 2</th><th class="c">กม.<br>ขาเดียว</th><th class="o2">3 เที่ยวล่าสุด<br>(ใหม่ก่อน)</th><th class="c o1">รถกลับ<br>ถึงฟลีต</th><th>ผลตรวจ</th><th></th></tr></thead><tbody>${L.map(row).join('')}</tbody></table>` : '<div class="tms-empty">ไม่พบเที่ยวที่ค้นหา</div>';
+}
+/** ตรวจอะไรไปบ้าง + เรื่องไหนไม่มีข้อมูลให้ตรวจ (Got 2026-12-28 "แค่ต้องการให้เช็คในส่วนที่เกี่ยวข้อง อย่างละเอียด") */
+function dspAudit(R) {
+  const A = R.audit || []; if (!A.length) return '';
+  const hit = A.filter((a) => a.hit.length).length, miss = A.filter((a) => a.miss).length;
+  return `<details class="dsp-aud"${DSP.aud ? ' open' : ''}><summary><b>ตรวจแล้ว ${A.length} เรื่อง</b> · พบ ${hit} เรื่อง${miss ? ` · <span class="tight">ข้อมูลไม่ครบ ${miss} เรื่อง</span>` : ' · ข้อมูลครบ'}</summary><ul>${A.map((a, i) => {
+    const st = a.n === 0 && a.miss ? 'none' : a.hit.length ? 'warn' : a.miss ? 'part' : 'ok';
+    return `<li class="${st}"><span class="k" aria-hidden="true">${st === 'ok' ? '✓' : st === 'warn' ? '!' : '?'}</span><div><b>${esc(a.t)}</b> <small>${a.n === a.of ? `ตรวจ ${a.n}` : `ข้อมูลครบ ${a.n} จาก ${a.of}`}</small>${a.say ? `<small class="m">${esc(a.say)}</small>` : ''}${a.miss ? `<small class="m tight">${esc(a.miss)}</small>` : ''}</div>${a.hit.length ? `<button type="button" class="dsp-ckb dsp-t warn${DSP.f === 'a' + i ? ' on' : ''}" data-f="${DSP.f === 'a' + i ? 'all' : 'a' + i}" aria-pressed="${DSP.f === 'a' + i}">พบ ${a.hit.length} เที่ยว</button>` : `<small class="z">${a.n ? 'ไม่พบ' : 'ตรวจไม่ได้'}</small>`}</li>`;
+  }).join('')}</ul></details>`;
 }
 function dspDetail() {
   const R = DSP.R, r = R.rows.find((x) => x.row === DSP.sel); if (!r) return dspClose();
@@ -5659,12 +5669,14 @@ function dspRender() {
     <div class="dsp-sum muted">ใกล้ ${s.band.near} · กลาง ${s.band.mid} · ไกล ${s.band.far} · ไกลมาก ${s.band.xfar} เที่ยว · ใกล้ซ้ำ ${s.repeat.near} · ไกลซ้ำ ${s.repeat.far} · ไกลมากซ้ำ ${s.repeat.xfar} · รถเหลือ ${s.left} คัน${s.share.all ? `<br>ไกลมาก ${s.share.days} วันล่าสุด: รถปั๊มขับ 2 คนในไฟล์นี้ ${s.share.none.length ? `ยังไม่ได้ไป ${s.share.none.length} จาก ${s.share.all} คัน (${s.share.none.map(esc).join(', ')})` : `ได้ไปครบทั้ง ${s.share.all} คัน`}` : ''}</div>
     <div class="dsp-ck"><b>แจ้งเตือน</b>${DSP_CHK.filter(([k]) => s.chk[k]).map(([k, l]) => `<button type="button" class="dsp-ckb dsp-t ${k === 'top' || k === 'solo' ? 'bad' : 'warn'}${DSP.f === k ? ' on' : ''}" data-f="${DSP.f === k ? 'all' : k}" aria-pressed="${DSP.f === k}">${l} ${s.chk[k]} เที่ยว</button>`).join('') || '<span class="muted">ไม่มีเรื่องลา รถไม่พร้อม บัตร TOP หรือเวลาพัก</span>'}</div>
     ${R.notes.length ? `<div class="tms-notes">${R.notes.map((x) => `<div>⚠️ ${esc(x)}</div>`).join('')}</div>` : ''}
+    ${dspAudit(R)}
     ${dspChanges(R)}
     <div class="dsp-tl"><input id="dspQ" type="search" placeholder="ค้นหา ปลายทาง เบอร์รถ ชื่อ" aria-label="ค้นหาในตาราง" value="${esc(DSP.q)}">
       ${R.pos ? `<span>อยู่ / ถึงจุดโหลดแล้ว <b>${s.arr.at}</b> · กำลังมา <b>${s.arr.go}</b> · รออยู่ฟลีต <b>${s.arr.home}</b> · เข้าโรงจ่ายแล้ว <b>${s.gate.in + s.gate.done}</b>${s.wait ? ` · ยังไม่จบงานรอบก่อน <b>${s.wait}</b>` : ''}${s.arr.late ? ` · <b class="late">น่าจะช้า ${s.arr.late}</b>` : ''}</span>` : ''}
       <button type="button" class="btn sm" id="dspFresh">🔄 อัปเดตพิกัดรถ</button>${R.posAt ? `<small class="muted">พิกัด ณ ${dspHm(R.posAt)} น.</small>` : ''}</div>
     <div id="dspList" class="dsp-tw"></div>
     ${left.length ? `<section class="dsp-g"><h4>รถที่ยังไม่ได้งาน<span class="n">${left.length} คัน</span></h4>${left.map((v) => `<details class="dsp-lf"><summary><b>${esc(v.vno)}</b> ขับ ${v.nd} คน <span class="muted">${[v.n1, v.n2].filter(Boolean).map(esc).join(', ')}${v.tload ? ` · ตั้งไว้ ${v.tload.slice(11, 16)}` : ''}</span> ${((v.pos && v.pos.jobs) || []).map((x) => `<span class="dsp-t info" title="${esc(x.text)}">ยังไม่จบงาน ${esc(x.trip)}</span>`).join('')}${(v.chk || []).filter((x) => x[2]).map((x) => `<span class="dsp-t ${x[0]}" title="${esc(x[1])}">${esc(x[2])}</span>`).join('')}</summary>${dspCar(v)}</details>`).join('')}</section>` : ''}</div>`;
+  const au = $('dspOut').querySelector('.dsp-aud'); if (au) au.ontoggle = () => { DSP.aud = au.open; };
   dspList(); if (DSP.sel != null) dspDetail();
 }
 /** เปลี่ยนรถของเที่ยว id เป็น v / รถที่มีงานอยู่ = สลับกัน */
