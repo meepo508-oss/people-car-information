@@ -2641,6 +2641,15 @@ def test_dispatch_arranged_gone_twin_and_base(fake):
     assert R["gone"] == 3 and not R["changes"] and all("ไม่ทันโหลด" != x[2] for r in R["rows"] for x in r["w"])
     R = D.build("Got", opts={"past": True}, sh=DspSheet(), now=late)
     assert R["past"] and {c["row"] for c in R["changes"]} >= {7}
+    # เวลาขับจาก GPS = ของตอนนี้ จึงไม่เอามาเตือนตอนตรวจย้อนหลัง / วันถัดไป = ตรวจย้อนหลังเอง
+    real, D.over = D.over, lambda v: [["warn", "x", "พักไม่พอ (GPS)"]]
+    try:
+        tag = lambda R: any(x[2] == "พักไม่พอ (GPS)" for r in R["rows"] for x in r["w"])  # noqa: E731
+        assert tag(D.build("Got", sh=DspSheet(), now=datetime(2026, 12, 24, 20))) and not tag(D.build("Got", opts={"past": True}, sh=DspSheet(), now=late))
+        R = D.build("Got", sh=DspSheet(), now=datetime(2026, 12, 27, 9))
+        assert R["past"] and not tag(R) and any("เช็คแบบไม่ใช้พิกัดรถตอนนี้" in n for n in R["notes"])
+    finally:
+        D.over = real
     # รถเดียวกัน 2 เที่ยวในไฟล์ = ไม่แก้ แต่เตือน และโหลดไฟล์ได้
     from openpyxl import load_workbook
     raw = dsp_arranged({6: 902, 7: 901, 8: 903})

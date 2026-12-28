@@ -1732,7 +1732,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
                     if o:
                         w.append(["warn", f"{n} มีชื่ออยู่ในรถ {', '.join(o)} ที่ได้งานวันนี้ด้วย ให้เช็คว่าใครขับคันไหน", "คนขับซ้ำ 2 คัน"])
                 w += chk.get(v, t)
-                w += over(v)
+                w += [] if past else over(v)     # ตรวจย้อนหลัง: เวลาขับจาก GPS คือของตอนนี้ ไม่ใช่ของวันนั้น
             if v["away"] and v["hist"]:
                 w.append(["info", f"รถและ พขร. ไม่มีเที่ยวติดกัน {v['gap']} วัน ใน 14 วันล่าสุด จัดตามปกติ ไม่เร่งให้สายยาว", ""])
             if not v["hist"] and lastday:
