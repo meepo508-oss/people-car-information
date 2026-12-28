@@ -20,6 +20,8 @@
    จำเป็นต้องซ้ำจริงๆ: รถที่ถึงเร็วได้งานโหลดเร็ว
    ประวัตินับตามคนด้วย: พขร. ไปขับคันอื่นมา เที่ยวนั้นนับเป็นเที่ยวล่าสุดของเขา
 4. เลือกรถที่เวลาตั้งไว้ใกล้เวลาโหลดที่สุด ถ้าต้องเลื่อนเร็วขึ้น เอาคันที่อยู่ใกล้ฟลีตก่อน / คนที่วิ่งน้อยในเดือนนี้ได้สายยาวก่อน / รถที่จอดนาน (ซ่อมหรืออื่นๆ) แล้วกลับมาวิ่ง จัดตามปกติ ไม่เร่งให้สายยาว
+   ขับ 2 คน พร้อมแล้ว = ได้งานโหลดเร็ว ไม่จอดรอ (Got 2026-12-28 "ไม่จอดรอ ตายเลยหรอ") สำคัญกว่า ไกล-ไกลมากต่อกัน แต่ไม่ถึงกับให้ซ้ำสายเดิมหรือวิ่งยาว 3 รอบ
+   (คันที่กลับมาถึงทีหลังได้งานโหลดสายแทน) ยังต้องรอเกิน 13 ชม. = เตือนเหลือง / ขับ 1 คนรอ = ได้พัก ไม่นับ
    ไม่มีพิกัด GPS = ไม่รู้ว่าพร้อมไหม เลือกหลังรถที่รู้ว่าพร้อม และบอกเบอร์รถ (Got 2026-12-28)
 5. พขร. ลา/หยุด (Got 2026-12-28 "ต้องไม่เกินวันที่ 30 หรือเกินได้ 1-3 ชม."): งานต้องกลับถึงฟลีตก่อนวันลา เกินได้ไม่เกิน 3 ชม. ไม่มีคันอื่น = ยังใส่รถให้ครบ แล้วเตือนแดง
    คนที่ลาตั้งแต่วันโหลด ไม่นับเป็นคนขับ (รถขับ 2 คนเหลือ 1 คน = ใช้กฎขับ 1 คน)
@@ -93,6 +95,8 @@ C_LEAVE, C_LEAVE_H, C_LEAVE_ONE, C_BLIND, C_SAME = 2 * 10 ** 6, 2 * 10 ** 4, 10 
 C_PUMP, C_PUMP_H = 3 * 10 ** 5, 5 * 10 ** 4      # ถึงปั๊มช้ากว่าเวลาในไฟล์ (Got 2026-12-28)
 RESCUE_H = 1                            # ชม.: งานไกล คันที่พร้อมต้องถึงปั๊มก่อนคันที่ช้าอย่างน้อยเท่านี้ จึงให้ไปแทน
 LEAVE_OK = 3                            # ชม.: งานเกินเข้าไปในวันลาได้ไม่เกินนี้ (Got 2026-12-28)
+# รถขับ 2 คนที่พร้อมแล้วต้องได้งานโหลดเร็ว ไม่ใช่จอดรอ (Got 2026-12-28 "ไม่จอดรอ ตายเลยหรอ"): (ชม. ที่รอเกิน PARK_OK)² x C_PARK / เกิน PARK_TAG ชม. = เตือน
+C_PARK, PARK_OK, PARK_TAG = 300, 4, 13
 TIGHT_H, TP_OK = 1, .5                  # ชม.: ขับ 1 คน คนเดิมเพิ่งกลับ เหลือเวลาก่อนโหลดไม่ถึงนี้ = เตือน / เวลาถึงปั๊มในไฟล์เร็วกว่าขับตรงได้ไม่เกินนี้
 LATE_OK = 15                            # นาที: เวลาเผื่อเป็นค่าประมาณ ช้าไม่เกินนี้ = เตือนเหลือง ไม่ใช่แดง
 PREP = 1                                # ชม.: กลับถึงฟลีต -> ถึงจุดโหลด (Got 2026-12-26 เดิม 2 ชม. ลดเหลือ 1)
@@ -925,6 +929,16 @@ def reach(t, v, nd=None):
     return {"at": x, "tp": tp, "over": _hours(tp, x) if tp else None, "h": h, "need": need, "used": used, "free": free, "end": end}
 
 
+def waiting(t, v, nd=None):
+    """รถขับ 2 คน พร้อมแล้วต้องจอดรอกี่ ชม. กว่าจะถึงเวลาโหลดของเที่ยวนี้ / ขับ 1 คน = ได้พัก ไม่นับ, ไม่รู้ว่าพร้อมเมื่อไร = 0
+    ไม่นับช่วงที่ยังไม่มีงานให้ใครโหลด (ก่อนงานแรกของไฟล์เกิน PARK_OK ชม.) และช่วงก่อนเวลาที่ทีมตั้งให้รถคันนี้ / รถที่โหลดช้าเมื่อวานต้องได้งานช้าสุดอยู่แล้ว"""
+    at = ready(v, t.get("org"))
+    if (v["nd"] if nd is None else nd) < 2 or not at or not t["tload"] or (v.get("prev") or {}).get("late"):
+        return 0
+    lo = [_pdt(t["open"]) - timedelta(hours=PARK_OK)] if t.get("open") else []
+    return max(0, _hours(max([at, *lo, *([_pdt(v["tload"])] if v["tload"] else [])]), _pdt(t["tload"])))
+
+
 def finish(t, v):
     """เที่ยวนี้กลับถึงฟลีตประมาณกี่โมง: ถึงปั๊มแรก (ไม่ก่อนเวลาในไฟล์) ไปปั๊มไกลสุด แล้วขับกลับ / ยังไม่รวมเวลาลงน้ำมัน (Got 2026-12-28 "ข้ามไปก่อน")"""
     r, km = reach(t, v), t["km"] or 0
@@ -1058,6 +1072,12 @@ def pair(t, v, haspos):
             w.append(["bad" if at and at > tl else "warn", x + ("" if at and at > tl else " เวลาในไฟล์ให้น้อยไป แม้รถมาโหลดตรงเวลา"), "ถึงปั๊มช้า"])
         elif x:
             w.append(["info", x, ""])
+    # --- ขับ 2 คน พร้อมแล้วไม่ควรจอดรอ ---
+    idle = waiting(t, {**v, "tload": ""} if again else v, nd)      # จำเป็นต้องซ้ำสาย = ดูแค่ว่าใครถึงก่อน ไม่ดูเวลาที่ตั้ง
+    if idle > PARK_OK:
+        c += int((idle - PARK_OK) ** 2 * C_PARK)
+        x = f"ขับ 2 คน พร้อมที่จุดโหลดตั้งแต่ {_fmt(at)[-5:]} น. ({at.day}/{at.month}) ต้องจอดรอถึงเวลาโหลด {_hm(_hours(at, tl))}"
+        w.append(["warn", x, f"จอดรอ {_hours(at, tl):.0f} ชม."] if idle > PARK_TAG else ["info", x, ""])
     # --- ไม่ให้สายซ้ำ --- (ไกล / ไกลมาก = คนละสาย Got 2026-12-26 "พยายามสลับกัน อย่าให้ซ้ำสายเดิม ถ้าไม่จำเป็น")
     k, kinds = kind(t["km"]), [kind(x["km"]) for x in h[-2:] if x["band"]]
     if b == "far" and last and last[-1] == b and kinds[-1] != k:
@@ -1076,7 +1096,8 @@ def pair(t, v, haspos):
             c += int(C_SR_VARY * (1 - min(abs(t["km"] - a), 120) / 120))
             w.append(["info", f"ปั๊มศรีราชา ไปใกล้ต่อได้ · เที่ยวก่อน {a:.0f} กม. → เที่ยวนี้ {t['km']:.0f} กม.", ""])
         else:
-            c += C_REPEAT3 if run == 2 else C_REPEAT
+            # ไกล → ไกลมาก → ไกลมาก ก็วิ่งยาว 3 รอบติดด้วย: ต้องแย่กว่า ไกล → ไกลมาก → ไกล ไม่ใช่ดีกว่า
+            c += (C_REPEAT3 if run == 2 else C_REPEAT) + (C_LONG3 if b == "far" and len(last) > 1 and last[0] == b and run == 1 else 0)
             w.append(["warn", f"สาย{KIND_TH[k]}ซ้ำติดกัน {run + 1} รอบ", f"{KIND_TH[k]}ซ้ำ {run + 1} รอบ"])
     # --- ไกลมาก: กระจายให้ได้ไปทุกคัน ---
     if k == "xfar" and nd > 1 and v.get("share"):
@@ -1437,6 +1458,10 @@ def audit(rows, trips, by, chk, pos, sheet, prior, past):
         add("รถขับ 1 คน รอบก่อนเป็นคนเดียวกันไหม", len(one) - same[""], hit("เฉียดเวลา", "คนขับยังไม่กลับ"),
             f"ไม่มีชื่อ พขร. รอบก่อน รถ {names([v['vno'] for v in one if (v.get('before') or {}).get('same') is None])}" if same[""] else "", len(one),
             f"คนเดียวกัน {same['s']} คัน คนละคน {same['o']} คัน")
+        wait = [(waiting(T[r["row"]], v), v["vno"]) for v, r in zip(car, live) if v["nd"] > 1 and v.get("back")]
+        two = sum(1 for v in car if v["nd"] > 1)
+        add("รถขับ 2 คน ไม่จอดรอนาน", len(wait), hit("จอดรอ"), f"ไม่มีพิกัด {two - len(wait)} คัน" if two > len(wait) else "", two,
+            f"รอนานสุด {_hm(max(wait)[0])} (รถ {max(wait)[1]})" if wait and max(wait)[0] else "")
     late = [r["row"] for r in rows if any(x[2] in ("เวลาถึงปั๊มผิด", "ถึงปั๊มช้า") for x in r["w"])]
     has = [t for t in trips if t.get("tload") and t.get("tpump")]
     add("ถึงปั๊มทันเวลาในไฟล์", len(has), late, f"ไม่มีเวลาโหลดหรือเวลาถึงปั๊ม {len(trips) - len(has)} เที่ยว" if len(has) < len(trips) else "", len(trips))
@@ -1767,7 +1792,8 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
     chk = Checks(veh, d, (datetime.strptime(far, "%Y-%m-%d") + timedelta(days=3)).strftime("%Y-%m-%d"))     # เผื่อวันขากลับ
     for v in veh:
         v["off"] = chk.off(v)
-    trips, top = [], max((t["tload"] for t in pump["trips"] if t["tload"]), default="")
+    slots = [t["tload"] for t in pump["trips"] if t["tload"]]
+    trips, top, first_load = [], max(slots, default=""), min(slots, default="")
     for t in pump["trips"]:
         parts = []
         for x in t["dests"]:
@@ -1783,7 +1809,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
         a, b = (_pdt(x) if x else None for x in (t["tload"], t["tpump"]))
         one = min(ks) if ks and not (typed and typed > 0) else k
         tight = bool(a and b and (b < a or one and b < a + timedelta(hours=one / SPEED - TP_OK)))
-        trips.append({**t, "tight": tight, "near": one, "first": k if typed and typed > 0 else parts[0]["km"] if parts else None, "last": top, "km": k, "band": band(k), "how": how, "parts": parts, "fixed": t["vno"] in twin,
+        trips.append({**t, "tight": tight, "near": one, "first": k if typed and typed > 0 else parts[0]["km"] if parts else None, "last": top, "open": first_load, "km": k, "band": band(k), "how": how, "parts": parts, "fixed": t["vno"] in twin,
                       "old": t["vno"] or _vno(base.get(str(t["row"]))), "gone": bool(t["vno"] and t["tload"] and t["tload"] <= tnow)})
     haspos = pos is not None and not past
     blind = [f"{v['vno']} ({'GPS ล่าสุด ' + _fmt(_pdt(v['pos']['gps']))[-5:] + ' น. ' + _dth(v['pos']['gps'][:10])[:-5] if v['pos'] and v['pos']['gps'] else 'ไม่มีในชีตพิกัด'})" for v in veh
@@ -1931,7 +1957,7 @@ def build(user, kms=None, assign=None, opts=None, sh=None, now=None, road=None, 
             {"late": sum(1 for r in rows if r["arr"] and r["arr"]["s"] in ("go", "home") and r["arr"]["lv"] == "bad")},
             "gate": {k: sum(1 for r in rows if r["gate"] and r["gate"]["s"] == k) for k in ("in", "done", "wait", "no")},
             "chk": {k: sum(1 for r in rows if any(x[2].startswith(p) for x in r["w"])) for k, p in
-                    (("solo", "ขับ 1 ไปไกล"), ("leave", "พขร. "), ("car", "รถไม่พร้อม"), ("top", "บัตร TOP หมด"), ("soon", "บัตร TOP เหลือ"), ("run", "ทำงาน "), ("rest", "พักไม่พอ"), ("order", "เมื่อวานโหลด"), ("tp", "เวลาถึงปั๊มผิด"), ("pump", "ถึงปั๊มช้า"), ("tight", "เฉียดเวลา"), ("gps", ("ไม่มีพิกัด", "พิกัดเก่า")))},
+                    (("solo", "ขับ 1 ไปไกล"), ("leave", "พขร. "), ("car", "รถไม่พร้อม"), ("top", "บัตร TOP หมด"), ("soon", "บัตร TOP เหลือ"), ("run", "ทำงาน "), ("rest", "พักไม่พอ"), ("order", "เมื่อวานโหลด"), ("tp", "เวลาถึงปั๊มผิด"), ("pump", "ถึงปั๊มช้า"), ("tight", "เฉียดเวลา"), ("wait", "จอดรอ"), ("gps", ("ไม่มีพิกัด", "พิกัดเก่า")))},
             "wait": sum(1 for r in rows if (by.get(r["vno"], {}).get("pos") or {}).get("jobs")) if sheet is not None else None,
             "singleMid": sum(1 for r in rows if r["band"] == "mid" and by.get(r["vno"], {}).get("nd") == 1)}
     return {"date": d, "round": pump["round"], "rows": rows, "vehicles": vout, "notes": notes, "sum": summ, "moves": moves, "audit": audit(rows, trips, by, chk, pos, sheet, prior, past),

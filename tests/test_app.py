@@ -2347,7 +2347,7 @@ def test_dispatch_checks_warn_only(fake):
     assert ("bad", "พขร. SL") in g["901"] and ("bad", "บัตร TOP หมด") in g["901"] and not any("รถไม่พร้อม" in x[1] for x in g["901"])       # บันทึกเก่าเกิน 3 วัน
     assert ("warn", "บัตร TOP เหลือ 16 วัน") in g["902"] and ("bad", "บัตร TOP หมด") in g["902"]
     assert ("warn", "ทำงาน 30 วันติด") in g["903"] and ("warn", "รถไม่พร้อม (CM)") in g["903"]
-    assert R["sum"]["chk"] == {"solo": 0, "leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1, "order": 0, "tp": 0, "pump": 0, "tight": 0, "gps": 0}
+    assert R["sum"]["chk"] == {"solo": 0, "leave": 1, "car": 1, "top": 2, "soon": 1, "run": 1, "rest": 1, "order": 0, "tp": 0, "pump": 0, "tight": 0, "wait": 0, "gps": 0}
 
 
 def dsp_t(km, at="2026-12-25 01:00"):
@@ -3181,6 +3181,46 @@ def test_dispatch_ready_truck_replaces_hopeless_one():
     assert go([far, near], [late(20), sr(off=[("ก", {"2026-12-25": "AL"})])])[0][1] == "A" and go([far, near], [late(20), sr(back=None, pos=None)])[0][1] == "A"
     # มีรถขับ 2 คนที่พร้อม = ใช้คันนั้นตั้งแต่แรก ไม่ต้องให้ปั๊มศรีราชาไป
     assert go([far, near], [late(20), sr(), dsp_v("C", 2, [100], tload="")])[0][1] == "C"
+
+
+def test_dispatch_ready_two_drivers_do_not_wait():
+    """Got 2026-12-28 "รถที่อยู่ใกล้จุดโหลดขับ 2 ทำไมได้งานไปส่ง 30 ไม่จอดรอ ตายเลยหรอ": พร้อมตั้งแต่กลางคืน = งานโหลดเร็ว คันที่กลับเช้าไปงานสายแทน"""
+    from app import dispatch as D
+    t = lambda row, km, load, **kw: {**dsp_t(km, f"2026-12-{load}"), "row": row, "vno": "", "org": "TOP SR", "open": "2026-12-29 01:00", **kw}  # noqa: E731
+    v = lambda n, last, d, h, nd=2, **kw: dsp_v(n, nd, last, tload="", back=datetime(2026, 12, d, h), **kw)  # noqa: E731
+    early, far = t(1, 286, "29 05:00"), t(2, 402, "29 12:00")
+    # A พร้อม 22:00 เพิ่งไปกลาง / B พร้อม 04:00 เพิ่งไปไกลมาก: เดิม A ได้งานไกล 12:00 (รอ 14 ชม.)
+    a, b = v("A", [304, 282], 28, 21), v("B", [205, 628], 29, 3)
+    assert D.arrange([early, far], [a, b], True) == D.arrange([far, early], [b, a], True) == {1: "A", 2: "B"}
+    # แต่ไม่ให้ซ้ำสายเดิมเพื่อเลี่ยงการรอ: B เพิ่งไปไกล = ไม่ไปไกลอีก
+    assert D.arrange([early, t(2, 402, "29 08:00")], [a, v("B", [205, 435], 29, 3)], True) == {1: "B", 2: "A"}
+    # นับเฉพาะขับ 2 คนที่รู้ว่าพร้อมเมื่อไร / ไม่นับก่อนงานแรกของไฟล์เกิน 4 ชม. และก่อนเวลาที่ทีมตั้งไว้ / โหลดช้าเมื่อวาน = ต้องได้งานช้าอยู่แล้ว
+    assert D.waiting(far, a) == 14 and D.waiting(far, b) == 8 and D.waiting(early, v("C", [100], 29, 9)) == 0
+    assert D.waiting(far, v("C", [100], 28, 8)) == 15 and D.waiting(far, {**a, "tload": "2026-12-29 09:00"}) == 3
+    late = {"set": "2026-12-28 17:00", "act": "", "rnd": "2", "day": "2026-12-28", "late": True}
+    assert not D.waiting(far, {**a, "nd": 1}) and not D.waiting(far, {**a, "back": None}) and not D.waiting(far, {**a, "prev": late}) and not D.waiting({**far, "tload": ""}, a)
+    # ป้าย: เกิน 13 ชม. เตือน ไม่ถึง = ดูในรายละเอียด
+    tags = lambda t, x: [(w[0], w[2], w[1]) for w in D.pair(t, x, True)[1] if "จอดรอ" in w[1]]  # noqa: E731
+    assert tags(far, a) == [("warn", "จอดรอ 14 ชม.", "ขับ 2 คน พร้อมที่จุดโหลดตั้งแต่ 22:00 น. (28/12) ต้องจอดรอถึงเวลาโหลด 14:00 ชม.")]
+    assert [x[:2] for x in tags(far, b)] == [("info", "")] and not tags(t(3, 286, "29 01:00"), a)
+
+
+def test_dispatch_audit_counts_waiting():
+    from app import dispatch as D
+    chk = type("C", (), {"who": {}, "car": {}, "log": {}, "att": {}, "lo": "2026-12-29"})()
+    ts = [{**dsp_t(402, "2026-12-29 12:00"), "row": i, "org": "TOP SR", "tpump": ""} for i in (1, 2, 3)]
+    by = {"1": dsp_v("1", 2, [282], tload="", back=datetime(2026, 12, 28, 21)), "2": dsp_v("2", 2, [282], tload="", back=None, pos=None), "3": dsp_v("3", 1, [100], tload="")}
+    rows = [{"row": t["row"], "vno": str(t["row"]), "gone": False, "km": 402, "how": "", "parts": [], "w": D.pair(t, by[str(t["row"])], True)[1]} for t in ts]
+    f = lambda past: next((a for a in D.audit(rows, ts, by, chk, {}, [], {}, past) if a["t"] == "รถขับ 2 คน ไม่จอดรอนาน"), None)  # noqa: E731
+    x = f(False)
+    assert (x["n"], x["of"], x["hit"], x["miss"], x["say"]) == (1, 2, [1], "ไม่มีพิกัด 1 คัน", "รอนานสุด 14:00 ชม. (รถ 1)") and f(True) is None
+
+
+def test_dispatch_third_long_run_is_not_a_way_out():
+    """ไกล → ไกลมาก แล้วต้องไปยาวอีก: ไกลมากซ้ำ ต้องไม่ถูกเลือกแทน ไกล (วิ่งยาว 3 รอบติดเหมือนกัน แต่ซ้ำสายด้วย)"""
+    from app import dispatch as D
+    cost = lambda km, last: D.pair({**dsp_t(km), "org": "TOP SR"}, dsp_v("A", 2, last, tload="", back=datetime(2026, 12, 24, 23)), True)[0]  # noqa: E731
+    assert cost(668, [411, 652]) > cost(491, [411, 652]) > cost(491, [100, 652])
 
 
 def test_dispatch_late_yesterday_sr_takes_later_mid():
